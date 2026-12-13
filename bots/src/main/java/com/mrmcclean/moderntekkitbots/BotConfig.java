@@ -6,8 +6,10 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 public final class BotConfig {
     public static final ModConfigSpec SPEC;
 
-    // Rust FFM
+    // Rust FFM & Persistent Bots
     public static final ModConfigSpec.BooleanValue USE_RUST_FFM;
+    public static final ModConfigSpec.BooleanValue AUTO_SPAWN_PERSISTENT_BOTS;
+    public static final ModConfigSpec.IntValue PERSISTENT_BOT_COUNT;
 
     // Ollama LLM (GTX 1060 6GB server defaults + optional Client RTX GPU Offload)
     public static final ModConfigSpec.ConfigValue<String> OLLAMA_URL;
@@ -49,6 +51,10 @@ public final class BotConfig {
         b.push("rust_core");
         USE_RUST_FFM = b.comment("Use compiled rust_core native library via Java 21-25 FFM for 3D A*, recipe DAG, memory, and voice DSP.")
                 .define("useRustFfm", true);
+        AUTO_SPAWN_PERSISTENT_BOTS = b.comment("Automatically spawn persistent companion bots from moderntekkit-roster.properties when the server starts.")
+                .define("autoSpawnPersistentBots", true);
+        PERSISTENT_BOT_COUNT = b.comment("Number of persistent bots to auto-spawn on server startup (default 3: Ada, Steve, Brock).")
+                .defineInRange("persistentBotCount", 3, 0, 16);
         b.pop();
 
         b.push("ollama");

@@ -68,6 +68,7 @@ public final class CompanionManager {
     private long memHandle = 0;
     private int loadedRecipes = 0;
     private long serverTick = 0;
+    private boolean persistentSpawned = false;
 
     public CompanionManager(Path configDir) {
         this.roster = new BotRoster(configDir);
@@ -86,12 +87,48 @@ public final class CompanionManager {
     }
 
     public void onServerStopping() {
+        persistActiveBotPositions();
         bots.clear();
         sectionUploadTick.clear();
+        persistentSpawned = false;
         RustCore.navDestroy(navHandle);
         RustCore.plannerDestroy(plannerHandle);
         RustCore.memDestroy(memHandle);
         navHandle = plannerHandle = memHandle = 0;
+    }
+
+    private void persistActiveBotPositions() {
+        if (bots.isEmpty()) return;
+        for (BotState bot : bots.values()) {
+            BlockPos bp = bot.player.blockPosition();
+            roster.updatePosition(bot.name, bp.getX(), bp.getY(), bp.getZ());
+        }
+        roster.save();
+    }
+
+    private void spawnPersistentRosterBots(MinecraftServer server) {
+        if (!BotConfig.AUTO_SPAWN_PERSISTENT_BOTS.get()) return;
+        int want = BotConfig.PERSISTENT_BOT_COUNT.get();
+        if (want <= 0) return;
+
+        ServerLevel ow = server.overworld();
+        BlockPos worldSpawn = ow.getSharedSpawnPos();
+        int spawned = 0;
+        List<String> spawnedNames = new ArrayList<>();
+        for (BotRoster.Entry entry : roster.all()) {
+            if (spawned >= want) break;
+            if (bots.containsKey(entry.name().toLowerCase(Locale.ROOT))) continue;
+            BlockPos pos = entry.hasPos()
+                    ? new BlockPos(entry.lastX(), entry.lastY(), entry.lastZ())
+                    : worldSpawn.offset(2 + spawned * 2, 0, 2);
+            spawn(ow, entry.name(), pos, entry.owner());
+            spawnedNames.add(entry.name() + "@" + pos.toShortString());
+            spawned++;
+        }
+        if (spawned > 0) {
+            persistActiveBotPositions();
+            LOG.info("Auto-spawned {} persistent ATM10 companion bot(s): {}", spawned, String.join(", ", spawnedNames));
+        }
     }
 
     public BotState spawn(ServerLevel level, String name, BlockPos pos, String ownerName) {
@@ -112,6 +149,13 @@ public final class CompanionManager {
 
     public void tick(MinecraftServer server) {
         serverTick++;
+        if (!persistentSpawned && serverTick >= 40) {
+            persistentSpawned = true;
+            spawnPersistentRosterBots(server);
+        }
+        if (serverTick % 6000 == 0) {
+            persistActiveBotPositions();
+        }
         for (BotState bot : bots.values()) {
             // Advance along active Rust 3D A* path every 4 ticks
             if (serverTick % 4 == 0 && bot.pathIndex < bot.currentPath.size()) {

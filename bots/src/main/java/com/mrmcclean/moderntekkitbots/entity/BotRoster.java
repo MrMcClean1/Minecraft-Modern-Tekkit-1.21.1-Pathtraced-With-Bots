@@ -12,7 +12,12 @@ import java.util.*;
  * Allows Ada, Steve, Brock, and custom companions to carry over into Chapter 6 (Modern Tekkit 1.21.1).
  */
 public final class BotRoster {
-    public record Entry(String name, String archetype, String owner, int chaptersCompleted, String notes) {}
+    public record Entry(String name, String archetype, String owner, int chaptersCompleted, String notes,
+                        int lastX, int lastY, int lastZ, boolean hasPos) {
+        public Entry(String name, String archetype, String owner, int chaptersCompleted, String notes) {
+            this(name, archetype, owner, chaptersCompleted, notes, 0, 0, 0, false);
+        }
+    }
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     private final Path file;
@@ -46,15 +51,27 @@ public final class BotRoster {
             String owner = p.getProperty(n + ".owner", "");
             int ch = parseInt(p.getProperty(n + ".chapters", "5"), 5);
             String notes = p.getProperty(n + ".notes", "");
-            entries.put(n, new Entry(n, arch, owner, ch, notes));
+            boolean hasPos = Boolean.parseBoolean(p.getProperty(n + ".hasPos", "false"));
+            int lx = parseInt(p.getProperty(n + ".x", "0"), 0);
+            int ly = parseInt(p.getProperty(n + ".y", "0"), 0);
+            int lz = parseInt(p.getProperty(n + ".z", "0"), 0);
+            entries.put(n, new Entry(n, arch, owner, ch, notes, lx, ly, lz, hasPos));
         }
         if (entries.isEmpty()) seedDefaults();
     }
 
     private void seedDefaults() {
-        entries.put("Ada", new Entry("Ada", "tech-engineer", "", 5, "Loves Create, Mekanism, and AE2 automation"));
-        entries.put("Steve", new Entry("Steve", "explorer", "", 5, "Prefers Twilight Forest, Aether, and mining"));
-        entries.put("Brock", new Entry("Brock", "builder", "", 5, "Base architect and MineColonies helper"));
+        entries.put("Ada", new Entry("Ada", "tech-engineer", "", 6, "ATM10 Create, Mekanism, and AE2 automation"));
+        entries.put("Steve", new Entry("Steve", "explorer", "", 6, "ATM10 Allthemodium, Twilight Forest, Aether, and mining"));
+        entries.put("Brock", new Entry("Brock", "builder", "", 6, "ATM10 base architect and factory helper"));
+        save();
+    }
+
+    public synchronized void updatePosition(String name, int x, int y, int z) {
+        Entry prev = entries.get(name);
+        if (prev != null) {
+            entries.put(name, new Entry(prev.name(), prev.archetype(), prev.owner(), prev.chaptersCompleted(), prev.notes(), x, y, z, true));
+        }
     }
 
     public synchronized void put(Entry entry) {
@@ -78,6 +95,12 @@ public final class BotRoster {
             p.setProperty(e.name() + ".owner", e.owner());
             p.setProperty(e.name() + ".chapters", Integer.toString(e.chaptersCompleted()));
             p.setProperty(e.name() + ".notes", e.notes());
+            p.setProperty(e.name() + ".hasPos", Boolean.toString(e.hasPos()));
+            if (e.hasPos()) {
+                p.setProperty(e.name() + ".x", Integer.toString(e.lastX()));
+                p.setProperty(e.name() + ".y", Integer.toString(e.lastY()));
+                p.setProperty(e.name() + ".z", Integer.toString(e.lastZ()));
+            }
         }
         try {
             Files.createDirectories(file.getParent());
