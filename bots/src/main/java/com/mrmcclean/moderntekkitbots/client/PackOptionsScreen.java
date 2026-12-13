@@ -1,6 +1,7 @@
 package com.mrmcclean.moderntekkitbots.client;
 
 import com.mrmcclean.moderntekkitbots.betasurvival.BetaSurvival;
+import com.mrmcclean.moderntekkitbots.net.BotPositionsPayload;
 import com.mrmcclean.moderntekkitbots.net.PackActionPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -15,7 +16,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  */
 public final class PackOptionsScreen extends Screen {
     private final Screen parent;
-    private Button btnNoHunger, btnNoSprint, btnCombat;
+    private Button btnNoHunger, btnNoSprint, btnCombat, btnBotSilent, btnBotTab, btnBotMap;
     private boolean inWorld;
 
     public PackOptionsScreen(Screen parent) {
@@ -80,7 +81,28 @@ public final class PackOptionsScreen extends Screen {
                 .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
         y += 24;
 
-        // Row 5: Essentials
+        // Row 5: Bot Chat Silence, TAB Player List, Minimap & Digital Guide
+        btnBotSilent = addAction(Button.builder(labelBotSilent(), b -> {
+            send("toggle_bot_silent", "");
+            BotPositionsPayload.clientSilent = !BotPositionsPayload.clientSilent;
+            b.setMessage(labelBotSilent());
+        }).bounds(left, y, w4, 20).build());
+        btnBotTab = addAction(Button.builder(labelBotTab(), b -> {
+            send("toggle_bot_tablist", "");
+            BotPositionsPayload.clientShowInTab = !BotPositionsPayload.clientShowInTab;
+            b.setMessage(labelBotTab());
+        }).bounds(left + (w4 + 4), y, w4, 20).build());
+        btnBotMap = addAction(Button.builder(labelBotMap(), b -> {
+            send("toggle_bot_minimap", "");
+            BotPositionsPayload.clientShowOnMinimap = !BotPositionsPayload.clientShowOnMinimap;
+            b.setMessage(labelBotMap());
+        }).bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Digital Guide"),
+                b -> Minecraft.getInstance().setScreen(new DigitalGuideScreen(this)))
+                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
+        y += 24;
+
+        // Row 6: Essentials
         addAction(Button.builder(Component.literal("Set Home"), b -> { send("sethome", ""); onClose(); })
                 .bounds(left, y, w4, 20).build());
         addAction(Button.builder(Component.literal("Go Home"), b -> { send("home", ""); onClose(); })
@@ -89,14 +111,14 @@ public final class PackOptionsScreen extends Screen {
                 .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
         addAction(Button.builder(Component.literal("Go Back"), b -> { send("back", ""); onClose(); })
                 .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 28;
+        y += 24;
 
-        // Row 6: Chapter 6 Goals & 6-Era History Museum
+        // Row 7: Chapter 6 Goals & 6-Era History Museum
         addAction(Button.builder(Component.literal("Chapter 6 Goals"), b -> { send("goals", ""); onClose(); })
                 .bounds(left, y, w2, 20).build());
         addAction(Button.builder(Component.literal("Build 6-Era Museum"), b -> { send("museum_build", ""); onClose(); })
                 .bounds(right, y, w2, 20).build());
-        y += 30;
+        y += 26;
 
         // Done
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
@@ -114,6 +136,21 @@ public final class PackOptionsScreen extends Screen {
         if (btnNoHunger != null) btnNoHunger.setMessage(labelNoHunger());
         if (btnNoSprint != null) btnNoSprint.setMessage(labelNoSprint());
         if (btnCombat != null) btnCombat.setMessage(labelCombat());
+        if (btnBotSilent != null) btnBotSilent.setMessage(labelBotSilent());
+        if (btnBotTab != null) btnBotTab.setMessage(labelBotTab());
+        if (btnBotMap != null) btnBotMap.setMessage(labelBotMap());
+    }
+
+    private static Component labelBotSilent() {
+        return Component.literal("Silent: " + (BotPositionsPayload.clientSilent ? "ON" : "OFF"));
+    }
+
+    private static Component labelBotTab() {
+        return Component.literal("TAB: " + (BotPositionsPayload.clientShowInTab ? "ON" : "OFF"));
+    }
+
+    private static Component labelBotMap() {
+        return Component.literal("Map: " + (BotPositionsPayload.clientShowOnMinimap ? "ON" : "OFF"));
     }
 
     private static Component labelNoHunger() {

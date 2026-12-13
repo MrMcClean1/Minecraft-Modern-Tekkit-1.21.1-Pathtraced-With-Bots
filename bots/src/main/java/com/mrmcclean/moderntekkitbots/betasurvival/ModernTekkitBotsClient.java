@@ -2,6 +2,7 @@ package com.mrmcclean.moderntekkitbots.betasurvival;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mrmcclean.moderntekkitbots.ModernTekkitBots;
+import com.mrmcclean.moderntekkitbots.client.DigitalGuideScreen;
 import com.mrmcclean.moderntekkitbots.client.PackOptionsScreen;
 import com.mrmcclean.moderntekkitbots.client.RadialWheelScreen;
 import net.minecraft.client.KeyMapping;
@@ -9,7 +10,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
@@ -17,6 +20,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -43,6 +47,19 @@ public final class ModernTekkitBotsClient {
         NeoForge.EVENT_BUS.addListener(BetaSurvivalClient::onItemTooltip);
         NeoForge.EVENT_BUS.addListener(this::onClientTickWheel);
         NeoForge.EVENT_BUS.addListener(this::onScreenInit);
+        NeoForge.EVENT_BUS.addListener(this::onRightClickDigitalGuide);
+    }
+
+    /** Intercepts right-click on ValkyrieLib's unfinished Digital Guide stub (`valkyrielib:guide`) and opens our working 4-tab ATM10 Digital Guide! */
+    private void onRightClickDigitalGuide(PlayerInteractEvent.RightClickItem event) {
+        if (!event.getLevel().isClientSide()) return;
+        var key = BuiltInRegistries.ITEM.getKey(event.getItemStack().getItem());
+        if (key != null && "valkyrielib".equals(key.getNamespace()) && "guide".equals(key.getPath())) {
+            event.setCancellationResult(InteractionResult.SUCCESS);
+            event.setCanceled(true);
+            Minecraft mc = Minecraft.getInstance();
+            mc.execute(() -> mc.setScreen(new DigitalGuideScreen(null)));
+        }
     }
 
     private void onRegisterKeys(RegisterKeyMappingsEvent event) {

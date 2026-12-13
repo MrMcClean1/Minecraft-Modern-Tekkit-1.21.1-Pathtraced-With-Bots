@@ -1,9 +1,9 @@
 {
-  "name": "Through the Ages: Chapter 6 (Modern Tekkit PT)",
-  "landing_text": "Welcome to Chapter 6: Modern Tekkit PT on Minecraft 1.21.1 NeoForge.$(br2)This pack unites Create 6, Mekanism, Applied Energistics 2, ProjectE, Powah, Industrial Foregoing, Modern Industrialization, Ars Nouveau, Twilight Forest, The Aether, Rust FFM AI Companions, Beta Survival toggles, and Vulkan Hardware Ray Tracing.",
+  "name": "Through the Ages: Chapter 6 (ATM10 Path-Traced)",
+  "landing_text": "Welcome to Chapter 6: All the Mods 10 Path-Traced (ATM10 v8.7) on Minecraft 1.21.1 NeoForge.$(br2)This pack unites all ~500 ATM10 mods (Create 6, Mekanism, Applied Energistics 2, Modern Industrialization, Powah, Industrial Foregoing, Mystical Agriculture, Productive Bees, Forbidden & Arcanus, Ars Nouveau, Twilight Forest, The Aether) with Rust FFM AI Companions, Simple Voice Chat + Whisper voice orders, Distant Horizons, Beta Survival split toggles, and Vulkan Hardware Ray Tracing.",
   "book_texture": "patchouli:textures/gui/book_blue.png",
   "model": "patchouli:book_blue",
   "show_progress": false,
-  "version": 1,
+  "version": 2,
   "use_resource_pack": true
 }

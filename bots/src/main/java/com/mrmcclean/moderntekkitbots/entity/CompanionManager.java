@@ -6,10 +6,14 @@ import com.mojang.authlib.GameProfile;
 import com.mrmcclean.moderntekkitbots.BotConfig;
 import com.mrmcclean.moderntekkitbots.ffi.RustCore;
 import com.mrmcclean.moderntekkitbots.machine.MachineDoctor;
+import com.mrmcclean.moderntekkitbots.net.BotPositionsPayload;
 import com.mrmcclean.moderntekkitbots.think.OllamaAgent;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -17,6 +21,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -25,6 +30,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.common.util.FakePlayerFactory;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -69,12 +75,38 @@ public final class CompanionManager {
     private int loadedRecipes = 0;
     private long serverTick = 0;
     private boolean persistentSpawned = false;
+    private volatile boolean silentUnlessSpokenTo = true;
+    private volatile boolean showBotsInTabList = true;
+    private volatile boolean showBotsOnMinimap = true;
 
     public CompanionManager(Path configDir) {
         this.roster = new BotRoster(configDir);
     }
 
+    public boolean isSilentUnlessSpokenTo() { return silentUnlessSpokenTo; }
+    public boolean isShowBotsInTabList() { return showBotsInTabList; }
+    public boolean isShowBotsOnMinimap() { return showBotsOnMinimap; }
+
+    public void setSilentUnlessSpokenTo(MinecraftServer server, boolean silent) {
+        this.silentUnlessSpokenTo = silent;
+        syncPositionsToAll(server);
+    }
+
+    public void setShowBotsInTabList(MinecraftServer server, boolean show) {
+        this.showBotsInTabList = show;
+        syncTabListToAll(server);
+        syncPositionsToAll(server);
+    }
+
+    public void setShowBotsOnMinimap(MinecraftServer server, boolean show) {
+        this.showBotsOnMinimap = show;
+        syncPositionsToAll(server);
+    }
+
     public void onServerStarted(MinecraftServer server) {
+        this.silentUnlessSpokenTo = BotConfig.BOT_SILENT_UNLESS_SPOKEN_TO.get();
+        this.showBotsInTabList = BotConfig.SHOW_BOTS_IN_TAB_LIST.get();
+        this.showBotsOnMinimap = BotConfig.SHOW_BOTS_ON_MINIMAP.get();
         if (BotConfig.USE_RUST_FFM.get() && RustCore.isAvailable()) {
             navHandle = RustCore.navCreate();
             plannerHandle = RustCore.plannerCreate();
@@ -143,8 +175,85 @@ public final class CompanionManager {
         }
         uploadNearbySections(level, pos, 2);
         remember(name, "episode", "Spawned at " + pos.toShortString() + " in " + level.dimension().location(), pos, 1.0f);
-        broadcast(level.getServer(), "<" + name + "> Ready to help with ATM10.");
+        if (!silentUnlessSpokenTo) {
+            broadcast(level.getServer(), "<" + name + "> Ready to help with ATM10.");
+        }
+        ensureBotScoreboardTeam(level.getServer(), name);
+        syncTabListToAll(level.getServer());
+        syncPositionsToAll(level.getServer());
         return state;
+    }
+
+    public void onPlayerLoggedIn(ServerPlayer player) {
+        if (player == null || player instanceof FakePlayer) return;
+        syncTabListToPlayer(player);
+        PacketDistributor.sendToPlayer(player, buildPositionsPayload());
+    }
+
+    private void ensureBotScoreboardTeam(MinecraftServer server, String botName) {
+        if (server == null) return;
+        try {
+            var sb = server.getScoreboard();
+            var team = sb.getPlayerTeam("moderntekkit_bots");
+            if (team == null) {
+                team = sb.addPlayerTeam("moderntekkit_bots");
+                team.setPlayerPrefix(Component.literal("[Bot] ").withStyle(ChatFormatting.AQUA));
+                team.setColor(ChatFormatting.AQUA);
+            }
+            sb.addPlayerToTeam(botName, team);
+        } catch (Throwable ignored) {}
+    }
+
+    private ClientboundPlayerInfoUpdatePacket buildTabAddPacket() {
+        List<ServerPlayer> botPlayers = new ArrayList<>();
+        for (BotState b : bots.values()) {
+            botPlayers.add(b.player);
+        }
+        EnumSet<ClientboundPlayerInfoUpdatePacket.Action> actions = EnumSet.of(
+                ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
+                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LISTED,
+                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LATENCY,
+                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE,
+                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME
+        );
+        return new ClientboundPlayerInfoUpdatePacket(actions, botPlayers);
+    }
+
+    private void syncTabListToPlayer(ServerPlayer target) {
+        if (target == null || target instanceof FakePlayer || target.connection == null || bots.isEmpty()) return;
+        if (showBotsInTabList) {
+            target.connection.send(buildTabAddPacket());
+        } else {
+            List<UUID> ids = bots.values().stream().map(b -> b.player.getUUID()).toList();
+            target.connection.send(new ClientboundPlayerInfoRemovePacket(ids));
+        }
+    }
+
+    public void syncTabListToAll(MinecraftServer server) {
+        if (server == null || bots.isEmpty()) return;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            syncTabListToPlayer(p);
+        }
+    }
+
+    private BotPositionsPayload buildPositionsPayload() {
+        List<BotPositionsPayload.BotMarker> list = new ArrayList<>();
+        for (BotState b : bots.values()) {
+            BlockPos bp = b.player.blockPosition();
+            String dim = b.player.serverLevel().dimension().location().toString();
+            list.add(new BotPositionsPayload.BotMarker(b.name, dim, bp.getX(), bp.getY(), bp.getZ(), b.activeGoal));
+        }
+        return new BotPositionsPayload(silentUnlessSpokenTo, showBotsInTabList, showBotsOnMinimap, list);
+    }
+
+    public void syncPositionsToAll(MinecraftServer server) {
+        if (server == null) return;
+        BotPositionsPayload payload = buildPositionsPayload();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (!(p instanceof FakePlayer)) {
+                PacketDistributor.sendToPlayer(p, payload);
+            }
+        }
     }
 
     public void tick(MinecraftServer server) {
@@ -155,6 +264,9 @@ public final class CompanionManager {
         }
         if (serverTick % 6000 == 0) {
             persistActiveBotPositions();
+        }
+        if (serverTick % 40 == 0 && !bots.isEmpty()) {
+            syncPositionsToAll(server);
         }
         for (BotState bot : bots.values()) {
             // Advance along active Rust 3D A* path every 4 ticks
@@ -172,6 +284,7 @@ public final class CompanionManager {
     }
 
     public void handleChatOrder(ServerPlayer speaker, String message) {
+        if (speaker == null || speaker instanceof FakePlayer || message == null || message.isBlank()) return;
         String low = message.toLowerCase(Locale.ROOT);
         for (BotState bot : bots.values()) {
             if (low.contains(bot.name.toLowerCase(Locale.ROOT))) {
@@ -182,8 +295,9 @@ public final class CompanionManager {
     }
 
     private void runAutonomousPlan(MinecraftServer server, BotState bot, String userMessage) {
+        final boolean spokenTo = (userMessage != null && !userMessage.isBlank());
         BlockPos pos = bot.player.blockPosition();
-        String query = userMessage != null ? userMessage : (bot.activeGoal + " " + bot.name);
+        String query = spokenTo ? userMessage : (bot.activeGoal + " " + bot.name);
         String memories = RustCore.memQuery(memHandle, bot.name, query, 4);
         String stateCtx = "Pos=" + pos.toShortString()
                 + ", Health=" + (int) bot.player.getHealth() + "/20"
@@ -191,14 +305,15 @@ public final class CompanionManager {
                 + ", Inventory=" + summarizeInventory(bot.player);
 
         OllamaAgent.planAsync(bot.name, stateCtx, memories, userMessage).thenAccept(action -> {
-            server.execute(() -> executeAction(server, bot, action));
+            server.execute(() -> executeAction(server, bot, action, spokenTo));
         });
     }
 
-    private void executeAction(MinecraftServer server, BotState bot, OllamaAgent.AgentAction action) {
+    private void executeAction(MinecraftServer server, BotState bot, OllamaAgent.AgentAction action, boolean spokenTo) {
         bot.activeGoal = action.tool() + (action.target().isEmpty() ? "" : ":" + action.target());
+        boolean allowChat = spokenTo || !silentUnlessSpokenTo;
         if (action.say() != null && !action.say().isEmpty()) {
-            sayQuietOrBroadcast(server, bot, action.say(), true);
+            sayQuietOrBroadcast(server, bot, action.say(), allowChat);
         }
 
         ServerLevel level = bot.player.serverLevel();
@@ -231,7 +346,7 @@ public final class CompanionManager {
                 if (player != null) {
                     String diag = diagnoseLookedAtMachine(player);
                     remember(bot.name, "machine", diag, pos, 1.5f);
-                    broadcast(server, "<" + bot.name + "> " + diag);
+                    sayQuietOrBroadcast(server, bot, diag, allowChat);
                 }
             }
             case "feed_machine" -> {
@@ -241,7 +356,7 @@ public final class CompanionManager {
                 if (player != null) {
                     String res = feedLookedAtMachine(player, action.target());
                     remember(bot.name, "machine", res, pos, 1.4f);
-                    broadcast(server, "<" + bot.name + "> " + res);
+                    sayQuietOrBroadcast(server, bot, res, allowChat);
                 }
             }
             case "collect_machine" -> {
@@ -251,7 +366,7 @@ public final class CompanionManager {
                 if (player != null) {
                     String res = collectLookedAtMachine(player);
                     remember(bot.name, "machine", res, pos, 1.4f);
-                    broadcast(server, "<" + bot.name + "> " + res);
+                    sayQuietOrBroadcast(server, bot, res, allowChat);
                 }
             }
             case "mine" -> {

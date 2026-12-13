@@ -283,7 +283,11 @@ def main() -> int:
     print(f"  PASS  09_reg_no_preview_bytecode      ({checked_classes:4d} compiled .class files verified)")
 
     # P10: Regression - dedicated server Dist.CLIENT isolation across bots & pathtracer
-    client_allow = {"BetaSurvivalClient.java", "ModernTekkitBotsClient.java", "PackOptionsScreen.java", "RadialWheelScreen.java"}
+    client_allow = {
+        "BetaSurvivalClient.java", "ModernTekkitBotsClient.java",
+        "PackOptionsScreen.java", "RadialWheelScreen.java",
+        "DigitalGuideScreen.java", "JourneyMapBotPlugin.java",
+    }
     for java_file in (ROOT / "bots/src/main/java").rglob("*.java"):
         if java_file.name in client_allow:
             continue
@@ -400,7 +404,12 @@ def main() -> int:
     assert "@ForgeVoicechatPlugin" in svc_src and "MicrophonePacketEvent" in svc_src and "onVoicePcm48k" in svc_src and "PlayerDisconnectedEvent" in svc_src
     vkbase_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/core/VkBase.java").read_text(encoding="utf-8")
     assert "MemoryStack.create(512 * 1024)" in vkbase_src and "vkStackPush()" in vkbase_src and "runWithBigLwjglStack" in vkbase_src
-    print("  PASS  18_reg_all_4_limits_fixed       (VoxelShape RT, DH passthrough, 512KB VK_STACK+TLS, feed/collect/multiblock, live SVC->Whisper)")
+    assert "silentUnlessSpokenTo" in cm_src and "ClientboundPlayerInfoUpdatePacket" in cm_src and "BotPositionsPayload" in cm_src
+    jm_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/client/JourneyMapBotPlugin.java").read_text(encoding="utf-8")
+    assert "@JourneyMapPlugin" in jm_src and "showBotsOnMinimap" in jm_src
+    dg_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/client/DigitalGuideScreen.java").read_text(encoding="utf-8")
+    assert "ATM10 Path-Traced - Digital Guide" in dg_src
+    print("  PASS  18_reg_all_4_limits_fixed       (SVGF PT, VoxelShape, DH, 512KB VK_STACK, feed/collect, SVC->Whisper, TAB+JM+DigitalGuide+Silent)")
 
     print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 18/18 suites PASSED (0 failures)")
     return 0

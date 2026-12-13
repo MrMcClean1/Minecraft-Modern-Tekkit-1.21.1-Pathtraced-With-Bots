@@ -12,10 +12,12 @@ base {
 
 repositories {
     maven { url = 'https://maven.maxhenkel.de/repository/public' }
+    maven { url = 'https://jm.gserv.me/repository/maven-public/' }
 }
 
 dependencies {
     compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.0'
+    compileOnly 'info.journeymap:journeymap-api-neoforge:2.0.0-1.21.1-SNAPSHOT'
 }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
