@@ -1,20 +1,22 @@
-# ATM10 Path-Traced + Bots - Java 21 Low-Pause G1GC Server JVM Args (Fallback)
-# Tuned for 16 GB RAM dedicated servers when running local Ollama on the same box.
--Xms6G
--Xmx8G
+# ATM10 Path-Traced + Bots - Java 21 Low-Pause G1GC Server JVM Args (i7-3820 12 GB Max)
+# Dynamic 4 GB -> 12 GB heap with ActiveProcessorCount=6 for 4C/8T CPUs.
+-Xms4G
+-Xmx12G
 -XX:+UseG1GC
 -XX:+ParallelRefProcEnabled
--XX:MaxGCPauseMillis=50
+-XX:ActiveProcessorCount=6
+-XX:ConcGCThreads=2
+-XX:ParallelGCThreads=4
+-XX:MaxGCPauseMillis=60
 -XX:+UnlockExperimentalVMOptions
 -XX:+DisableExplicitGC
--XX:+AlwaysPreTouch
--XX:G1NewSizePercent=30
--XX:G1MaxNewSizePercent=40
+-XX:G1NewSizePercent=25
+-XX:G1MaxNewSizePercent=35
 -XX:G1HeapRegionSize=16M
 -XX:G1ReservePercent=15
 -XX:G1HeapWastePercent=5
 -XX:G1MixedGCCountTarget=4
--XX:InitiatingHeapOccupancyPercent=15
+-XX:InitiatingHeapOccupancyPercent=20
 -XX:G1MixedGCLiveThresholdPercent=90
 -XX:G1RSetUpdatingPauseTimePercent=5
 -XX:SurvivorRatio=32

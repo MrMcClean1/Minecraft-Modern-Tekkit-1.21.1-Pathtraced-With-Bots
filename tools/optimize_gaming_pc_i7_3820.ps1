@@ -51,16 +51,16 @@ if ($useOffload) {
 python @optArgs
 if ($LASTEXITCODE -ne 0) { throw "optimize_atm10_server.py failed" }
 
-# 2. Tune user_jvm_args.txt specifically for 4C/8T i7-3820 + 16 GB DDR3
+# 2. Tune user_jvm_args.txt specifically for 4C/8T i7-3820 + 16 GB DDR3 (up to 12 GB max heap)
 $jvmFile = Join-Path $ServerDir "user_jvm_args.txt"
 if ($useOffload) {
     $jvmArgs = @"
-# i7-3820 (4C/8T) + 16 GB DDR3 - ATM10 v8.7 with Client RTX LLM Offload
+# i7-3820 (4C/8T) + 16 GB DDR3 - ATM10 v8.7 with Client RTX LLM Offload (12 GB max)
 -Xms4G
--Xmx8G
+-Xmx12G
 -XX:+UseZGC
 -XX:+ZGenerational
--XX:SoftMaxHeapSize=6G
+-XX:SoftMaxHeapSize=8G
 -XX:ActiveProcessorCount=6
 -XX:+DisableExplicitGC
 -XX:+PerfDisableSharedMem
@@ -69,9 +69,9 @@ if ($useOffload) {
 "@
 } else {
     $jvmArgs = @"
-# i7-3820 (4C/8T) + 16 GB DDR3 + Local GTX 1060 6 GB Ollama - ATM10 v8.7
+# i7-3820 (4C/8T) + 16 GB DDR3 + Local GTX 1060 6 GB Ollama - ATM10 v8.7 (12 GB max)
 -Xms4G
--Xmx7G
+-Xmx12G
 -XX:+UseG1GC
 -XX:+ParallelRefProcEnabled
 -XX:ActiveProcessorCount=6

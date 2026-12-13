@@ -30,6 +30,22 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ServerFilesUrl = "https://mediafilez.forgecdn.net/files/10130/202/ServerFiles-8.7.zip"
+$VoiceChatUrl = "https://cdn.modrinth.com/data/9eGKb6K1/versions/2s7zUspF/voicechat-neoforge-1.21.1-2.6.22.jar"
+$DistantHorizonsUrl = "https://cdn.modrinth.com/data/uCdwusMi/versions/BoqqUsRP/DistantHorizons-3.4.1-1.21.1-fabric-neoforge.jar"
+
+function Install-ExtraMods([string]$TargetModsDir) {
+    $extras = @(
+        @{ File = "voicechat-neoforge-1.21.1-2.6.22.jar"; Url = $VoiceChatUrl },
+        @{ File = "DistantHorizons-3.4.1-1.21.1-fabric-neoforge.jar"; Url = $DistantHorizonsUrl }
+    )
+    foreach ($ex in $extras) {
+        $dst = Join-Path $TargetModsDir $ex.File
+        if (-not (Test-Path $dst)) {
+            Write-Host "  Downloading $($ex.File)..."
+            curl.exe -sL --retry 3 -o $dst $ex.Url
+        }
+    }
+}
 
 if (-not $ServerDir -and -not $ClientInstanceDir) {
     Write-Host "Specify -ServerDir <path> and/or -ClientInstanceDir <path>." -ForegroundColor Yellow
@@ -94,6 +110,14 @@ if ($ServerDir) {
     python @optArgs
     if ($LASTEXITCODE -ne 0) { throw "optimize_atm10_server.py failed" }
 
+    # Install Simple Voice Chat (UDP 25566) + Distant Horizons (3.4.1) on server
+    Install-ExtraMods (Join-Path $ServerDir "mods")
+    $vcCfgDir = Join-Path $ServerDir "config\voicechat"
+    New-Item -ItemType Directory -Force -Path $vcCfgDir | Out-Null
+    Copy-Item -Force (Join-Path $RepoRoot "pack\server-optimized\voicechat-server.properties") (Join-Path $vcCfgDir "voicechat-server.properties")
+    $dhCfg = Join-Path $RepoRoot "pack\server-optimized\DistantHorizons.toml"
+    if (Test-Path $dhCfg) { Copy-Item -Force $dhCfg (Join-Path $ServerDir "config\DistantHorizons.toml") }
+
     Write-Host "  Server ready! Launch with: $ServerDir\start-atm10-optimized.bat" -ForegroundColor Green
 }
 
@@ -109,6 +133,7 @@ if ($ClientInstanceDir) {
     if (Test-Path $BotsJar) { Copy-Item -Force $BotsJar (Join-Path $modsDir "moderntekkitbots-1.0.0.jar") }
     if (Test-Path $PtJar)   { Copy-Item -Force $PtJar   (Join-Path $modsDir "moderntekkitpt-1.0.0.jar") }
     if (Test-Path $RustDll) { Copy-Item -Force $RustDll (Join-Path $mcDir "rust_core.dll") }
+    Install-ExtraMods $modsDir
 
     # Overlay fork configs/kubejs/datapacks
     foreach ($sub in @("config", "defaultconfigs", "kubejs", "datapacks")) {

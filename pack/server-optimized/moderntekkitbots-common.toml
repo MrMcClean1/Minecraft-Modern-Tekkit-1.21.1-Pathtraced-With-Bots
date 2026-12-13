@@ -40,7 +40,7 @@
 
 [voice]
 	#Bridge Simple Voice Chat 48kHz audio through Rust VAD/resampler into local Whisper.
-	voiceBridgeEnabled = false
+	voiceBridgeEnabled = true
 	#Path to local whisper-cli executable (optional).
 	whisperCliPath = "moderntekkit-voice/whisper-cli.exe"
 	#Path to local ggml whisper model (optional).
