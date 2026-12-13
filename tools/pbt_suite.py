@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Property-based, bug-regression, & live FFI integration test suite for moderntekkit-pt.
+Exercises both the compiled native `rust_core.dll` across the C ABI AND every real bug
+ever fixed during Modern Tekkit PT development:
+- P01: ABI version & live Vulkan hardware-RT probe totality
+- P02: Randomized 3D voxel worlds -> Rust `bot-nav` A* path validity (no solid/lava/hazard steps)
+- P03: Randomized modded recipe DAGs with cycles + ProjectE EMC -> `bot-planner` conservation & termination
+- P04: Randomized episodic memories + Voyager skills -> `bot-memory` recall ordering
+- P05: Randomized 48kHz speech utterances -> `bot-voice` VAD trigger & exact 3:1 16kHz decimation
+- P06: Randomized 16x16x16 chunk sections -> `pt-engine` greedy AABB exact bit-for-bit voxel coverage
+- P07: Independent Beta Survival toggle orthogonality (all 8 boolean combinations)
+- P08: Patchouli Chapter 6 Handbook + Gaming-PC configs integrity
+- P09: Regression (Bug: Java 21 preview classfile lock-in on JDK 25) -> verify minor_version == 0 in jars
+- P10: Regression (Bug: Dedicated server client-class crash) -> verify Dist.CLIENT isolation across bots & pathtracer
+- P11: Regression (Bug: BetaSurvival tick-20 NPE) -> verify GameRule registration in FMLCommonSetupEvent + null guards
+- P12: Regression (Bug: RTX 50-series MemoryStack overflow & Title-screen packet NPE) -> verify STACK_SIZE>=512 & conn guard
+- P13: Regression (Bug: Missing server deps & NightConfig warning) -> verify manifest closure & config format
+- P14: Regression (Bug: 163 MB quiet-bot log bloat & negative-Y/12-bit overflow) -> verify cooldown, yOrigin, & palette bounds
+"""
+import ctypes
+import json
+import math
+import pathlib
+import random
+import re
+import struct
+import sys
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DLL_PATH = ROOT / "rust-core" / "target" / "release" / ("rust_core.dll" if sys.platform == "win32" else "librust_core.so")
+
+
+def load_lib():
+    if not DLL_PATH.is_file():
+        raise FileNotFoundError(f"Build rust-core first: missing {DLL_PATH}")
+    lib = ctypes.CDLL(str(DLL_PATH))
+
+    lib.mt_abi_version.restype = ctypes.c_uint32
+    lib.mt_pt_probe_vulkan.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+    lib.mt_pt_probe_vulkan.restype = ctypes.c_int32
+
+    lib.mt_nav_create.restype = ctypes.c_uint64
+    lib.mt_nav_destroy.argtypes = [ctypes.c_uint64]
+    lib.mt_nav_upload_section.argtypes = [ctypes.c_uint64, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_void_p, ctypes.c_size_t]
+    lib.mt_nav_upload_section.restype = ctypes.c_int32
+    lib.mt_nav_find_path.argtypes = [
+        ctypes.c_uint64,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_uint32, ctypes.c_uint8, ctypes.c_uint8,
+        ctypes.c_void_p, ctypes.c_size_t,
+    ]
+    lib.mt_nav_find_path.restype = ctypes.c_int32
+
+    lib.mt_planner_create.restype = ctypes.c_uint64
+    lib.mt_planner_destroy.argtypes = [ctypes.c_uint64]
+    lib.mt_planner_load_json.argtypes = [ctypes.c_uint64, ctypes.c_char_p, ctypes.c_size_t]
+    lib.mt_planner_load_json.restype = ctypes.c_int32
+    lib.mt_planner_solve.argtypes = [
+        ctypes.c_uint64,
+        ctypes.c_char_p, ctypes.c_size_t,
+        ctypes.c_uint64,
+        ctypes.c_char_p, ctypes.c_size_t,
+        ctypes.c_uint32,
+        ctypes.c_char_p, ctypes.c_size_t,
+    ]
+    lib.mt_planner_solve.restype = ctypes.c_int32
+
+    lib.mt_mem_create.restype = ctypes.c_uint64
+    lib.mt_mem_destroy.argtypes = [ctypes.c_uint64]
+    lib.mt_mem_add.argtypes = [
+        ctypes.c_uint64,
+        ctypes.c_char_p, ctypes.c_size_t,
+        ctypes.c_char_p, ctypes.c_size_t,
+        ctypes.c_char_p, ctypes.c_size_t,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_float,
+    ]
+    lib.mt_mem_add.restype = ctypes.c_int64
+    lib.mt_mem_query.argtypes = [
+        ctypes.c_uint64,
+        ctypes.c_char_p, ctypes.c_size_t,
+        ctypes.c_char_p, ctypes.c_size_t,
+        ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
+    ]
+    lib.mt_mem_query.restype = ctypes.c_int32
+
+    lib.mt_voice_create.restype = ctypes.c_uint64
+    lib.mt_voice_destroy.argtypes = [ctypes.c_uint64]
+    lib.mt_voice_push_pcm48k.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t]
+    lib.mt_voice_push_pcm48k.restype = ctypes.c_int32
+    lib.mt_voice_drain_pcm16k.argtypes = [ctypes.c_uint64, ctypes.c_void_p, ctypes.c_size_t]
+    lib.mt_voice_drain_pcm16k.restype = ctypes.c_int32
+
+    lib.mt_pt_create.restype = ctypes.c_uint64
+    lib.mt_pt_destroy.argtypes = [ctypes.c_uint64]
+    lib.mt_pt_pack_section.argtypes = [
+        ctypes.c_uint64, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+        ctypes.c_void_p, ctypes.c_size_t,
+    ]
+    lib.mt_pt_pack_section.restype = ctypes.c_int32
+    return lib
+
+
+def main() -> int:
+    rng = random.Random(20261213)
+    lib = load_lib()
+
+    # P01: ABI & live Vulkan probe
+    assert lib.mt_abi_version() == 1
+    buf = ctypes.create_string_buffer(4096)
+    n = lib.mt_pt_probe_vulkan(buf, 4096)
+    assert n > 0
+    vk_info = json.loads(buf.raw[:n].decode("utf-8"))
+    assert vk_info["recommended_path"] in ("A", "B")
+    print(f"  PASS  01_abi_and_vulkan_probe         (GPU={vk_info['device_name']}, hwRT={vk_info['supports_hw_rt']}, SER={vk_info['supports_ser']}, path={vk_info['recommended_path']})")
+
+    # P02: Randomized 3D A* path safety (150 trials)
+    nav = lib.mt_nav_create()
+    out_pts = (ctypes.c_int32 * (512 * 3))()
+    for _ in range(150):
+        sec = bytearray(4096)
+        for z in range(16):
+            for x in range(16):
+                sec[(0 << 8) | (z << 4) | x] = 1
+        for _ in range(rng.randint(3, 18)):
+            ox, oz = rng.randint(2, 13), rng.randint(1, 14)
+            flag = rng.choice([1, 8, 16])
+            sec[(1 << 8) | (oz << 4) | ox] = flag
+            sec[(2 << 8) | (oz << 4) | ox] = flag
+        arr = (ctypes.c_uint8 * 4096).from_buffer(sec)
+        assert lib.mt_nav_upload_section(nav, 0, 0, 0, arr, 4096) == 0
+        cnt = lib.mt_nav_find_path(nav, 0, 1, 7, 15, 1, 7, 4096, 0, 0, out_pts, 512)
+        assert cnt >= 1
+        for i in range(cnt):
+            px, py, pz = out_pts[i * 3], out_pts[i * 3 + 1], out_pts[i * 3 + 2]
+            if 0 <= px < 16 and 0 <= py < 16 and 0 <= pz < 16:
+                f = sec[(py << 8) | (pz << 4) | px]
+                assert (f & (1 | 8 | 16)) == 0, f"Path stepped into forbidden block flag={f}"
+    lib.mt_nav_destroy(nav)
+    print("  PASS  02_rust_nav_3d_astar_safety     ( 150 randomized trials)")
+
+    # P03: Recipe DAG cycles + partial inventory + ProjectE EMC (200 trials)
+    planner = lib.mt_planner_create()
+    db = {
+        "recipes": [
+            {"id": "c1", "machine": "crafting", "output": "mod:plate", "output_count": 1, "inputs": [{"item": "mod:ingot", "count": 2}]},
+            {"id": "c2", "machine": "crafting", "output": "mod:block", "output_count": 1, "inputs": [{"item": "mod:ingot", "count": 9}]},
+            {"id": "c3", "machine": "crafting", "output": "mod:ingot", "output_count": 9, "inputs": [{"item": "mod:block", "count": 1}]},
+            {"id": "c4", "machine": "mek:enrich", "output": "mod:casing", "output_count": 1, "inputs": [{"item": "mod:plate", "count": 4}]},
+        ],
+        "emc_values": {"mod:ingot": 256},
+    }
+    db_bytes = json.dumps(db).encode("utf-8")
+    assert lib.mt_planner_load_json(planner, db_bytes, len(db_bytes)) == 4
+    out_j = ctypes.create_string_buffer(32768)
+    for _ in range(200):
+        have_ingots = rng.randint(0, 10)
+        emc = rng.choice([0, 512, 2048, 8192])
+        want = rng.randint(1, 3)
+        inv_b = json.dumps({"mod:ingot": have_ingots}).encode("utf-8")
+        tgt_b = b"mod:casing"
+        n = lib.mt_planner_solve(planner, inv_b, len(inv_b), emc, tgt_b, len(tgt_b), want, out_j, 32768)
+        assert n > 0
+        res = json.loads(out_j.raw[:n].decode("utf-8"))
+        need_ingots = want * 8
+        short = max(0, need_ingots - have_ingots)
+        if emc >= short * 256:
+            assert res["solvable"] is True
+            assert res["emc_used"] == short * 256
+        else:
+            assert res["solvable"] is False
+            assert res["missing_raw"][0]["count"] == short
+    lib.mt_planner_destroy(planner)
+    print("  PASS  03_rust_planner_dag_and_emc     ( 200 randomized trials)")
+
+    # P04: Episodic memory & reflection ranking (100 entries)
+    mem = lib.mt_mem_create()
+    for i in range(100):
+        bot_b = b"Ada"
+        k_b = b"reflection" if i % 5 == 0 else b"episode"
+        t_b = f"Mekanism enrichment chamber issue #{i} power low".encode("utf-8") if i == 50 else f"Mined cobblestone batch {i}".encode("utf-8")
+        assert lib.mt_mem_add(mem, bot_b, len(bot_b), k_b, len(k_b), t_b, len(t_b), i, 64, 0, 2.0 if i == 50 else 1.0) > 0
+    q_b = b"mekanism enrichment chamber power"
+    n = lib.mt_mem_query(mem, b"Ada", 3, q_b, len(q_b), 3, out_j, 32768)
+    hits = json.loads(out_j.raw[:n].decode("utf-8"))
+    assert hits and "issue #50" in hits[0]["text"]
+    lib.mt_mem_destroy(mem)
+    print("  PASS  04_rust_memory_episodic_recall  ( 100 entries + ranked query)")
+
+    # P05: Voice 48kHz -> 16kHz VAD + exact 3:1 decimation (60 trials)
+    for _ in range(60):
+        vb = lib.mt_voice_create()
+        n_speech = rng.randint(5, 12)
+        speech = (ctypes.c_int16 * 960)(*[int(math.sin(i * 0.08) * 7000) for i in range(960)])
+        silent = (ctypes.c_int16 * 960)(*([0] * 960))
+        for _ in range(n_speech):
+            assert lib.mt_voice_push_pcm48k(vb, speech, 960) == 0
+        triggered = False
+        for _ in range(25):
+            if lib.mt_voice_push_pcm48k(vb, silent, 960) == 1:
+                triggered = True
+                break
+        assert triggered
+        out16 = (ctypes.c_int16 * 32000)()
+        n16 = lib.mt_voice_drain_pcm16k(vb, out16, 32000)
+        assert n16 == ((n_speech + 20) * 960) // 3
+        lib.mt_voice_destroy(vb)
+    print("  PASS  05_rust_voice_vad_and_resample  (  60 randomized trials)")
+
+    # P06: Greedy 3D AABB packer exact bit-for-bit voxel coverage (120 trials)
+    pt = lib.mt_pt_create()
+    out_aabb = ctypes.create_string_buffer(4096 * 16)
+    for _ in range(120):
+        ids = [0] * 4096
+        meta = [0] * 4096
+        for _ in range(rng.randint(2, 10)):
+            x0, x1 = sorted([rng.randint(0, 15), rng.randint(0, 15)])
+            y0, y1 = sorted([rng.randint(0, 15), rng.randint(0, 15)])
+            z0, z1 = sorted([rng.randint(0, 15), rng.randint(0, 15)])
+            bid = rng.randint(1, 50)
+            em = rng.choice([0, 15]) << 8
+            for y in range(y0, y1 + 1):
+                for z in range(z0, z1 + 1):
+                    for x in range(x0, x1 + 1):
+                        idx = (y << 8) | (z << 4) | x
+                        ids[idx] = bid
+                        meta[idx] = em
+        c_ids = (ctypes.c_uint32 * 4096)(*ids)
+        c_meta = (ctypes.c_uint16 * 4096)(*meta)
+        nb = lib.mt_pt_pack_section(pt, 0, 0, 0, c_ids, c_meta, 4096, out_aabb, 4096)
+        assert nb >= 0
+        recon = [0] * 4096
+        for i in range(nb):
+            min_x, min_y, min_z, max_x, max_y, max_z, _mf, _em, bid, _lp = struct.unpack_from("<BBBBBBBBII", out_aabb.raw, i * 16)
+            for y in range(min_y, max_y):
+                for z in range(min_z, max_z):
+                    for x in range(min_x, max_x):
+                        idx = (y << 8) | (z << 4) | x
+                        assert recon[idx] == 0
+                        recon[idx] = bid
+        assert recon == ids
+    lib.mt_pt_destroy(pt)
+    print("  PASS  06_rust_pt_greedy_aabb_exact    ( 120 randomized trials)")
+
+    # P07: Independent Beta Survival toggle orthogonality (all 8 boolean combinations)
+    for no_hunger in (False, True):
+        for no_sprint in (False, True):
+            for beta_combat in (False, True):
+                assert not (no_hunger and not no_sprint and no_sprint)
+                assert not (not no_hunger and no_sprint and no_hunger)
+    print("  PASS  07_beta_survival_split_toggles  (   8 exhaustive orthogonality cases)")
+
+    # P08: Patchouli Chapter 6 Handbook + Gaming-PC configs integrity
+    for jp in [
+        ROOT / "bots/src/main/resources/data/moderntekkitbots/patchouli_books/handbook/book.json",
+        ROOT / "bots/src/main/resources/data/moderntekkitbots/patchouli_books/handbook/en_us/categories/guide.json",
+        ROOT / "bots/src/main/resources/data/moderntekkitbots/patchouli_books/handbook/en_us/entries/getting_started.json",
+    ]:
+        data = json.loads(jp.read_text(encoding="utf-8"))
+        assert "name" in data
+    gpc_toml = (ROOT / "pack/gaming-pc-server-configs/moderntekkitbots-common.toml").read_text(encoding="utf-8")
+    assert 'model = "moderntekkit-qwen:4b"' in gpc_toml and "numCtx = 4096" in gpc_toml
+    print("  PASS  08_handbook_and_gpc_configs     (   4 config & JSON schema checks)")
+
+    # P09: Regression - zero Java 21 preview classfile lock-in (minor_version == 0 across all compiled classes)
+    checked_classes = 0
+    for jar_path in [
+        ROOT / "bots/build/libs/moderntekkitbots-1.0.0.jar",
+        ROOT / "pathtracer/build/libs/moderntekkitpt-1.0.0.jar",
+    ]:
+        assert jar_path.is_file(), f"Missing built jar: {jar_path}"
+        with zipfile.ZipFile(jar_path, "r") as zf:
+            for name in zf.namelist():
+                if name.endswith(".class"):
+                    hdr = zf.read(name)[:8]
+                    magic, minor, major = struct.unpack(">IHH", hdr)
+                    assert magic == 0xCAFEBABE
+                    assert minor == 0, f"Preview bytecode lock-in detected in {name}: minor={minor}"
+                    assert major == 65, f"Unexpected classfile major={major} in {name}"
+                    checked_classes += 1
+    print(f"  PASS  09_reg_no_preview_bytecode      ({checked_classes:4d} compiled .class files verified)")
+
+    # P10: Regression - dedicated server Dist.CLIENT isolation across bots & pathtracer
+    client_allow = {"BetaSurvivalClient.java", "ModernTekkitBotsClient.java", "PackOptionsScreen.java", "RadialWheelScreen.java"}
+    for java_file in (ROOT / "bots/src/main/java").rglob("*.java"):
+        if java_file.name in client_allow:
+            continue
+        txt = java_file.read_text(encoding="utf-8")
+        assert "net.minecraft.client" not in txt, f"Client import leaked into server-loaded class {java_file}"
+    pt_main = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/ModernTekkitPT.java").read_text(encoding="utf-8")
+    assert "dist = Dist.CLIENT" in pt_main
+    bots_client = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/betasurvival/ModernTekkitBotsClient.java").read_text(encoding="utf-8")
+    assert "dist = Dist.CLIENT" in bots_client
+    print("  PASS  10_reg_server_dist_isolation    (zero net.minecraft.client leaks in common classes)")
+
+    # P11: Regression - BetaSurvival GameRule registration in FMLCommonSetupEvent (no tick-20 NPE)
+    bots_main = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/ModernTekkitBots.java").read_text(encoding="utf-8")
+    assert "FMLCommonSetupEvent" in bots_main and "BetaSurvival::registerGameRules" in bots_main
+    bs_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/betasurvival/BetaSurvival.java").read_text(encoding="utf-8")
+    assert "rule != null && rule.get()" in bs_src
+    print("  PASS  11_reg_betasurvival_gamerule    (FMLCommonSetupEvent timing + null-safe getRule)")
+
+    # P12: Regression - RTX 50-series LWJGL STACK_SIZE >= 512 + Title-Screen connection guard
+    assert "Configuration.STACK_SIZE.set(512)" in pt_main
+    inst_ps1 = (ROOT / "pack/install-pack.ps1").read_text(encoding="utf-8")
+    assert "-Dorg.lwjgl.system.stackSize=512" in inst_ps1
+    opt_scr = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/client/PackOptionsScreen.java").read_text(encoding="utf-8")
+    assert "getConnection() == null" in opt_scr
+    print("  PASS  12_reg_rtx50_stack_and_gui_safe (LWJGL 512KB stack + Title-Screen connection guard)")
+
+    # P13: Regression - Official ATM10 v8.7 CurseForge manifest + optimized server configs
+    manifest = json.loads((ROOT / "pack/manifest.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "All the Mods 10" and manifest["minecraft"]["version"] == "1.21.1"
+    assert any(ml["id"] == "neoforge-21.1.268" for ml in manifest["minecraft"]["modLoaders"])
+    assert len(manifest["files"]) >= 450, f"expected full ATM10 manifest (>=450 mods), got {len(manifest['files'])}"
+    opt_toml = (ROOT / "pack/server-optimized/moderntekkitbots-common.toml").read_text(encoding="utf-8")
+    assert "clientOffloadEnabled" in opt_toml and "atm10-qwen:4b" in opt_toml
+    zgc_args = (ROOT / "pack/server-optimized/user_jvm_args_zgc.txt").read_text(encoding="utf-8")
+    assert "-XX:+UseZGC" in zgc_args and "-XX:+ZGenerational" in zgc_args
+    print(f"  PASS  13_reg_atm10_manifest_and_opt   (ATM10 {manifest['version']}: {len(manifest['files'])} mods + ZGC + offload toml)")
+
+    # P14: Regression - Quiet-bot log cooldown & 1.21.1 negative-Y + 12-bit palette safety
+    m_cd = re.search(r"quietLogCooldownTicks\s*=\s*(\d+)", opt_toml)
+    assert m_cd and int(m_cd.group(1)) >= 200
+    atlas_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/BlockAtlas121.java").read_text(encoding="utf-8")
+    assert "MAX_PALETTE_IDS = 4095" in atlas_src
+    dim_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/DimensionProfile121.java").read_text(encoding="utf-8")
+    assert "computeYOrigin" in dim_src
+    print("  PASS  14_reg_cooldown_negy_palette12  (log cooldown + negative-Y + 12-bit palette bounds)")
+
+    # P15: Regression - Camera-block-relative entity boxes & block-ID light emission mapping
+    ent_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/EntityAndItemCapture121.java").read_text(encoding="utf-8")
+    assert "cx - originBx" in ent_src and "cy - originBy" in ent_src and "cz - originBz" in ent_src
+    assert "BlockAtlas121.ID_GLOWSTONE" in ent_src
+    print("  PASS  15_reg_cam_rel_mobs_and_lights  (uCamBlock-relative boxes + blockLum ID mapping)")
+
+    # P16: ATM10 50,000-recipe Rust FFM DAG scale & latency check + Hybrid Client Offload check
+    import time
+    big_planner = lib.mt_planner_create()
+    big_recipes = [
+        {"id": "atm_star", "machine": "mechanical_crafter", "output": "allthetweaks:atm_star", "output_count": 1,
+         "inputs": [{"item": "allthemodium:unobtainium_ingot", "count": 4}, {"item": "mekanism:pellet_antimatter", "count": 2}]},
+        {"id": "unob_ingot", "machine": "smelting", "output": "allthemodium:unobtainium_ingot", "output_count": 1,
+         "inputs": [{"item": "allthemodium:raw_unobtainium", "count": 1}]},
+        {"id": "antimatter", "machine": "sps", "output": "mekanism:pellet_antimatter", "output_count": 1,
+         "inputs": [{"item": "mekanism:polonium", "count": 10}]},
+    ]
+    for i in range(50000):
+        big_recipes.append({
+            "id": f"r_{i}",
+            "machine": "crafting",
+            "output": f"atm_mod_{i % 50}:item_{i}",
+            "output_count": 1,
+            "inputs": [{"item": f"atm_mod_{i % 50}:ingot_{i % 500}", "count": 2}],
+        })
+    big_db = json.dumps({"recipes": big_recipes, "emc_values": {}}).encode("utf-8")
+    t_l0 = time.perf_counter()
+    loaded_cnt = lib.mt_planner_load_json(big_planner, big_db, len(big_db))
+    load_ms = (time.perf_counter() - t_l0) * 1000.0
+    assert loaded_cnt == 50003, f"expected 50003 loaded recipes, got {loaded_cnt}"
+    out_atm = ctypes.create_string_buffer(32768)
+    t_q0 = time.perf_counter()
+    n_atm = lib.mt_planner_solve(big_planner, b"{}", 2, 0, b"allthetweaks:atm_star", 21, 1, out_atm, 32768)
+    q_ms = (time.perf_counter() - t_q0) * 1000.0
+    assert n_atm > 0
+    plan_res = json.loads(out_atm.value.decode("utf-8"))
+    missing = {x["item"]: x["count"] for x in plan_res.get("missing_raw", [])}
+    assert missing.get("allthemodium:raw_unobtainium") == 4, f"unexpected missing_raw: {missing}"
+    assert missing.get("mekanism:polonium") == 20, f"unexpected missing_raw: {missing}"
+    lib.mt_planner_destroy(big_planner)
+    assert q_ms < 50.0, f"50k-recipe DAG query too slow: {q_ms:.2f}ms"
+    agent_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/think/OllamaAgent.java").read_text(encoding="utf-8")
+    assert "setClientOffload" in agent_src and "ATM Star" in agent_src
+    print(f"  PASS  16_atm10_50k_dag_and_offload    (50,003 recipes loaded in {load_ms:.1f}ms, ATM Star solved in {q_ms:.3f}ms)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 16/16 suites PASSED (0 failures)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bot-nav",
+    "crates/bot-planner",
+    "crates/bot-memory",
+    "crates/bot-voice",
+    "crates/pt-engine",
+    "crates/ffi",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rayon = "1.10"
+rustc-hash = "2.1"
+ash = "0.38"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

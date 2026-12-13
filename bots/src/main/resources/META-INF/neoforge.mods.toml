@@ -1,0 +1,29 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="moderntekkitbots"
+version="1.0.0"
+displayName="Modern Tekkit Bots (Rust FFM + Ollama)"
+authors="MrMcClean"
+description='''
+Smarter Minecraft 1.21.1 NeoForge AI companions powered by a Rust FFM native core
+(3D A* pathfinding, 40k-recipe GOAP/ProjectE DAG planner, episodic vector memory,
+Voyager skill library, 48kHz->16kHz voice DSP), Universal NeoForge Capabilities
+Machine Doctor, and Ollama native JSON-Schema + Tool Calling.
+'''
+
+[[dependencies.moderntekkitbots]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.moderntekkitbots]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"

@@ -1,45 +1,45 @@
-All The Mods 10
-======
-This is the official repository and issue-tracker for All The Mods 10 1.21.1
+# All the Mods 10 Path-Traced + Rust FFM AI Bots (Fork of AllTheMods/ATM-10)
 
-Does "All The Mods" *really* contain ALL THE MODS? No, of course not.
+A public fork of **[AllTheMods/ATM-10](https://github.com/AllTheMods/ATM-10)** (ATM10 **v8.7**, Minecraft **1.21.1**, NeoForge **21.1.268**, **498 mods**) extended with:
 
-Need Help?
-======
-When reporting an issue, please follow the templates!
+1. **Real-Time Vulkan Hardware Ray Tracing + SER (`pathtracer/` -> `moderntekkitpt-1.0.0.jar`):**
+   - Client-only (`Dist.CLIENT`) Vulkan Hardware-RT pipeline (`VK_KHR_ray_tracing_pipeline` + NVIDIA Shader Execution Reordering) with OpenGL fallback, live `BakedModel` sprite atlas capture, entity/item RT capture, 5x5 bilateral denoiser + ACES tonemapper, and live resource-pack reload.
+   - Zero fragile internal Minecraft mixins (`RenderLevelStageEvent.Stage.AFTER_LEVEL`), coexisting cleanly with ATM10's Sodium, Iris (`shaderPack=` off by default), Flywheel/Create 6, ModernFix, and FerriteCore.
+   - Toggle in-game anytime with **`F6`**.
+2. **Rust FFM Autonomous AI Companions & Pack Options (`bots/` + `rust-core/` -> `moderntekkitbots-1.0.0.jar` + `rust_core.dll`):**
+   - Native Rust off-heap core via Java 21 Foreign Function & Memory (FFM) API: 3D A* pathfinding, 50,000+ recipe ATM10 crafting DAG solver, episodic spatial memory, and voice VAD/DSP.
+   - **Hybrid Client/Server LLM Offload (`/bot offload <http://client-ip:11434>`):** Offloads 100% of bot LLM inference onto an RTX client gaming PC's Ollama server to save server RAM/VRAM, with seamless failover to server-local Ollama (`tools/Modelfile.atm10-qwen4b`) and deterministic Rust fallback.
+   - **ATM10 Progression & Through-the-Ages Museum:** Tracks 25 ATM10 milestones (Create 6, Mekanism, AE2, Modern Industrialization, Mystical Agriculture, Productive Bees, Powah!, Industrial Foregoing, Forbidden & Arcanus, Ars Nouveau, Iron's Spells, Allthemodium, Vibranium, Unobtainium, Twilight Forest, The Aether, ATM Star, and the 6-Era History Museum).
+   - **Controls & UI:** Hold **`H`** for the 8-wedge Radial Wheel, tap **`H`** (or click **`ATM10 PT...`** in Pause/Options) for Pack Options including independent Beta Survival toggles (`betaNoHunger`, `betaNoSprint`, `betaCombat`), Timber, Death Chest, World Amounts presets, and Essentials.
+3. **16 GB Dedicated Server Optimization & Client Offloading (`pack/server-optimized/`, `tools/optimize_atm10_server.py`):**
+   - Automatically strips 9 remaining client-only jars accidentally shipped in ATM10 `ServerFiles-8.7.zip` (468 -> 459 active server jars + `moderntekkitbots`), configures Java 21 Generational ZGC (`-Xms6G -Xmx9G -XX:SoftMaxHeapSize=7G`) or low-pause G1GC, enables ModernFix low-RAM mixins, and tunes `server.properties` for 4C/8T 16 GB DDR3 servers.
+   - See [docs/ATM10_SERVER_OPTIMIZATION_AND_OFFLOAD.md](docs/ATM10_SERVER_OPTIMIZATION_AND_OFFLOAD.md).
+4. **Alpha `1.1.2_01` & Beta `1.6.6` Nostalgia Texture Packs (`tools/build_nostalgia_packs.py`):**
+   - Path-tracer-compatible nostalgia resource packs with automatic live texture reload into Vulkan RT.
 
-|You can also find us on Discord for help<br>or just to chat as well as Reddit|
-|:------------:|
-|<a href="https://discord.gg/3paFjuRfz9"><img src="https://discordapp.com/assets/fc0b01fe10a0b8c602fb0106d8189d9b.png" alt="Join us on Discord!"  width="200" height="68"></a>|
-|<a href="https://www.reddit.com/r/allthemods"><img src="https://www.redditstatic.com/about/assets/reddit-logo.png" alt="/r/AllTheMods on Reddit"  width="200" height="67"></a>|
-<br>
+## Quick Start
 
-#### Modpacks:
-+ [![All the Mods 0](http://cf.way2muchnoise.eu/372309.svg "ATM0") All The Mods 0 - ATM0](https://www.curseforge.com/minecraft/modpacks/all-the-mods-0)
-+ [![All the Mods 1](http://cf.way2muchnoise.eu/242462.svg "ATM1") All The Mods 1 - ATM1](https://www.curseforge.com/minecraft/modpacks/all-the-mods)
-+ [![All the Mods 2](http://cf.way2muchnoise.eu/253707.svg "ATM2") All The Mods 2 - ATM2](https://www.curseforge.com/minecraft/modpacks/all-the-mods-2)
-+ [![All the Mods 3](http://cf.way2muchnoise.eu/269708.svg "ATM3") All The Mods 3 - ATM3](https://www.curseforge.com/minecraft/modpacks/all-the-mods-3)
-+ [![All the Mods 3](http://cf.way2muchnoise.eu/301845.svg "ATM3R") All the Mods 3 - Remix - ATM3R](https://www.curseforge.com/minecraft/modpacks/all-the-mods-3-remix)
-+ [![All the Mods 3 Expert](http://cf.way2muchnoise.eu/325396.svg "ATM3E") All The Mods 3 - Expert - ATM3E](https://www.curseforge.com/minecraft/modpacks/all-the-mods-3-expert)
-+ [![All the Mods 4](http://cf.way2muchnoise.eu/316059.svg "ATM4") All The Mods 4 - ATM4](https://www.curseforge.com/minecraft/modpacks/all-the-mods-4)
-+ [![All the Mods 5](http://cf.way2muchnoise.eu/357494.svg "ATM5") All The Mods 5 - ATM5](https://www.curseforge.com/minecraft/modpacks/all-the-mods-5)
-+ [![All the Mods 6](http://cf.way2muchnoise.eu/381671.svg "ATM6") All The Mods 6 - ATM6](https://www.curseforge.com/minecraft/modpacks/all-the-mods-6)
-+ [![All the Mods SLOP2](http://cf.way2muchnoise.eu/432480.svg "ATMSLOP2") All the Mods - Slice of Pi2](https://www.curseforge.com/minecraft/modpacks/all-the-mods-slice-of-pi2-atm-slop2)
-+ [![All the Mods 6S](http://cf.way2muchnoise.eu/442246.svg "ATM6S") All the Mods 6 - To the Sky - ATM6Sky](https://www.curseforge.com/minecraft/modpacks/all-the-mods-6-to-the-sky-atm6s)
-+ [![All the Magic Spellbound](http://cf.way2muchnoise.eu/500199.svg "ATMSpell") All the Magic Spellbound - ATMS](https://www.curseforge.com/minecraft/modpacks/all-the-magic-spellbound)
-+ [![All the Mods 7](http://cf.way2muchnoise.eu/426926.svg "ATM7") All The Mods 7 - ATM7](https://www.curseforge.com/minecraft/modpacks/all-the-mods-7)
-+ [![All the Mods 7Sky](http://cf.way2muchnoise.eu/655739.svg "ATM7S") All the Mods 7 - To the Sky - ATM7Sky](https://www.curseforge.com/minecraft/modpacks/all-the-mods-7-to-the-sky)
-+ [![All the Mods 8](http://cf.way2muchnoise.eu/520914.svg "ATM8") All The Mods 8 - ATM8](https://www.curseforge.com/minecraft/modpacks/all-the-mods-8)
-+ [![All the Mods Gravitas](http://cf.way2muchnoise.eu/807446.svg "ATMG") All The Mods - Gravitas - ATMG](https://www.curseforge.com/minecraft/modpacks/all-the-mods-gravitas)
-+ [![All the Mods 9](http://cf.way2muchnoise.eu/715572.svg "ATM9") All The Mods 9 - ATM9](https://www.curseforge.com/minecraft/modpacks/all-the-mods-9)
-+ [![All the Mods 9 - No Frills](http://cf.way2muchnoise.eu/959010.svg "ATM9-NF") All The Mods 9 - ATM9 - No Frills](https://www.curseforge.com/minecraft/modpacks/all-the-mods-9-no-frills)
-+ [![All the Mods Gravitas²](http://cf.way2muchnoise.eu/949996.svg "ATMG²") All The Mods - Gravitas² - ATMG²](https://www.curseforge.com/minecraft/modpacks/all-the-mods-gravitas2)
-+ [![Maul The Odds](http://cf.way2muchnoise.eu/987792.svg "MTO") Maul The Odds - MTO](https://www.curseforge.com/minecraft/modpacks/maul-the-odds)
-+ [![All the Mods 9Sky](http://cf.way2muchnoise.eu/967745.svg "ATM9Sky") All The Mods 9 - To The Sky - ATM9Sky](https://www.curseforge.com/minecraft/modpacks/all-the-mods-9-to-the-sky)
-+ [![All the Mods 10](http://cf.way2muchnoise.eu/925200.svg "ATM10") All The Mods 10 - ATM10](https://www.curseforge.com/minecraft/modpacks/all-the-mods-10)
-+ [![All the Mods 10Sky](http://cf.way2muchnoise.eu/1298402.svg "ATM10Sky") All The Mods 10 - To The Sky - ATM10Sky](https://www.curseforge.com/minecraft/modpacks/all-the-mods-10-sky)
-+ [![All the Magic Arcana](http://cf.way2muchnoise.eu/1190911.svg "ATMA") All The Magic - Arcana - ATMA](https://www.curseforge.com/minecraft/modpacks/all-the-magic-arcana)
-+ [![All the Mods 10 Lite](http://cf.way2muchnoise.eu/1298400.svg "ATM10L") All The Mods 10 Lite - ATM10L](https://www.curseforge.com/minecraft/modpacks/all-the-mods-10-lite)
-+ [![All the Mons](http://cf.way2muchnoise.eu/1356598.svg "ATMons") All The Mons - ATMons](https://www.curseforge.com/minecraft/modpacks/all-the-mons)
-+ [![All The Mods 10 - Aeronautics Edition](http://cf.way2muchnoise.eu/1644918.svg "ATM10A") All The Mods 10 - Aeronautics Edition - ATM10A](https://www.curseforge.com/minecraft/modpacks/all-the-mods-10-aeronautics)
-+ [![All The Mods 11](https://cf.way2muchnoise.eu/1148445.svg "ATM11") All The Mods 11 - ATM11](https://www.curseforge.com/minecraft/modpacks/all-the-mods-11)
+### Dedicated Server (Optimized ATM10 v8.7 + Bots)
+```powershell
+.\pack\install-pack.ps1 -ServerDir "C:\MinecraftServer\ATM10-PT" -GcProfile zgc
+# Optional: offload bot LLM to your RTX client PC:
+.\pack\install-pack.ps1 -ServerDir "C:\MinecraftServer\ATM10-PT" -GcProfile zgc -ClientOffloadUrl "http://<CLIENT_PC_IP>:11434"
+```
+
+### Client (MultiMC / Prism Launcher)
+1. Import official ATM10 v8.7 using `pack/manifest.json` (CurseForge Project `925200`, File `10130060`, NeoForge `21.1.268`).
+2. Run the client overlay installer to add `moderntekkitpt-1.0.0.jar`, `moderntekkitbots-1.0.0.jar`, `rust_core.dll`, and the Alpha/Beta nostalgia texture packs:
+```powershell
+.\pack\install-pack.ps1 -ClientInstanceDir "C:\Path\To\MultiMC\instances\ATM10-PT"
+```
+
+## Syncing Upstream ATM10 Updates
+```bash
+git fetch upstream
+git merge upstream/main
+```
+
+## Credits & Upstream License
+- All upstream ATM10 configs, KubeJS scripts, datapacks, quests, and modpack curation belong to the **[All The Mods Team (AllTheMods/ATM-10)](https://github.com/AllTheMods/ATM-10)**. Third-party mod jars are never bundled in this repository and are downloaded directly from CurseForge by your launcher or server installer.
+- Custom modules (`pathtracer/`, `bots/`, `rust-core/`, `tools/`, `pack/server-optimized/`) are MIT licensed (see `LICENSE`).
+- Contributions to `main` are accepted via pull request from forks only (see `CONTRIBUTING.md`).

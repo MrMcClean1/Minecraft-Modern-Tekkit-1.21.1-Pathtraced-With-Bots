@@ -1,0 +1,405 @@
+package com.mrmcclean.moderntekkitbots;
+
+import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mrmcclean.moderntekkitbots.betasurvival.BetaRulesPayload;
+import com.mrmcclean.moderntekkitbots.betasurvival.BetaSurvival;
+import com.mrmcclean.moderntekkitbots.entity.CompanionManager;
+import com.mrmcclean.moderntekkitbots.ffi.RustCore;
+import com.mrmcclean.moderntekkitbots.museum.HistoryMuseum;
+import com.mrmcclean.moderntekkitbots.net.PackActionPayload;
+import com.mrmcclean.moderntekkitbots.packoptions.*;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.ServerChatEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Modern Tekkit Bots & Pack Features (1.21.1 NeoForge):
+ * - Rust FFM native core (3D A*, 40k-recipe DAG + EMC, episodic memory, voice DSP)
+ * - Universal NeoForge Capabilities Machine Doctor 2.0 + Ollama JSON Schema agent
+ * - Beta Survival with independent hunger, sprint, and combat toggles
+ * - Timber, Death Chest, World Amounts, Held Light, Essentials, Factions, Goals, & 6-Era History Museum
+ */
+@Mod(ModernTekkitBots.MOD_ID)
+public final class ModernTekkitBots {
+    public static final String MOD_ID = "moderntekkitbots";
+    private static final Logger LOG = LoggerFactory.getLogger("ModernTekkitBots");
+
+    private final CompanionManager manager;
+    private int goalCheckTick = 0;
+
+    public ModernTekkitBots(IEventBus modBus, ModContainer container) {
+        container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC);
+        RustCore.init(FMLPaths.GAMEDIR.get());
+        this.manager = new CompanionManager(FMLPaths.CONFIGDIR.get());
+        PackGoals.init(FMLPaths.CONFIGDIR.get());
+
+        modBus.addListener(this::onCommonSetup);
+        modBus.addListener(this::onRegisterPayloads);
+
+        // Server & common event listeners
+        NeoForge.EVENT_BUS.addListener(this::onServerStarted);
+        NeoForge.EVENT_BUS.addListener(this::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(this::onServerTick);
+        NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
+        NeoForge.EVENT_BUS.addListener(this::onServerChat);
+
+        // Beta Survival (independent hunger / sprint / combat)
+        NeoForge.EVENT_BUS.addListener(BetaSurvival::onPlayerLogin);
+        NeoForge.EVENT_BUS.addListener(BetaSurvival::onServerTick);
+        NeoForge.EVENT_BUS.addListener(BetaSurvival::onPlayerTick);
+        NeoForge.EVENT_BUS.addListener(BetaSurvival::onFinishEat);
+        NeoForge.EVENT_BUS.addListener(BetaSurvival::onCriticalHit);
+        NeoForge.EVENT_BUS.addListener(BetaSurvival::onKnockback);
+
+        // Pack Options & QoL
+        NeoForge.EVENT_BUS.addListener(Timber::onBlockBreak);
+        NeoForge.EVENT_BUS.addListener(DeathChest::onLivingDrops);
+        NeoForge.EVENT_BUS.addListener(WorldAmounts::onBlockDrops);
+        NeoForge.EVENT_BUS.addListener(WorldAmounts::onMobSpawnCheck);
+        NeoForge.EVENT_BUS.addListener(Essentials::onDeath);
+        NeoForge.EVENT_BUS.addListener(Factions::onBlockBreak);
+
+        LOG.info("ModernTekkitBots initialized ({})", RustCore.status());
+    }
+
+    private void onCommonSetup(FMLCommonSetupEvent event) {
+        event.enqueueWork(BetaSurvival::registerGameRules);
+    }
+
+    private void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
+        var reg = event.registrar("1");
+        reg.playToClient(BetaRulesPayload.TYPE, BetaRulesPayload.STREAM_CODEC, (payload, ctx) -> {
+            ctx.enqueueWork(() -> {
+                BetaSurvival.clientNoHunger = payload.noHunger();
+                BetaSurvival.clientNoSprint = payload.noSprint();
+                BetaSurvival.clientBetaCombat = payload.betaCombat();
+            });
+        });
+        reg.playToServer(PackActionPayload.TYPE, PackActionPayload.STREAM_CODEC, (payload, ctx) -> {
+            ctx.enqueueWork(() -> {
+                if (ctx.player() instanceof ServerPlayer sp) {
+                    handleGuiAction(sp, payload.action(), payload.arg());
+                }
+            });
+        });
+    }
+
+    private void handleGuiAction(ServerPlayer sp, String action, String arg) {
+        var server = sp.server;
+        var ow = server.overworld();
+        boolean isOp = sp.hasPermissions(2) || server.isSingleplayer();
+        switch (action) {
+            case "toggle_nohunger" -> {
+                if (!isOp) {
+                    PacketDistributor.sendToPlayer(sp, new BetaRulesPayload(BetaSurvival.isNoHunger(ow), BetaSurvival.isNoSprint(ow), BetaSurvival.isBetaCombat(ow)));
+                    sp.sendSystemMessage(Component.literal("Requires operator permission to change world rules."));
+                    return;
+                }
+                boolean next = !BetaSurvival.isNoHunger(ow);
+                server.getGameRules().getRule(BetaSurvival.RULE_NO_HUNGER).set(next, server);
+                PacketDistributor.sendToAllPlayers(new BetaRulesPayload(next, BetaSurvival.isNoSprint(ow), BetaSurvival.isBetaCombat(ow)));
+                sp.sendSystemMessage(Component.literal("[BetaSurvival] betaNoHunger=" + next + " (sprint untouched)."));
+            }
+            case "toggle_nosprint" -> {
+                if (!isOp) {
+                    PacketDistributor.sendToPlayer(sp, new BetaRulesPayload(BetaSurvival.isNoHunger(ow), BetaSurvival.isNoSprint(ow), BetaSurvival.isBetaCombat(ow)));
+                    sp.sendSystemMessage(Component.literal("Requires operator permission to change world rules."));
+                    return;
+                }
+                boolean next = !BetaSurvival.isNoSprint(ow);
+                server.getGameRules().getRule(BetaSurvival.RULE_NO_SPRINT).set(next, server);
+                PacketDistributor.sendToAllPlayers(new BetaRulesPayload(BetaSurvival.isNoHunger(ow), next, BetaSurvival.isBetaCombat(ow)));
+                sp.sendSystemMessage(Component.literal("[BetaSurvival] betaNoSprint=" + next + " (hunger untouched)."));
+            }
+            case "toggle_betacombat" -> {
+                if (!isOp) {
+                    PacketDistributor.sendToPlayer(sp, new BetaRulesPayload(BetaSurvival.isNoHunger(ow), BetaSurvival.isNoSprint(ow), BetaSurvival.isBetaCombat(ow)));
+                    sp.sendSystemMessage(Component.literal("Requires operator permission to change world rules."));
+                    return;
+                }
+                boolean next = !BetaSurvival.isBetaCombat(ow);
+                server.getGameRules().getRule(BetaSurvival.RULE_BETA_COMBAT).set(next, server);
+                PacketDistributor.sendToAllPlayers(new BetaRulesPayload(BetaSurvival.isNoHunger(ow), BetaSurvival.isNoSprint(ow), next));
+                sp.sendSystemMessage(Component.literal("[BetaSurvival] betaCombat=" + next + "."));
+            }
+            case "cycle_timber" -> {
+                String cur = Timber.getPlayerMode(sp.getUUID());
+                String next = "always".equals(cur) ? "sneak" : ("sneak".equals(cur) ? "off" : "always");
+                Timber.setPlayerMode(sp.getUUID(), next);
+                sp.sendSystemMessage(Component.literal("[Timber] Mode set to: " + next));
+            }
+            case "world_preset" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to change world amounts.")); return; }
+                sp.sendSystemMessage(Component.literal(WorldAmounts.applyPreset(arg)));
+            }
+            case "bot_spawn" -> manager.spawn(sp.serverLevel(), arg.isEmpty() ? "Ada" : arg, sp.blockPosition().offset(2, 0, 0), sp.getName().getString());
+            case "bot_follow" -> manager.handleChatOrder(sp, "Ada follow me");
+            case "bot_doctor" -> sp.sendSystemMessage(Component.literal("[MachineDoctor] " + manager.diagnoseLookedAtMachine(sp)));
+            case "bot_status" -> sp.sendSystemMessage(Component.literal(manager.statusSummary()));
+            case "goals" -> sp.sendSystemMessage(Component.literal(PackGoals.summary(sp)));
+            case "museum_build" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to build the museum.")); return; }
+                sp.sendSystemMessage(Component.literal("[Museum] " + HistoryMuseum.buildNear(sp)));
+            }
+            case "sethome" -> sp.sendSystemMessage(Component.literal(Essentials.setHome(sp)));
+            case "home" -> sp.sendSystemMessage(Component.literal(Essentials.goHome(sp)));
+            case "spawn" -> sp.sendSystemMessage(Component.literal(Essentials.goSpawn(sp)));
+            case "back" -> sp.sendSystemMessage(Component.literal(Essentials.goBack(sp)));
+            default -> {}
+        }
+    }
+
+    private void onServerStarted(ServerStartedEvent event) {
+        BetaSurvival.applyConfigDefaults(event.getServer());
+        WorldAmounts.loadFromConfig();
+        manager.onServerStarted(event.getServer());
+    }
+
+    private void onServerStopping(ServerStoppingEvent event) {
+        manager.onServerStopping();
+    }
+
+    private void onServerTick(ServerTickEvent.Post event) {
+        manager.tick(event.getServer());
+        if (++goalCheckTick % 100 == 0) {
+            for (ServerPlayer p : event.getServer().getPlayerList().getPlayers()) {
+                PackGoals.checkInventory(p);
+            }
+        }
+    }
+
+    private void onServerChat(ServerChatEvent event) {
+        manager.handleChatOrder(event.getPlayer(), event.getRawText());
+    }
+
+    private void onRegisterCommands(RegisterCommandsEvent event) {
+        var d = event.getDispatcher();
+
+        // /bot commands
+        d.register(Commands.literal("bot")
+                .then(Commands.literal("status").executes(ctx -> {
+                    ctx.getSource().sendSuccess(() -> Component.literal(manager.statusSummary()
+                            + " | " + com.mrmcclean.moderntekkitbots.think.OllamaAgent.offloadSummary()), false);
+                    return 1;
+                }))
+                .then(Commands.literal("offload")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.literal("off").executes(ctx -> {
+                            com.mrmcclean.moderntekkitbots.think.OllamaAgent.setClientOffload(false, "", null);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[BotOffload] Disabled client offload. "
+                                    + com.mrmcclean.moderntekkitbots.think.OllamaAgent.offloadSummary()), true);
+                            return 1;
+                        }))
+                        .then(Commands.argument("url", StringArgumentType.string())
+                                .executes(ctx -> {
+                                    String url = StringArgumentType.getString(ctx, "url");
+                                    com.mrmcclean.moderntekkitbots.think.OllamaAgent.setClientOffload(true, url, null);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[BotOffload] Routed bot LLM to client: "
+                                            + com.mrmcclean.moderntekkitbots.think.OllamaAgent.offloadSummary()), true);
+                                    return 1;
+                                })
+                                .then(Commands.argument("model", StringArgumentType.string()).executes(ctx -> {
+                                    String url = StringArgumentType.getString(ctx, "url");
+                                    String model = StringArgumentType.getString(ctx, "model");
+                                    com.mrmcclean.moderntekkitbots.think.OllamaAgent.setClientOffload(true, url, model);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[BotOffload] Routed bot LLM to client: "
+                                            + com.mrmcclean.moderntekkitbots.think.OllamaAgent.offloadSummary()), true);
+                                    return 1;
+                                }))))
+                .then(Commands.literal("spawn")
+                        .then(Commands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            String name = StringArgumentType.getString(ctx, "name");
+                            manager.spawn(p.serverLevel(), name, p.blockPosition().offset(2, 0, 0), p.getName().getString());
+                            return 1;
+                        })))
+                .then(Commands.literal("doctor").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal("[MachineDoctor] " + manager.diagnoseLookedAtMachine(p)), false);
+                    return 1;
+                }))
+                .then(Commands.literal("plan")
+                        .then(Commands.argument("item", StringArgumentType.string())
+                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 640)).executes(ctx -> {
+                                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                    String item = StringArgumentType.getString(ctx, "item");
+                                    int count = IntegerArgumentType.getInteger(ctx, "count");
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[RustPlanner] " + manager.solveRecipeRust(p, 0L, item, count)), false);
+                                    return 1;
+                                }))))
+                .then(Commands.literal("vulkan").executes(ctx -> {
+                    ctx.getSource().sendSuccess(() -> Component.literal("[RustVulkanProbe] " + RustCore.probeVulkanJson()), false);
+                    return 1;
+                })));
+
+        // /betasurvival hunger|sprint|combat true|false|status (SEPARATE toggles!)
+        d.register(Commands.literal("betasurvival")
+                .executes(ctx -> {
+                    var ow = ctx.getSource().getServer().overworld();
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            "BetaSurvival: betaNoHunger=" + BetaSurvival.isNoHunger(ow)
+                                    + ", betaNoSprint=" + BetaSurvival.isNoSprint(ow)
+                                    + ", betaCombat=" + BetaSurvival.isBetaCombat(ow)), false);
+                    return 1;
+                })
+                .then(Commands.literal("nohunger")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            ctx.getSource().getServer().getGameRules().getRule(BetaSurvival.RULE_NO_HUNGER).set(v, ctx.getSource().getServer());
+                            ctx.getSource().sendSuccess(() -> Component.literal("Set betaNoHunger=" + v + " (sprint toggle untouched)."), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("nosprint")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            ctx.getSource().getServer().getGameRules().getRule(BetaSurvival.RULE_NO_SPRINT).set(v, ctx.getSource().getServer());
+                            ctx.getSource().sendSuccess(() -> Component.literal("Set betaNoSprint=" + v + " (hunger toggle untouched)."), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("combat")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            ctx.getSource().getServer().getGameRules().getRule(BetaSurvival.RULE_BETA_COMBAT).set(v, ctx.getSource().getServer());
+                            ctx.getSource().sendSuccess(() -> Component.literal("Set betaCombat=" + v + "."), true);
+                            return 1;
+                        }))));
+
+        // /museum build (6-Era History Museum connected to Through the Ages!)
+        d.register(Commands.literal("museum")
+                .then(Commands.literal("build")
+                        .requires(s -> s.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Museum] " + HistoryMuseum.buildNear(p)), true);
+                            return 1;
+                        })));
+
+        // /timber always|sneak|off
+        d.register(Commands.literal("timber")
+                .then(Commands.argument("mode", StringArgumentType.word()).executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    String mode = StringArgumentType.getString(ctx, "mode");
+                    Timber.setPlayerMode(p.getUUID(), mode);
+                    ctx.getSource().sendSuccess(() -> Component.literal("Timber mode set to: " + Timber.getPlayerMode(p.getUUID())), false);
+                    return 1;
+                })));
+
+        // /worldamounts [preset <name> | <key> <mult>]
+        d.register(Commands.literal("worldamounts")
+                .executes(ctx -> {
+                    ctx.getSource().sendSuccess(() -> Component.literal(WorldAmounts.summary()), false);
+                    return 1;
+                })
+                .then(Commands.literal("preset")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                            String res = WorldAmounts.applyPreset(StringArgumentType.getString(ctx, "name"));
+                            ctx.getSource().sendSuccess(() -> Component.literal(res), true);
+                            return 1;
+                        })))
+                .then(Commands.argument("key", StringArgumentType.word())
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("mult", DoubleArgumentType.doubleArg(0.0, 4.0)).executes(ctx -> {
+                            String res = WorldAmounts.set(StringArgumentType.getString(ctx, "key"), DoubleArgumentType.getDouble(ctx, "mult"));
+                            ctx.getSource().sendSuccess(() -> Component.literal(res), true);
+                            return 1;
+                        }))));
+
+        // /goals
+        d.register(Commands.literal("goals").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            ctx.getSource().sendSuccess(() -> Component.literal(PackGoals.summary(p)), false);
+            return 1;
+        }));
+
+        // Essentials
+        d.register(Commands.literal("sethome").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            String msg = Essentials.setHome(p);
+            ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+            return 1;
+        }));
+        d.register(Commands.literal("home").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            String msg = Essentials.goHome(p);
+            ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+            return 1;
+        }));
+        d.register(Commands.literal("back").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            String msg = Essentials.goBack(p);
+            ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+            return 1;
+        }));
+        d.register(Commands.literal("spawn").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            String msg = Essentials.goSpawn(p);
+            ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+            return 1;
+        }));
+        d.register(Commands.literal("tpa")
+                .then(Commands.argument("target", EntityArgument.player()).executes(ctx -> {
+                    ServerPlayer from = ctx.getSource().getPlayerOrException();
+                    ServerPlayer to = EntityArgument.getPlayer(ctx, "target");
+                    String msg = Essentials.tpa(from, to);
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                    return 1;
+                })));
+        d.register(Commands.literal("tpaccept").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            String msg = Essentials.tpAccept(p);
+            ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+            return 1;
+        }));
+
+        // Factions
+        d.register(Commands.literal("f")
+                .then(Commands.literal("info").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    String msg = Factions.info(p);
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                    return 1;
+                }))
+                .then(Commands.literal("create").then(Commands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    String msg = Factions.create(p, StringArgumentType.getString(ctx, "name"));
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                    return 1;
+                })))
+                .then(Commands.literal("claim").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    String msg = Factions.claim(p);
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                    return 1;
+                }))
+                .then(Commands.literal("unclaim").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    String msg = Factions.unclaim(p);
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), false);
+                    return 1;
+                })));
+    }
+}

@@ -1,0 +1,73 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.150'
+}
+
+version = project.mod_version
+group = 'com.mrmcclean.moderntekkitpt'
+
+base {
+    archivesName = 'moderntekkitpt'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+
+    parchment {
+        mappingsVersion = project.parchment_mappings_version
+        minecraftVersion = project.parchment_minecraft_version
+    }
+
+    mods {
+        moderntekkitpt {
+            sourceSet(sourceSets.main)
+        }
+    }
+
+    runs {
+        client {
+            client()
+            jvmArguments.addAll('--enable-native-access=ALL-UNNAMED,moderntekkitpt,moderntekkitbots', '-Dorg.lwjgl.system.stackSize=512')
+            if (project.hasProperty('ptAutotest')) {
+                jvmArgument("-Dmoderntekkitpt.autotest=${project.property('ptAutotest')}")
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation 'org.lwjgl:lwjgl-vulkan:3.3.3'
+    additionalRuntimeClasspath 'org.lwjgl:lwjgl-vulkan:3.3.3'
+    jarJar('org.lwjgl:lwjgl-vulkan:[3.3.3,3.3.4)')
+}
+
+tasks.register('runPtLiveTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs live GPU Vulkan Hardware-RT + GL-VK external memory verification pass (VkLiveHarness)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.mrmcclean.moderntekkitpt.vk.VkLiveHarness'
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-Dorg.lwjgl.system.stackSize=512'
+    args '640', '360', layout.buildDirectory.file('pt_live_test.png').get().asFile.absolutePath
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+
+tasks.named('processResources') {
+    def rustDll = rootProject.file('rust-core/target/release/rust_core.dll')
+    if (rustDll.exists()) {
+        from(rustDll) {
+            into 'natives/windows-x64'
+        }
+    }
+    def rustSo = rootProject.file('rust-core/target/release/librust_core.so')
+    if (rustSo.exists()) {
+        from(rustSo) {
+            into 'natives/linux-x64'
+        }
+    }
+}

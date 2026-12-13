@@ -1,0 +1,122 @@
+package com.mrmcclean.moderntekkitbots;
+
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+/** NeoForge 1.21.1 configuration for Modern Tekkit Bots, Beta Survival (split toggles), and Pack Options. */
+public final class BotConfig {
+    public static final ModConfigSpec SPEC;
+
+    // Rust FFM
+    public static final ModConfigSpec.BooleanValue USE_RUST_FFM;
+
+    // Ollama LLM (GTX 1060 6GB server defaults + optional Client RTX GPU Offload)
+    public static final ModConfigSpec.ConfigValue<String> OLLAMA_URL;
+    public static final ModConfigSpec.ConfigValue<String> OLLAMA_MODEL;
+    public static final ModConfigSpec.BooleanValue CLIENT_OFFLOAD_ENABLED;
+    public static final ModConfigSpec.ConfigValue<String> CLIENT_OFFLOAD_URL;
+    public static final ModConfigSpec.ConfigValue<String> CLIENT_OFFLOAD_MODEL;
+    public static final ModConfigSpec.IntValue CLIENT_OFFLOAD_TIMEOUT_SECONDS;
+    public static final ModConfigSpec.BooleanValue USE_JSON_SCHEMA;
+    public static final ModConfigSpec.IntValue OLLAMA_NUM_CTX;
+    public static final ModConfigSpec.IntValue PLAN_INTERVAL_SECONDS;
+    public static final ModConfigSpec.IntValue QUIET_LOG_COOLDOWN_TICKS;
+
+    // Voice
+    public static final ModConfigSpec.BooleanValue VOICE_BRIDGE_ENABLED;
+    public static final ModConfigSpec.ConfigValue<String> WHISPER_CLI_PATH;
+    public static final ModConfigSpec.ConfigValue<String> WHISPER_MODEL_PATH;
+
+    // Beta Survival (SEPARATE independent toggles for hunger, sprinting, and combat)
+    public static final ModConfigSpec.BooleanValue BETA_NO_HUNGER_DEFAULT;
+    public static final ModConfigSpec.BooleanValue BETA_NO_SPRINT_DEFAULT;
+    public static final ModConfigSpec.BooleanValue BETA_COMBAT_DEFAULT;
+
+    // Pack Options & World Generation
+    public static final ModConfigSpec.BooleanValue TIMBER_ENABLED;
+    public static final ModConfigSpec.ConfigValue<String> TIMBER_DEFAULT_MODE;
+    public static final ModConfigSpec.BooleanValue TIMBER_NEEDS_AXE;
+    public static final ModConfigSpec.BooleanValue DEATH_CHEST_ENABLED;
+    public static final ModConfigSpec.BooleanValue HELD_LIGHT_ENABLED;
+    public static final ModConfigSpec.DoubleValue WORLD_ORE_MULTIPLIER;
+    public static final ModConfigSpec.DoubleValue WORLD_MOB_MULTIPLIER;
+    public static final ModConfigSpec.DoubleValue WORLD_LOOT_MULTIPLIER;
+    public static final ModConfigSpec.BooleanValue ESSENTIALS_ENABLED;
+    public static final ModConfigSpec.BooleanValue FACTIONS_ENABLED;
+
+    static {
+        ModConfigSpec.Builder b = new ModConfigSpec.Builder();
+
+        b.push("rust_core");
+        USE_RUST_FFM = b.comment("Use compiled rust_core native library via Java 21-25 FFM for 3D A*, recipe DAG, memory, and voice DSP.")
+                .define("useRustFfm", true);
+        b.pop();
+
+        b.push("ollama");
+        OLLAMA_URL = b.comment("Local server Ollama base URL (fallback when client offload is disabled or offline).")
+                .define("url", "http://127.0.0.1:11434");
+        OLLAMA_MODEL = b.comment("Dedicated ATM10 Qwen3.5-4B model (fits GTX 1060 6GB at Q4_K_M; or use qwen3:0.6b/1.7b on tight RAM).")
+                .define("model", "atm10-qwen:4b");
+        CLIENT_OFFLOAD_ENABLED = b.comment("Route bot LLM inference to a client PC's Ollama server first to free 100% of server RAM/VRAM for ATM10.")
+                .define("clientOffloadEnabled", false);
+        CLIENT_OFFLOAD_URL = b.comment("Optional client PC Ollama base URL (e.g. http://<CLIENT_IP>:11434). Can also be changed live with /bot offload <url>.")
+                .define("clientOffloadUrl", "");
+        CLIENT_OFFLOAD_MODEL = b.comment("Model to request on the client PC Ollama endpoint (e.g. atm10-qwen:4b or qwen3.5:9b).")
+                .define("clientOffloadModel", "atm10-qwen:4b");
+        CLIENT_OFFLOAD_TIMEOUT_SECONDS = b.comment("Fast failover timeout in seconds before falling back from client offload to local server Ollama.")
+                .defineInRange("clientOffloadTimeoutSeconds", 8, 2, 30);
+        USE_JSON_SCHEMA = b.comment("Enforce Ollama native JSON Schema grammar constraints on bot planning responses.")
+                .define("useJsonSchema", true);
+        OLLAMA_NUM_CTX = b.comment("Context cap (4096 keeps KV cache inside GTX 1060 6GB VRAM with zero CPU offload).")
+                .defineInRange("numCtx", 4096, 1024, 16384);
+        PLAN_INTERVAL_SECONDS = b.comment("Minimum seconds between autonomous LLM strategic planning calls per bot.")
+                .defineInRange("planIntervalSeconds", 30, 5, 600);
+        QUIET_LOG_COOLDOWN_TICKS = b.comment("Ticks before an identical quiet bot log line may repeat (default 1200 = 60s).")
+                .defineInRange("quietLogCooldownTicks", 1200, 20, 72000);
+        b.pop();
+
+        b.push("voice");
+        VOICE_BRIDGE_ENABLED = b.comment("Bridge Simple Voice Chat 48kHz audio through Rust VAD/resampler into local Whisper.")
+                .define("voiceBridgeEnabled", true);
+        WHISPER_CLI_PATH = b.comment("Path to local whisper-cli executable (optional).")
+                .define("whisperCliPath", "moderntekkit-voice/whisper-cli.exe");
+        WHISPER_MODEL_PATH = b.comment("Path to local ggml whisper model (optional).")
+                .define("whisperModelPath", "moderntekkit-voice/ggml-base.en.bin");
+        b.pop();
+
+        b.push("beta_survival");
+        BETA_NO_HUNGER_DEFAULT = b.comment("Default for /gamerule betaNoHunger: disable hunger bar and heal directly from food (independent of sprint).")
+                .define("betaNoHungerDefault", false);
+        BETA_NO_SPRINT_DEFAULT = b.comment("Default for /gamerule betaNoSprint: disable sprinting for classic Beta pace (independent of hunger).")
+                .define("betaNoSprintDefault", false);
+        BETA_COMBAT_DEFAULT = b.comment("Default for /gamerule betaCombat: remove 1.9 attack cooldown, crits, and sprint knockback.")
+                .define("betaCombatDefault", false);
+        b.pop();
+
+        b.push("pack_options");
+        TIMBER_ENABLED = b.comment("Enable whole-tree felling (Timber).")
+                .define("timberEnabled", true);
+        TIMBER_DEFAULT_MODE = b.comment("Default Timber mode per player: always, sneak, off.")
+                .define("timberDefaultMode", "always");
+        TIMBER_NEEDS_AXE = b.comment("Require an axe in main hand for Timber.")
+                .define("timberNeedsAxe", true);
+        DEATH_CHEST_ENABLED = b.comment("Place a Death Chest holding player items on death.")
+                .define("deathChestEnabled", true);
+        HELD_LIGHT_ENABLED = b.comment("Prevent hostile mob spawns near players holding torches, glowstone, lava, or emissive blocks.")
+                .define("heldLightEnabled", true);
+        WORLD_ORE_MULTIPLIER = b.comment("Ore drop multiplier (0.0 to 4.0, 1.0 = normal).")
+                .defineInRange("worldOreMultiplier", 1.0, 0.0, 4.0);
+        WORLD_MOB_MULTIPLIER = b.comment("Hostile mob spawn multiplier (0.0 to 4.0, 1.0 = normal).")
+                .defineInRange("worldMobMultiplier", 1.0, 0.0, 4.0);
+        WORLD_LOOT_MULTIPLIER = b.comment("Loot multiplier (0.0 to 4.0, 1.0 = normal).")
+                .defineInRange("worldLootMultiplier", 1.0, 0.0, 4.0);
+        ESSENTIALS_ENABLED = b.comment("Enable /sethome, /home, /back, /spawn, /tpa, /tpaccept.")
+                .define("essentialsEnabled", true);
+        FACTIONS_ENABLED = b.comment("Enable /f factions and chunk land claims (off by default).")
+                .define("factionsEnabled", false);
+        b.pop();
+
+        SPEC = b.build();
+    }
+
+    private BotConfig() {}
+}

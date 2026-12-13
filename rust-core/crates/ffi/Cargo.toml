@@ -1,0 +1,18 @@
+[package]
+name = "rust-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "rust_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bot-nav = { path = "../bot-nav" }
+bot-planner = { path = "../bot-planner" }
+bot-memory = { path = "../bot-memory" }
+bot-voice = { path = "../bot-voice" }
+pt-engine = { path = "../pt-engine" }
+rustc-hash.workspace = true
+serde_json.workspace = true

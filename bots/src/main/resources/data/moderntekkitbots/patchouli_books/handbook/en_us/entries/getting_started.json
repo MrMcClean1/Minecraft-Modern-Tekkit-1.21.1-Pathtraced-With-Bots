@@ -1,0 +1,15 @@
+{
+  "name": "Getting Started & Pack Options",
+  "icon": "minecraft:compass",
+  "category": "moderntekkitbots:guide",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "$(l)Beta Survival Split Toggles$()$(br)You can toggle Beta 1.7.3 hunger, sprinting, and combat completely independently:$(br)- /gamerule betaNoHunger true|false$(br)- /gamerule betaNoSprint true|false$(br)- /gamerule betaCombat true|false$(br2)$(l)6-Era History Museum$()$(br)Run /museum build near spawn to stamp the History Museum with all 6 era pedestals."
+    },
+    {
+      "type": "patchouli:text",
+      "text": "$(l)Smarter Rust FFM Bots$()$(br)- /bot spawn Ada$(br)- /bot doctor (look at ANY modded machine)$(br)- /bot plan ae2:drive 1 (Rust recipe DAG)$(br)- /bot status & /bot vulkan$(br2)$(l)Pack Options$()$(br)- /timber always|sneak|off$(br)- /worldamounts preset abundant|normal|scarce|hardcore$(br)- /goals (Chapter 6 Through the Ages tracker)$(br)- Press F6 to toggle Path B Vulkan Hardware-RT."
+    }
+  ]
+}

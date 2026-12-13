@@ -1,0 +1,101 @@
+package com.mrmcclean.moderntekkitbots.betasurvival;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mrmcclean.moderntekkitbots.ModernTekkitBots;
+import com.mrmcclean.moderntekkitbots.client.PackOptionsScreen;
+import com.mrmcclean.moderntekkitbots.client.RadialWheelScreen;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.network.chat.Component;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import org.lwjgl.glfw.GLFW;
+
+/**
+ * Dedicated client-only entrypoint for ModernTekkitBots (`dist = Dist.CLIENT`).
+ * Registers Beta Survival HUD/sprint hooks, the Hold-H Radial Wheel / Tap-H Pack Options keybind,
+ * and adds a "Modern Tekkit..." button directly into Minecraft's Pause and Options menus.
+ */
+@Mod(value = ModernTekkitBots.MOD_ID, dist = Dist.CLIENT)
+public final class ModernTekkitBotsClient {
+    private static final KeyMapping KEY_WHEEL_OR_MENU = new KeyMapping(
+            "key.moderntekkitbots.wheel",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_H,
+            "key.categories.moderntekkitbots"
+    );
+
+    private long keyDownSinceMs = 0L;
+    private boolean wheelOpenedThisHold = false;
+
+    public ModernTekkitBotsClient(IEventBus modBus) {
+        modBus.addListener(this::onRegisterKeys);
+        NeoForge.EVENT_BUS.addListener(BetaSurvivalClient::onRenderGuiLayerPre);
+        NeoForge.EVENT_BUS.addListener(BetaSurvivalClient::onClientTick);
+        NeoForge.EVENT_BUS.addListener(BetaSurvivalClient::onItemTooltip);
+        NeoForge.EVENT_BUS.addListener(this::onClientTickWheel);
+        NeoForge.EVENT_BUS.addListener(this::onScreenInit);
+    }
+
+    private void onRegisterKeys(RegisterKeyMappingsEvent event) {
+        event.register(KEY_WHEEL_OR_MENU);
+    }
+
+    private void onClientTickWheel(ClientTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+
+        boolean down = isWheelKeyDown(mc);
+        long now = System.currentTimeMillis();
+
+        if (down) {
+            if (keyDownSinceMs == 0L) {
+                if (mc.screen == null) {
+                    keyDownSinceMs = now;
+                    wheelOpenedThisHold = false;
+                }
+            } else if (!wheelOpenedThisHold && (now - keyDownSinceMs) >= 180L && mc.screen == null) {
+                wheelOpenedThisHold = true;
+                mc.setScreen(new RadialWheelScreen());
+            }
+        } else if (keyDownSinceMs != 0L) {
+            long heldMs = now - keyDownSinceMs;
+            keyDownSinceMs = 0L;
+            if (wheelOpenedThisHold && mc.screen instanceof RadialWheelScreen wheel) {
+                wheel.confirmAndClose();
+            } else if (!wheelOpenedThisHold && heldMs < 180L && mc.screen == null) {
+                mc.setScreen(new PackOptionsScreen(null));
+            }
+            wheelOpenedThisHold = false;
+        }
+    }
+
+    private static boolean isWheelKeyDown(Minecraft mc) {
+        long win = mc.getWindow().getWindow();
+        InputConstants.Key key = KEY_WHEEL_OR_MENU.getKey();
+        int code = key.getValue();
+        if (code < 0) return false;
+        if (key.getType() == InputConstants.Type.MOUSE) {
+            return GLFW.glfwGetMouseButton(win, code) == GLFW.GLFW_PRESS;
+        }
+        return key.getType() == InputConstants.Type.KEYSYM && InputConstants.isKeyDown(win, code);
+    }
+
+    private void onScreenInit(ScreenEvent.Init.Post event) {
+        if (event.getScreen() instanceof PauseScreen || event.getScreen() instanceof OptionsScreen) {
+            int x = event.getScreen().width - 118;
+            int y = 8;
+            event.addListener(Button.builder(Component.literal("ATM10 PT..."),
+                    b -> Minecraft.getInstance().setScreen(new PackOptionsScreen(event.getScreen())))
+                    .bounds(x, y, 110, 20).build());
+        }
+    }
+}

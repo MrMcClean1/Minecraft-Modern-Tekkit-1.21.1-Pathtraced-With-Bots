@@ -1,0 +1,501 @@
+package com.mrmcclean.moderntekkitpt.capture;
+
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mrmcclean.moderntekkitpt.vk.core.VkLive;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.FoliageColor;
+import net.minecraft.world.level.GrassColor;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.CrossCollisionBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.TorchBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.material.MapColor;
+import net.neoforged.neoforge.client.model.data.ModelData;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Dynamic Minecraft 1.21.1 BlockTable + 2048x2048 Real-Texture Atlas builder with O(1) BlockState cache.
+ * Extracts real 16x16 vanilla + modded block textures directly from Minecraft 1.21.1's BakedModel
+ * sprites (bottom/top/side faces), streams newly discovered tiles to the Vulkan GPU via `vk.setTiles`,
+ * and keeps all palette IDs strictly inside `1..4095` so ChunkMesher's 12-bit ID mask can NEVER overflow.
+ */
+public final class BlockAtlas121 {
+    public static final int GRID_COLS = 128;
+    public static final int GRID_SHIFT = 7;
+    public static final int TILE_PX = 16;
+    public static final int ATLAS_W = GRID_COLS * TILE_PX; // 2048
+    public static final int ATLAS_H = GRID_COLS * TILE_PX; // 2048
+    public static final int MAX_PALETTE_IDS = 4095; // strict 12-bit safety invariant
+
+    public static final int SHAPE_CUBE = 1;
+    public static final int SHAPE_CROSS = 2;
+    public static final int SHAPE_BOX = 3;
+    public static final int SHAPE_LIQUID = 4;
+    public static final int FLAG_TRANSLUCENT = 1;
+    public static final int FLAG_CUTOUT = 4;
+
+    public static final int ID_STONE = 1;
+    public static final int ID_GRASS = 2;
+    public static final int ID_DIRT = 3;
+    public static final int ID_WATER = 9;
+    public static final int ID_LAVA = 11;
+    public static final int ID_LEAVES = 18;
+    public static final int ID_GLASS = 20;
+    public static final int ID_GLOWSTONE = 89;
+
+    public static final int MAT_WATER = 1 << 0;
+    public static final int MAT_GLASS = 1 << 1;
+    public static final int MAT_METAL = 1 << 2;
+    public static final int MAT_FOLIAGE = 1 << 3;
+
+    private static final RandomSource MODEL_RNG = RandomSource.create(42L);
+
+    private int[] stateCache = new int[32768];
+    private final Map<Block, Integer> blockToPalette = new HashMap<>(2048);
+
+    private final int[] blockInfo = new int[(MAX_PALETTE_IDS + 1) * 16 * 9];
+    private final int[] blockLum = new int[MAX_PALETTE_IDS + 1];
+    private final float[] blockBoxes = new float[256 * 20];
+    private int nextBoxSlot = 1;
+    private final int[] atlas = new int[ATLAS_W * ATLAS_H];
+    private final List<Integer> pendingTiles = new ArrayList<>(256);
+
+    private int nextPaletteId = 100;
+    private int nextTile = 100;
+    private boolean tableDirty = true;
+    private boolean wellKnownTexturesLoaded = false;
+
+    public BlockAtlas121() {
+        Arrays.fill(stateCache, -1);
+        Arrays.fill(atlas, 0xFF808080);
+        initWellKnownBlocks();
+    }
+
+    private void initWellKnownBlocks() {
+        registerFixed(Blocks.STONE, ID_STONE, 1, 1, 1, SHAPE_CUBE, 0, 0xFF7D7D7D, 0xFF6B6B6B, 0);
+        registerFixed(Blocks.GRASS_BLOCK, ID_GRASS, 3, 2, 4, SHAPE_CUBE, 0, 0xFF5FA83C, 0xFF4D8E2E, 0);
+        registerFixed(Blocks.DIRT, ID_DIRT, 3, 3, 3, SHAPE_CUBE, 0, 0xFF866043, 0xFF6E4E36, 0);
+        registerFixed(Blocks.WATER, ID_WATER, 9, 9, 9, SHAPE_LIQUID, FLAG_TRANSLUCENT, 0xAA2F6EE5, 0xAA2458BF, 0);
+        registerFixed(Blocks.LAVA, ID_LAVA, 11, 11, 11, SHAPE_LIQUID, 0, 0xFFFF5E14, 0xFFE63900, 15);
+        registerFixed(Blocks.OAK_LEAVES, ID_LEAVES, 18, 18, 18, SHAPE_CUBE, FLAG_CUTOUT, 0xFF3E8E2E, 0xFF2E6B20, 0);
+        registerFixed(Blocks.GLASS, ID_GLASS, 20, 20, 20, SHAPE_CUBE, FLAG_CUTOUT, 0x66D8F3FF, 0x22FFFFFF, 0);
+        registerFixed(Blocks.GLOWSTONE, ID_GLOWSTONE, 89, 89, 89, SHAPE_CUBE, 0, 0xFFFFE57F, 0xFFFFC145, 15);
+
+        int liquidBoxBase = allocBox(0f, 0f, 0f, 1f, 0.875f, 1f, 9);
+        for (int m = 0; m < 16; m++) {
+            setBoxRef(ID_WATER, m, liquidBoxBase, 1);
+            setBoxRef(ID_LAVA, m, liquidBoxBase, 1);
+        }
+
+        allocBox(0f, 0f, 0f, 1f, 0.5f, 1f, 1);       // box 2: bottom slab
+        allocBox(0f, 0.5f, 0f, 1f, 1f, 1f, 1);       // box 3: top slab
+        allocBox(0.4375f, 0f, 0.4375f, 0.5625f, 0.625f, 0.5625f, 89); // box 4: torch/lantern
+        allocBox(0.3125f, 0f, 0.3125f, 0.6875f, 1f, 0.6875f, 1);      // box 5: fence/pipe/cable post
+    }
+
+    /** Upgrades the 8 well-known base tiles with Minecraft 1.21.1's active resource-pack sprites + active biome colormaps. */
+    public void ensureRealBaseTextures() {
+        if (wellKnownTexturesLoaded) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getBlockRenderer() == null) return;
+        wellKnownTexturesLoaded = true;
+        int grassTint = activeGrassTint();
+        int foliageTint = activeFoliageTint();
+        refreshRealSprite(Blocks.STONE.defaultBlockState(), Direction.NORTH, 1, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.UP, 2, grassTint, false);
+        refreshRealSprite(Blocks.DIRT.defaultBlockState(), Direction.NORTH, 3, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.NORTH, 4, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 18, foliageTint, false);
+        refreshRealSprite(Blocks.GLASS.defaultBlockState(), Direction.NORTH, 20, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.GLOWSTONE.defaultBlockState(), Direction.NORTH, 89, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.LAVA.defaultBlockState(), Direction.UP, 11, 0xFFFFFF, false);
+        tableDirty = true;
+    }
+
+    /** Clears all cached textures and palette entries so switching Resource Packs live updates Path B immediately! */
+    public synchronized void invalidateForReload() {
+        Arrays.fill(stateCache, -1);
+        blockToPalette.clear();
+        pendingTiles.clear();
+        nextPaletteId = 100;
+        nextTile = 100;
+        nextBoxSlot = 1;
+        wellKnownTexturesLoaded = false;
+        initWellKnownBlocks();
+        tableDirty = true;
+    }
+
+    private static int activeGrassTint() {
+        try {
+            int c = GrassColor.get(0.5, 0.5) & 0xFFFFFF;
+            return c != 0 ? c : 0x79C05A;
+        } catch (Throwable ignored) {
+            return 0x79C05A;
+        }
+    }
+
+    private static int activeFoliageTint() {
+        try {
+            int c = FoliageColor.get(0.5, 0.5) & 0xFFFFFF;
+            return c != 0 ? c : 0x59AE30;
+        } catch (Throwable ignored) {
+            return 0x59AE30;
+        }
+    }
+
+    private void registerFixed(Block block, int id, int bot, int top, int side, int shape, int flags, int cA, int cB, int lum) {
+        blockToPalette.put(block, id);
+        blockLum[id] = lum;
+        paintTileFallback(bot, cA, cB, (flags & FLAG_CUTOUT) != 0);
+        if (top != bot) paintTileFallback(top, cA, cB, (flags & FLAG_CUTOUT) != 0);
+        if (side != bot && side != top) paintTileFallback(side, cA, cB, (flags & FLAG_CUTOUT) != 0);
+        defineShapeAllMeta(id, shape, flags, bot, top, side);
+    }
+
+    private int allocBox(float x0, float y0, float z0, float x1, float y1, float z1, int tile) {
+        if (nextBoxSlot >= 255) return 1;
+        int slot = nextBoxSlot++;
+        int o = slot * 20;
+        blockBoxes[o] = x0;
+        blockBoxes[o + 1] = y0;
+        blockBoxes[o + 2] = z0;
+        blockBoxes[o + 3] = x1;
+        blockBoxes[o + 4] = y1;
+        blockBoxes[o + 5] = z1;
+        for (int f = 0; f < 6; f++) blockBoxes[o + 6 + f] = tile;
+        return slot;
+    }
+
+    private void setBoxRef(int id, int meta, int boxSlot, int count) {
+        int o = (id * 16 + (meta & 15)) * 9;
+        blockInfo[o + 7] = (boxSlot << 4) | (count & 15);
+    }
+
+    private void defineShapeAllMeta(int id, int shape, int flags, int bot, int top, int side) {
+        for (int m = 0; m < 16; m++) {
+            int o = (id * 16 + m) * 9;
+            blockInfo[o] = (shape & 15) | (flags << 16);
+            blockInfo[o + 1] = bot;
+            blockInfo[o + 2] = top;
+            blockInfo[o + 3] = side;
+            blockInfo[o + 4] = side;
+            blockInfo[o + 5] = side;
+            blockInfo[o + 6] = side;
+        }
+    }
+
+    /** O(1) cached BlockState resolver (0 allocations after first encounter of each BlockState). */
+    public int resolveState(BlockState state) {
+        if (state.isAir()) return 0;
+        int rawStateId = Block.BLOCK_STATE_REGISTRY.getId(state);
+        if (rawStateId >= 0) {
+            if (rawStateId >= stateCache.length) {
+                int oldLen = stateCache.length;
+                stateCache = Arrays.copyOf(stateCache, Math.max(rawStateId + 1024, oldLen * 2));
+                Arrays.fill(stateCache, oldLen, stateCache.length, -1);
+            }
+            int cached = stateCache[rawStateId];
+            if (cached != -1) return cached;
+        }
+
+        int packed = computeStateEntry(state);
+        if (rawStateId >= 0 && rawStateId < stateCache.length) {
+            stateCache[rawStateId] = packed;
+        }
+        return packed;
+    }
+
+    private int computeStateEntry(BlockState st) {
+        Block block = st.getBlock();
+        int emission = st.getLightEmission() & 0x0F;
+        int mat = classifyMaterialFlags(st);
+        int meta4 = 0;
+
+        Integer existing = blockToPalette.get(block);
+        int id;
+        if (existing != null) {
+            id = existing;
+            if (emission > blockLum[id]) {
+                blockLum[id] = emission;
+                tableDirty = true;
+            }
+        } else {
+            id = allocateBlock(st, block, emission, mat);
+        }
+
+        if (st.getBlock() instanceof SlabBlock && st.hasProperty(SlabBlock.TYPE)) {
+            SlabType t = st.getValue(SlabBlock.TYPE);
+            meta4 = (t == SlabType.TOP) ? 1 : (t == SlabType.DOUBLE ? 2 : 0);
+        } else if (!st.getFluidState().isEmpty()) {
+            meta4 = Math.min(7, st.getFluidState().getAmount() & 7);
+        }
+
+        return (id & 0xFFF) | ((meta4 & 0xF) << 12) | ((mat & 0xFF) << 16) | ((emission & 0xF) << 24);
+    }
+
+    private int allocateBlock(BlockState st, Block block, int emission, int mat) {
+        if (nextPaletteId >= MAX_PALETTE_IDS || nextTile + 3 >= GRID_COLS * GRID_COLS) {
+            return ID_STONE;
+        }
+        int id = nextPaletteId++;
+        blockToPalette.put(block, id);
+        blockLum[id] = emission;
+
+        ResourceLocation key = BuiltInRegistries.BLOCK.getKey(block);
+        String ns = key.getNamespace();
+        String path = key.getPath();
+
+        int shape = SHAPE_CUBE;
+        int flags = 0;
+        if (!st.getFluidState().isEmpty()) {
+            shape = SHAPE_LIQUID;
+            flags = (mat & MAT_WATER) != 0 ? FLAG_TRANSLUCENT : 0;
+        } else if (block instanceof BushBlock || st.is(BlockTags.FLOWERS) || st.is(BlockTags.SAPLINGS)
+                || ((path.contains("grass") || path.contains("fern")) && !st.canOcclude())) {
+            shape = SHAPE_CROSS;
+            flags = FLAG_CUTOUT;
+        } else if (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) {
+            shape = SHAPE_BOX;
+            flags = FLAG_CUTOUT;
+        } else if (block instanceof SlabBlock) {
+            shape = SHAPE_BOX;
+        } else if (block instanceof CrossCollisionBlock || block instanceof DoorBlock || block instanceof TrapDoorBlock
+                || path.contains("pipe") || path.contains("cable") || path.contains("conduit") || path.contains("shaft") || path.contains("cogwheel")) {
+            shape = SHAPE_BOX;
+            flags = FLAG_CUTOUT;
+        } else if (st.is(BlockTags.LEAVES)) {
+            shape = SHAPE_CUBE;
+            flags = FLAG_CUTOUT;
+        } else if (path.contains("stained_glass") || path.contains("ice") || path.contains("portal") || path.contains("quicksoil_glass") || path.contains("tank")) {
+            shape = SHAPE_CUBE;
+            flags = FLAG_TRANSLUCENT;
+        } else if (path.contains("glass") || (!st.canOcclude() && !(block instanceof StairBlock))) {
+            shape = SHAPE_CUBE;
+            flags = FLAG_CUTOUT;
+        }
+
+        // Active resource pack biome tint for grayscale foliage/grass sprites (supports Alpha neon green & Beta colormaps!)
+        int tintRgb = 0xFFFFFF;
+        if (st.is(BlockTags.LEAVES)) {
+            tintRgb = activeFoliageTint();
+        } else if ((path.contains("grass") || path.contains("fern") || path.contains("vine") || path.contains("lily_pad") || path.contains("sugar_cane")) && !path.contains("seagrass")) {
+            tintRgb = activeGrassTint();
+        }
+
+        // Extract REAL 16x16 Minecraft 1.21.1 textures for side + top faces (falls back to derived RGB if unavailable)
+        int sideTile = nextTile++;
+        boolean translucent = (flags & FLAG_TRANSLUCENT) != 0;
+        boolean sideOk = refreshRealSprite(st, Direction.NORTH, sideTile, tintRgb, translucent);
+        if (!sideOk) {
+            int rgb = deriveBlockColorRgb(st, ns, path, emission, mat);
+            int cA = (translucent ? 0x88000000 : 0xFF000000) | rgb;
+            paintTileFallback(sideTile, cA, darkenArgb(cA, 0.84f), (flags & FLAG_CUTOUT) != 0 && shape == SHAPE_CUBE);
+            pendingTiles.add(sideTile);
+        }
+
+        // Allocate separate top tile when block has distinct top texture (logs, crafting tables, furnaces, modded machines)
+        int topTile = sideTile;
+        TextureAtlasSprite sSide = findFaceSprite(st, Direction.NORTH);
+        TextureAtlasSprite sTop = findFaceSprite(st, Direction.UP);
+        if (sTop != null && (sSide == null || !sTop.contents().name().equals(sSide.contents().name()))) {
+            topTile = nextTile++;
+            if (!writeSpriteToTile(sTop, topTile, tintRgb, translucent)) {
+                topTile = sideTile;
+            }
+        }
+
+        defineShapeAllMeta(id, shape, flags, topTile, topTile, sideTile);
+
+        if (shape == SHAPE_LIQUID) {
+            for (int m = 0; m < 16; m++) setBoxRef(id, m, 1, 1);
+        } else if (block instanceof SlabBlock) {
+            setBoxRef(id, 0, 2, 1);
+            setBoxRef(id, 1, 3, 1);
+            blockInfo[(id * 16 + 2) * 9] = SHAPE_CUBE;
+        } else if (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) {
+            for (int m = 0; m < 16; m++) setBoxRef(id, m, 4, 1);
+        } else if (shape == SHAPE_BOX) {
+            for (int m = 0; m < 16; m++) setBoxRef(id, m, 5, 1);
+        }
+
+        tableDirty = true;
+        return id;
+    }
+
+    private boolean refreshRealSprite(BlockState st, Direction dir, int tile, int tintRgb, boolean translucent) {
+        TextureAtlasSprite sp = findFaceSprite(st, dir);
+        return sp != null && writeSpriteToTile(sp, tile, tintRgb, translucent);
+    }
+
+    private static TextureAtlasSprite findFaceSprite(BlockState st, Direction dir) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getBlockRenderer() == null) return null;
+            BakedModel model = mc.getBlockRenderer().getBlockModel(st);
+            if (model == null) return null;
+            List<BakedQuad> quads = model.getQuads(st, dir, MODEL_RNG, ModelData.EMPTY, null);
+            if (quads != null && !quads.isEmpty() && quads.get(0).getSprite() != null) {
+                return quads.get(0).getSprite();
+            }
+            List<BakedQuad> general = model.getQuads(st, null, MODEL_RNG, ModelData.EMPTY, null);
+            if (general != null && !general.isEmpty() && general.get(0).getSprite() != null) {
+                return general.get(0).getSprite();
+            }
+            return model.getParticleIcon(ModelData.EMPTY);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private boolean writeSpriteToTile(TextureAtlasSprite sprite, int tile, int tintRgb, boolean translucent) {
+        try {
+            SpriteContents sc = sprite.contents();
+            NativeImage img = sc.getOriginalImage();
+            if (img == null) return false;
+            int sw = Math.max(1, sc.width());
+            int sh = Math.max(1, sc.height());
+            int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+            int ty = (tile >> GRID_SHIFT) * TILE_PX;
+
+            int tr = (tintRgb >> 16) & 0xFF;
+            int tg = (tintRgb >> 8) & 0xFF;
+            int tb = tintRgb & 0xFF;
+
+            for (int y = 0; y < TILE_PX; y++) {
+                int sy = Math.min(sh - 1, (y * sh) / TILE_PX);
+                for (int x = 0; x < TILE_PX; x++) {
+                    int sx = Math.min(sw - 1, (x * sw) / TILE_PX);
+                    // NativeImage.getPixelRGBA returns ABGR (r in low byte)
+                    int abgr = img.getPixelRGBA(sx, sy);
+                    int a = (abgr >>> 24) & 0xFF;
+                    int b = (abgr >>> 16) & 0xFF;
+                    int g = (abgr >>> 8) & 0xFF;
+                    int r = abgr & 0xFF;
+                    if (tintRgb != 0xFFFFFF) {
+                        r = (r * tr) / 255;
+                        g = (g * tg) / 255;
+                        b = (b * tb) / 255;
+                    }
+                    if (translucent && a > 200) a = 150;
+                    atlas[(ty + y) * ATLAS_W + (tx + x)] = (a << 24) | (r << 16) | (g << 8) | b;
+                }
+            }
+            pendingTiles.add(tile);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Uploads all newly discovered/updated 16x16 tiles directly into VkLive's GPU atlas texture! */
+    public void flushPendingTiles(VkLive vk) {
+        if (vk == null || pendingTiles.isEmpty()) return;
+        int n = pendingTiles.size();
+        int[] rects = new int[n * 4];
+        int[] argb = new int[n * TILE_PX * TILE_PX];
+        for (int i = 0; i < n; i++) {
+            int tile = pendingTiles.get(i);
+            int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+            int ty = (tile >> GRID_SHIFT) * TILE_PX;
+            rects[i * 4] = tx;
+            rects[i * 4 + 1] = ty;
+            rects[i * 4 + 2] = TILE_PX;
+            rects[i * 4 + 3] = TILE_PX;
+            int dstBase = i * TILE_PX * TILE_PX;
+            for (int y = 0; y < TILE_PX; y++) {
+                System.arraycopy(atlas, (ty + y) * ATLAS_W + tx, argb, dstBase + y * TILE_PX, TILE_PX);
+            }
+        }
+        pendingTiles.clear();
+        vk.setTiles(rects, argb);
+    }
+
+    private static int classifyMaterialFlags(BlockState st) {
+        int m = 0;
+        if (st.is(Blocks.WATER) || (st.getFluidState().isSource() && BuiltInRegistries.FLUID.getKey(st.getFluidState().getType()).getPath().contains("water"))) {
+            m |= MAT_WATER;
+        } else if (!st.canOcclude()) {
+            m |= MAT_GLASS;
+        }
+        String path = BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
+        if (path.contains("iron") || path.contains("gold") || path.contains("copper")
+                || path.contains("steel") || path.contains("osmium") || path.contains("brass")
+                || path.contains("machine") || path.contains("casing") || path.contains("reactor")
+                || path.contains("controller") || path.contains("energiz")) {
+            m |= MAT_METAL;
+        }
+        if (st.is(BlockTags.LEAVES) || path.contains("grass") || path.contains("vine") || path.contains("moss")) {
+            m |= MAT_FOLIAGE;
+        }
+        return m;
+    }
+
+    private static int deriveBlockColorRgb(BlockState st, String ns, String path, int emission, int mat) {
+        if (ns.equals("mekanism") || ns.equals("mekanismgenerators")) return emission > 0 ? 0x4CF2D4 : 0x49535E;
+        if (ns.equals("create")) return path.contains("brass") ? 0xD8A84E : 0x7A7E7B;
+        if (ns.equals("ae2")) return 0x7C5CFF;
+        if (ns.equals("powah")) return 0xE63946;
+        if (ns.equals("ars_nouveau")) return 0xD966FF;
+        if (ns.equals("aether")) return path.contains("grass") ? 0x62C9C9 : 0xD6DCE3;
+        if (path.contains("deepslate")) return 0x47484F;
+        if (path.contains("netherrack")) return 0x6B2A2A;
+        if (path.contains("end_stone")) return 0xDAD49E;
+        if (emission >= 12) return 0xFFE28A;
+        MapColor mc = st.getBlock().defaultMapColor();
+        return (mc != null && mc.col != 0) ? (mc.col & 0xFFFFFF) : ((mat & MAT_METAL) != 0 ? 0x9AA4B0 : 0x808080);
+    }
+
+    private void paintTileFallback(int tile, int argbA, int argbB, boolean cutoutPattern) {
+        int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+        int ty = (tile >> GRID_SHIFT) * TILE_PX;
+        for (int y = 0; y < TILE_PX; y++) {
+            for (int x = 0; x < TILE_PX; x++) {
+                boolean border = x == 0 || y == 0 || x == TILE_PX - 1 || y == TILE_PX - 1;
+                int c = (cutoutPattern && !border && ((x + y) % 4 == 0)) ? 0x00000000
+                        : ((border || ((x ^ y) & 3) == 0) ? argbB : argbA);
+                atlas[(ty + y) * ATLAS_W + (tx + x)] = c;
+            }
+        }
+    }
+
+    private static int darkenArgb(int argb, float factor) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = Math.min(255, Math.round(((argb >>> 16) & 0xFF) * factor));
+        int g = Math.min(255, Math.round(((argb >>> 8) & 0xFF) * factor));
+        int b = Math.min(255, Math.round((argb & 0xFF) * factor));
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    public boolean consumeDirty() {
+        boolean d = tableDirty;
+        tableDirty = false;
+        return d;
+    }
+
+    public int[] blockInfo() { return blockInfo; }
+    public float[] blockBoxes() { return blockBoxes; }
+    public int[] blockLum() { return blockLum; }
+    public int[] atlas() { return atlas; }
+    public int paletteSize() { return nextPaletteId; }
+}
