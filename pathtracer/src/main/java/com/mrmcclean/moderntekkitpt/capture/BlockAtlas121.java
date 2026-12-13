@@ -303,10 +303,11 @@ public final class BlockAtlas121 {
             tintRgb = activeGrassTint();
         }
 
-        // Extract REAL 16x16 Minecraft 1.21.1 textures for side + top faces (falls back to derived RGB if unavailable)
+        // Extract REAL 16x16 Minecraft 1.21.1 textures for side + top faces (single lookup per face; falls back safely under ModernFix dynamic_resources)
         int sideTile = nextTile++;
         boolean translucent = (flags & FLAG_TRANSLUCENT) != 0;
-        boolean sideOk = refreshRealSprite(st, Direction.NORTH, sideTile, tintRgb, translucent);
+        TextureAtlasSprite sSide = findFaceSprite(st, Direction.NORTH);
+        boolean sideOk = sSide != null && writeSpriteToTile(sSide, sideTile, tintRgb, translucent);
         if (!sideOk) {
             int rgb = deriveBlockColorRgb(st, ns, path, emission, mat);
             int cA = (translucent ? 0x88000000 : 0xFF000000) | rgb;
@@ -316,9 +317,9 @@ public final class BlockAtlas121 {
 
         // Allocate separate top tile when block has distinct top texture (logs, crafting tables, furnaces, modded machines)
         int topTile = sideTile;
-        TextureAtlasSprite sSide = findFaceSprite(st, Direction.NORTH);
         TextureAtlasSprite sTop = findFaceSprite(st, Direction.UP);
-        if (sTop != null && (sSide == null || !sTop.contents().name().equals(sSide.contents().name()))) {
+        if (sTop != null && sTop.contents() != null
+                && (sSide == null || sSide.contents() == null || !sTop.contents().name().equals(sSide.contents().name()))) {
             topTile = nextTile++;
             if (!writeSpriteToTile(sTop, topTile, tintRgb, translucent)) {
                 topTile = sideTile;
@@ -452,11 +453,18 @@ public final class BlockAtlas121 {
     }
 
     private static int deriveBlockColorRgb(BlockState st, String ns, String path, int emission, int mat) {
+        if (ns.equals("allthemodium")) return path.contains("unobtainium") ? 0xB84DFF : (path.contains("vibranium") ? 0x35E6A6 : 0xF5B82E);
         if (ns.equals("mekanism") || ns.equals("mekanismgenerators")) return emission > 0 ? 0x4CF2D4 : 0x49535E;
         if (ns.equals("create")) return path.contains("brass") ? 0xD8A84E : 0x7A7E7B;
-        if (ns.equals("ae2")) return 0x7C5CFF;
+        if (ns.equals("ae2") || ns.equals("extendedae") || ns.equals("advanced_ae")) return 0x7C5CFF;
         if (ns.equals("powah")) return 0xE63946;
-        if (ns.equals("ars_nouveau")) return 0xD966FF;
+        if (ns.equals("modern_industrialization")) return path.contains("bronze") ? 0xC68642 : 0x7B8894;
+        if (ns.equals("mysticalagriculture")) return 0x56D65B;
+        if (ns.equals("productivebees")) return 0xF2C14E;
+        if (ns.equals("industrialforegoing")) return 0x5A6978;
+        if (ns.equals("forbidden_arcanus")) return 0x6A3D9A;
+        if (ns.equals("ars_nouveau") || ns.equals("irons_spellbooks")) return 0xD966FF;
+        if (ns.equals("twilightforest")) return 0x2F7D4E;
         if (ns.equals("aether")) return path.contains("grass") ? 0x62C9C9 : 0xD6DCE3;
         if (path.contains("deepslate")) return 0x47484F;
         if (path.contains("netherrack")) return 0x6B2A2A;

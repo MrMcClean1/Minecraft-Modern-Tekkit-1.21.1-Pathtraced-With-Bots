@@ -1,42 +1,77 @@
-# ATM10 Path-Traced + Bots - Optimized Server Bot Configuration
-# To offload 100% of bot LLM RAM/VRAM to your RTX client PC:
-#   1. On your RTX client PC, start Ollama with OLLAMA_HOST=0.0.0.0:11434
-#   2. Set clientOffloadEnabled = true and clientOffloadUrl = "http://<CLIENT_PC_IP>:11434"
-#      (or run in-game: /bot offload http://<CLIENT_PC_IP>:11434 atm10-qwen:4b)
-
 [rust_core]
-useRustFfm = true
+	#Use compiled rust_core native library via Java 21-25 FFM for 3D A*, recipe DAG, memory, and voice DSP.
+	useRustFfm = true
 
 [ollama]
-url = "http://127.0.0.1:11434"
-model = "atm10-qwen:4b"
-clientOffloadEnabled = false
-clientOffloadUrl = ""
-clientOffloadModel = "atm10-qwen:4b"
-clientOffloadTimeoutSeconds = 8
-useJsonSchema = true
-numCtx = 4096
-planIntervalSeconds = 45
-quietLogCooldownTicks = 1200
+	#Local server Ollama base URL (fallback when client offload is disabled or offline).
+	url = "http://127.0.0.1:11434"
+	#Dedicated ATM10 Qwen3.5-4B model (fits GTX 1060 6GB at Q4_K_M; or use qwen3:0.6b/1.7b on tight RAM).
+	model = "atm10-qwen:4b"
+	#Route bot LLM inference to a client PC's Ollama server first to free 100% of server RAM/VRAM for ATM10.
+	clientOffloadEnabled = false
+	#Optional client PC Ollama base URL (e.g. http://<CLIENT_IP>:11434). Can also be changed live with /bot offload <url>.
+	clientOffloadUrl = ""
+	#Model to request on the client PC Ollama endpoint (e.g. atm10-qwen:4b or qwen3.5:9b).
+	clientOffloadModel = "atm10-qwen:4b"
+	#Fast failover timeout in seconds before falling back from client offload to local server Ollama.
+	# Default: 8
+	# Range: 2 ~ 30
+	clientOffloadTimeoutSeconds = 8
+	#Enforce Ollama native JSON Schema grammar constraints on bot planning responses.
+	useJsonSchema = true
+	#Context cap (4096 keeps KV cache inside GTX 1060 6GB VRAM with zero CPU offload).
+	# Default: 4096
+	# Range: 1024 ~ 16384
+	numCtx = 4096
+	#Minimum seconds between autonomous LLM strategic planning calls per bot.
+	# Default: 30
+	# Range: 5 ~ 600
+	planIntervalSeconds = 45
+	#Ticks before an identical quiet bot log line may repeat (default 1200 = 60s).
+	# Default: 1200
+	# Range: 20 ~ 72000
+	quietLogCooldownTicks = 1200
 
 [voice]
-voiceBridgeEnabled = false
-whisperCliPath = "moderntekkit-voice/whisper-cli.exe"
-whisperModelPath = "moderntekkit-voice/ggml-base.en.bin"
+	#Bridge Simple Voice Chat 48kHz audio through Rust VAD/resampler into local Whisper.
+	voiceBridgeEnabled = false
+	#Path to local whisper-cli executable (optional).
+	whisperCliPath = "moderntekkit-voice/whisper-cli.exe"
+	#Path to local ggml whisper model (optional).
+	whisperModelPath = "moderntekkit-voice/ggml-base.en.bin"
 
 [beta_survival]
-betaNoHungerDefault = false
-betaNoSprintDefault = false
-betaCombatDefault = false
+	#Default for /gamerule betaNoHunger: disable hunger bar and heal directly from food (independent of sprint).
+	betaNoHungerDefault = false
+	#Default for /gamerule betaNoSprint: disable sprinting for classic Beta pace (independent of hunger).
+	betaNoSprintDefault = false
+	#Default for /gamerule betaCombat: remove 1.9 attack cooldown, crits, and sprint knockback.
+	betaCombatDefault = false
 
 [pack_options]
-timberEnabled = true
-timberDefaultMode = "sneak"
-timberNeedsAxe = true
-deathChestEnabled = true
-heldLightEnabled = true
-worldOreMultiplier = 1.0
-worldMobMultiplier = 1.0
-worldLootMultiplier = 1.0
-essentialsEnabled = true
-factionsEnabled = false
+	#Enable whole-tree felling (Timber).
+	timberEnabled = true
+	#Default Timber mode per player: always, sneak, off.
+	timberDefaultMode = "sneak"
+	#Require an axe in main hand for Timber.
+	timberNeedsAxe = true
+	#Place a Death Chest holding player items on death.
+	deathChestEnabled = true
+	#Prevent hostile mob spawns near players holding torches, glowstone, lava, or emissive blocks.
+	heldLightEnabled = true
+	#Ore drop multiplier (0.0 to 4.0, 1.0 = normal).
+	# Default: 1.0
+	# Range: 0.0 ~ 4.0
+	worldOreMultiplier = 1.0
+	#Hostile mob spawn multiplier (0.0 to 4.0, 1.0 = normal).
+	# Default: 1.0
+	# Range: 0.0 ~ 4.0
+	worldMobMultiplier = 1.0
+	#Loot multiplier (0.0 to 4.0, 1.0 = normal).
+	# Default: 1.0
+	# Range: 0.0 ~ 4.0
+	worldLootMultiplier = 1.0
+	#Enable /sethome, /home, /back, /spawn, /tpa, /tpaccept.
+	essentialsEnabled = true
+	#Enable /f factions and chunk land claims (off by default).
+	factionsEnabled = false

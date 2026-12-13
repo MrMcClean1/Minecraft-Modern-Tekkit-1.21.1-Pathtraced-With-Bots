@@ -35,7 +35,7 @@ SAFE_CLIENT_ONLY_PREFIXES = (
     "toastcontrol-",
     "better-advanced-tooltips-",
     "melody_",
-    "crash_assistant-",
+    "crashassistant-",
     "moderntekkitpt-",
     "sodium-",
     "iris-",

@@ -9,6 +9,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 
 import java.util.Iterator;
@@ -16,12 +17,14 @@ import java.util.Iterator;
 /**
  * Places a Death Chest at the player's death coordinates storing every dropped item cleanly
  * (with exact item conservation: overflow items stay as normal drops if chest is full).
+ * Automatically yields to ATM10's Corail Tombstone / Gravestone if installed so drops never split.
  */
 public final class DeathChest {
     private DeathChest() {}
 
     public static void onLivingDrops(LivingDropsEvent event) {
         if (!BotConfig.DEATH_CHEST_ENABLED.get()) return;
+        if (ModList.get().isLoaded("tombstone") || ModList.get().isLoaded("gravestone")) return;
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         if (event.getDrops().isEmpty()) return;
 

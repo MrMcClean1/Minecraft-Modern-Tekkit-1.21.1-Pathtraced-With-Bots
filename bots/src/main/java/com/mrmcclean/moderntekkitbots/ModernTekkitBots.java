@@ -241,7 +241,7 @@ public final class ModernTekkitBots {
                 .then(Commands.literal("plan")
                         .then(Commands.argument("item", StringArgumentType.string())
                                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 640)).executes(ctx -> {
-                                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                    ServerPlayer p = ctx.getSource().getPlayer();
                                     String item = StringArgumentType.getString(ctx, "item");
                                     int count = IntegerArgumentType.getInteger(ctx, "count");
                                     ctx.getSource().sendSuccess(() -> Component.literal("[RustPlanner] " + manager.solveRecipeRust(p, 0L, item, count)), false);
