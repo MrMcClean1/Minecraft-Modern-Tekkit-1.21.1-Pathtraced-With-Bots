@@ -20,6 +20,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CrossCollisionBlock;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.TorchBlock;
@@ -66,6 +67,11 @@ public final class BlockAtlas121 {
     public static final int ID_LEAVES = 18;
     public static final int ID_GLASS = 20;
     public static final int ID_GLOWSTONE = 89;
+    public static final int GRASS_SIDE_OVERLAY_TILE = 38;
+
+    public static final int TINT_NONE = 0;
+    public static final int TINT_GRASS = 1;
+    public static final int TINT_FOLIAGE = 2;
 
     public static final int MAT_WATER = 1 << 0;
     public static final int MAT_GLASS = 1 << 1;
@@ -97,14 +103,15 @@ public final class BlockAtlas121 {
     }
 
     private void initWellKnownBlocks() {
-        registerFixed(Blocks.STONE, ID_STONE, 1, 1, 1, SHAPE_CUBE, 0, 0xFF7D7D7D, 0xFF6B6B6B, 0);
-        registerFixed(Blocks.GRASS_BLOCK, ID_GRASS, 3, 2, 4, SHAPE_CUBE, 0, 0xFF5FA83C, 0xFF4D8E2E, 0);
-        registerFixed(Blocks.DIRT, ID_DIRT, 3, 3, 3, SHAPE_CUBE, 0, 0xFF866043, 0xFF6E4E36, 0);
-        registerFixed(Blocks.WATER, ID_WATER, 9, 9, 9, SHAPE_LIQUID, FLAG_TRANSLUCENT, 0xAA2F6EE5, 0xAA2458BF, 0);
-        registerFixed(Blocks.LAVA, ID_LAVA, 11, 11, 11, SHAPE_LIQUID, 0, 0xFFFF5E14, 0xFFE63900, 15);
-        registerFixed(Blocks.OAK_LEAVES, ID_LEAVES, 18, 18, 18, SHAPE_CUBE, FLAG_CUTOUT, 0xFF3E8E2E, 0xFF2E6B20, 0);
-        registerFixed(Blocks.GLASS, ID_GLASS, 20, 20, 20, SHAPE_CUBE, FLAG_CUTOUT, 0x66D8F3FF, 0x22FFFFFF, 0);
-        registerFixed(Blocks.GLOWSTONE, ID_GLOWSTONE, 89, 89, 89, SHAPE_CUBE, 0, 0xFFFFE57F, 0xFFFFC145, 15);
+        registerFixed(Blocks.STONE, ID_STONE, 1, 1, 1, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFF7D7D7D, 0xFF6B6B6B, 0);
+        registerFixed(Blocks.GRASS_BLOCK, ID_GRASS, 3, 2, 4, SHAPE_CUBE, 0, TINT_GRASS, 0x02, 0xFF5FA83C, 0xFF4D8E2E, 0);
+        registerFixed(Blocks.DIRT, ID_DIRT, 3, 3, 3, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFF866043, 0xFF6E4E36, 0);
+        registerFixed(Blocks.WATER, ID_WATER, 9, 9, 9, SHAPE_LIQUID, FLAG_TRANSLUCENT, TINT_NONE, 0, 0xAA2F6EE5, 0xAA2458BF, 0);
+        registerFixed(Blocks.LAVA, ID_LAVA, 11, 11, 11, SHAPE_LIQUID, 0, TINT_NONE, 0, 0xFFFF5E14, 0xFFE63900, 15);
+        registerFixed(Blocks.OAK_LEAVES, ID_LEAVES, 18, 18, 18, SHAPE_CUBE, FLAG_CUTOUT, TINT_FOLIAGE, 0x3F, 0xFF3E8E2E, 0xFF2E6B20, 0);
+        paintTileFallback(19, 0xFF3E8E2E, 0xFF2E6B20, false); // solid bounce leaf tile (tile+1)
+        registerFixed(Blocks.GLASS, ID_GLASS, 20, 20, 20, SHAPE_CUBE, FLAG_CUTOUT, TINT_NONE, 0, 0x66D8F3FF, 0x22FFFFFF, 0);
+        registerFixed(Blocks.GLOWSTONE, ID_GLOWSTONE, 89, 89, 89, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFFFE57F, 0xFFFFC145, 15);
 
         int liquidBoxBase = allocBox(0f, 0f, 0f, 1f, 0.875f, 1f, 9);
         for (int m = 0; m < 16; m++) {
@@ -118,19 +125,20 @@ public final class BlockAtlas121 {
         allocBox(0.3125f, 0f, 0.3125f, 0.6875f, 1f, 0.6875f, 1);      // box 5: fence/pipe/cable post
     }
 
-    /** Upgrades the 8 well-known base tiles with Minecraft 1.21.1's active resource-pack sprites + active biome colormaps. */
+    /** Upgrades the well-known base tiles with Minecraft 1.21.1's active resource-pack sprites (keeping biome-tinted tiles untinted so ChunkMesher tints per-biome with zero double-tinting!). */
     public void ensureRealBaseTextures() {
         if (wellKnownTexturesLoaded) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.getBlockRenderer() == null) return;
         wellKnownTexturesLoaded = true;
-        int grassTint = activeGrassTint();
-        int foliageTint = activeFoliageTint();
         refreshRealSprite(Blocks.STONE.defaultBlockState(), Direction.NORTH, 1, 0xFFFFFF, false);
-        refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.UP, 2, grassTint, false);
+        // Keep grass top (2) and oak leaves (18/19) untinted grayscale because ChunkMesher applies live per-column biome tint!
+        refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.UP, 2, 0xFFFFFF, false);
         refreshRealSprite(Blocks.DIRT.defaultBlockState(), Direction.NORTH, 3, 0xFFFFFF, false);
         refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.NORTH, 4, 0xFFFFFF, false);
-        refreshRealSprite(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 18, foliageTint, false);
+        refreshRealSprite(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 18, 0xFFFFFF, false);
+        refreshRealSpriteOpaque(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 19);
+        refreshNamedBlockSprite("minecraft:block/grass_block_side_overlay", GRASS_SIDE_OVERLAY_TILE);
         refreshRealSprite(Blocks.GLASS.defaultBlockState(), Direction.NORTH, 20, 0xFFFFFF, false);
         refreshRealSprite(Blocks.GLOWSTONE.defaultBlockState(), Direction.NORTH, 89, 0xFFFFFF, false);
         refreshRealSprite(Blocks.LAVA.defaultBlockState(), Direction.UP, 11, 0xFFFFFF, false);
@@ -168,13 +176,13 @@ public final class BlockAtlas121 {
         }
     }
 
-    private void registerFixed(Block block, int id, int bot, int top, int side, int shape, int flags, int cA, int cB, int lum) {
+    private void registerFixed(Block block, int id, int bot, int top, int side, int shape, int flags, int tintType, int tintMask, int cA, int cB, int lum) {
         blockToPalette.put(block, id);
         blockLum[id] = lum;
         paintTileFallback(bot, cA, cB, (flags & FLAG_CUTOUT) != 0);
         if (top != bot) paintTileFallback(top, cA, cB, (flags & FLAG_CUTOUT) != 0);
         if (side != bot && side != top) paintTileFallback(side, cA, cB, (flags & FLAG_CUTOUT) != 0);
-        defineShapeAllMeta(id, shape, flags, bot, top, side);
+        defineShapeAllMeta(id, shape, flags, tintType, tintMask, bot, top, side);
     }
 
     /**
@@ -230,10 +238,11 @@ public final class BlockAtlas121 {
         blockInfo[o + 7] = (boxSlot << 4) | (count & 15);
     }
 
-    private void defineShapeAllMeta(int id, int shape, int flags, int bot, int top, int side) {
+    private void defineShapeAllMeta(int id, int shape, int flags, int tintType, int tintMask, int bot, int top, int side) {
+        int word = (shape & 15) | ((tintType & 15) << 4) | ((tintMask & 63) << 8) | (flags << 16);
         for (int m = 0; m < 16; m++) {
             int o = (id * 16 + m) * 9;
-            blockInfo[o] = (shape & 15) | (flags << 16);
+            blockInfo[o] = word;
             blockInfo[o + 1] = bot;
             blockInfo[o + 2] = top;
             blockInfo[o + 3] = side;
@@ -306,15 +315,24 @@ public final class BlockAtlas121 {
 
         int shape = SHAPE_CUBE;
         int flags = 0;
-        if (!st.getFluidState().isEmpty()) {
+        boolean noCollision = false;
+        try {
+            noCollision = st.getCollisionShape(EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO).isEmpty();
+        } catch (Throwable ignored) {}
+
+        if (block instanceof LiquidBlock) {
             shape = SHAPE_LIQUID;
             flags = (mat & MAT_WATER) != 0 ? FLAG_TRANSLUCENT : 0;
-        } else if (block instanceof BushBlock || st.is(BlockTags.FLOWERS) || st.is(BlockTags.SAPLINGS)
-                || ((path.contains("grass") || path.contains("fern")) && !st.canOcclude())) {
-            shape = SHAPE_CROSS;
-            flags = FLAG_CUTOUT;
         } else if (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) {
             shape = SHAPE_BOX;
+            flags = FLAG_CUTOUT;
+        } else if (block instanceof BushBlock || st.is(BlockTags.FLOWERS) || st.is(BlockTags.SAPLINGS)
+                || path.contains("kelp") || path.contains("seagrass") || path.contains("coral")
+                || path.contains("vine") || path.contains("fern") || path.contains("sugar_cane")
+                || path.contains("cattail") || path.contains("reed") || path.contains("sprout")
+                || path.contains("clover") || path.contains("hanging_roots") || path.contains("moss_vine")
+                || (noCollision && (path.contains("grass") || path.contains("plant") || path.contains("weed") || path.contains("flower") || path.contains("bush") || path.contains("shrub")))) {
+            shape = SHAPE_CROSS;
             flags = FLAG_CUTOUT;
         } else if (block instanceof SlabBlock) {
             shape = SHAPE_BOX;
@@ -323,7 +341,8 @@ public final class BlockAtlas121 {
                 || path.contains("pipe") || path.contains("cable") || path.contains("conduit") || path.contains("shaft")
                 || path.contains("cogwheel") || path.contains("chest") || path.contains("hopper") || path.contains("anvil")
                 || path.contains("enchanting") || path.contains("press") || path.contains("mixer") || path.contains("basin")
-                || path.contains("belt") || path.contains("pedestal")) {
+                || path.contains("belt") || path.contains("pedestal") || path.contains("carpet") || path.contains("rail")
+                || path.contains("button") || path.contains("lever") || path.contains("pressure_plate") || path.contains("sign")) {
             shape = SHAPE_BOX;
             flags = FLAG_CUTOUT;
         } else if (st.is(BlockTags.LEAVES)) {
@@ -332,17 +351,32 @@ public final class BlockAtlas121 {
         } else if (path.contains("stained_glass") || path.contains("ice") || path.contains("portal") || path.contains("quicksoil_glass") || path.contains("tank")) {
             shape = SHAPE_CUBE;
             flags = FLAG_TRANSLUCENT;
+        } else if (noCollision) {
+            shape = SHAPE_CROSS;
+            flags = FLAG_CUTOUT;
         } else if (path.contains("glass") || (!st.canOcclude() && !(block instanceof StairBlock))) {
             shape = SHAPE_CUBE;
             flags = FLAG_CUTOUT;
         }
 
-        // Active resource pack biome tint for grayscale foliage/grass sprites (supports Alpha neon green & Beta colormaps!)
+        // Wire live per-column biome tinting via ChunkMesher (zero double-tinting on grayscale sprites!)
+        int tintType = TINT_NONE;
+        int tintMask = 0;
         int tintRgb = 0xFFFFFF;
-        if (st.is(BlockTags.LEAVES)) {
-            tintRgb = activeFoliageTint();
-        } else if ((path.contains("grass") || path.contains("fern") || path.contains("vine") || path.contains("lily_pad") || path.contains("sugar_cane")) && !path.contains("seagrass")) {
-            tintRgb = activeGrassTint();
+        if (st.is(BlockTags.LEAVES) && !path.contains("cherry") && !path.contains("azalea") && !path.contains("autumn")
+                && !path.contains("maple") && !path.contains("blossom") && !path.contains("red") && !path.contains("orange") && !path.contains("yellow")) {
+            tintType = TINT_FOLIAGE;
+            tintMask = 0x3F;
+        } else if (path.contains("vine") && ns.equals("minecraft")) {
+            tintType = TINT_FOLIAGE;
+            tintMask = 0x3F;
+        } else if ((path.equals("short_grass") || path.equals("tall_grass") || path.equals("fern") || path.equals("large_fern") || path.equals("sugar_cane"))
+                && ns.equals("minecraft")) {
+            tintType = TINT_GRASS;
+            tintMask = 0x3F;
+        } else if (path.endsWith("_grass_block") || (path.contains("grass") && shape == SHAPE_CUBE && st.canOcclude())) {
+            tintType = TINT_GRASS;
+            tintMask = 0x02;
         }
 
         // Extract REAL 16x16 Minecraft 1.21.1 textures for side + top faces (single lookup per face; falls back safely under ModernFix dynamic_resources)
@@ -368,7 +402,7 @@ public final class BlockAtlas121 {
             }
         }
 
-        defineShapeAllMeta(id, shape, flags, topTile, topTile, sideTile);
+        defineShapeAllMeta(id, shape, flags, tintType, tintMask, topTile, topTile, sideTile);
 
         if (shape == SHAPE_LIQUID) {
             for (int m = 0; m < 16; m++) setBoxRef(id, m, 1, 1);
@@ -395,6 +429,35 @@ public final class BlockAtlas121 {
     private boolean refreshRealSprite(BlockState st, Direction dir, int tile, int tintRgb, boolean translucent) {
         TextureAtlasSprite sp = findFaceSprite(st, dir);
         return sp != null && writeSpriteToTile(sp, tile, tintRgb, translucent);
+    }
+
+    private void refreshRealSpriteOpaque(BlockState st, Direction dir, int tile) {
+        TextureAtlasSprite sp = findFaceSprite(st, dir);
+        if (sp != null && writeSpriteToTile(sp, tile, 0xFFFFFF, false)) {
+            int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+            int ty = (tile >> GRID_SHIFT) * TILE_PX;
+            for (int y = 0; y < TILE_PX; y++) {
+                for (int x = 0; x < TILE_PX; x++) {
+                    int idx = (ty + y) * ATLAS_W + (tx + x);
+                    int c = atlas[idx];
+                    if ((c >>> 24) < 128) atlas[idx] = 0xFF3E6B2C;
+                    else atlas[idx] = 0xFF000000 | (c & 0xFFFFFF);
+                }
+            }
+            pendingTiles.add(tile);
+        }
+    }
+
+    private void refreshNamedBlockSprite(String spriteLoc, int tile) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null) return;
+            var atlasTex = mc.getTextureAtlas(net.minecraft.world.inventory.InventoryMenu.BLOCK_ATLAS);
+            TextureAtlasSprite sp = atlasTex.apply(ResourceLocation.parse(spriteLoc));
+            if (sp != null && sp.contents() != null && !"missingno".equals(sp.contents().name().getPath())) {
+                writeSpriteToTile(sp, tile, 0xFFFFFF, false);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static TextureAtlasSprite findFaceSprite(BlockState st, Direction dir) {

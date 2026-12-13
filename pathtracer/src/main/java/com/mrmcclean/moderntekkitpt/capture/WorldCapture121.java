@@ -38,6 +38,7 @@ public final class WorldCapture121 {
     private final short[] secMeta = new short[4096];
 
     private int currentYOrigin = -64;
+    private int activeRadiusChunks = 8;
     private String currentDimension = "";
     private long totalPackedPrimitives = 0;
 
@@ -82,10 +83,16 @@ public final class WorldCapture121 {
             currentYOrigin = desiredY;
         }
 
-        int budget = Math.max(2, PtConfig.SECTIONS_PER_FRAME_BUDGET.get() / 2);
+        int budget = Math.max(8, PtConfig.SECTIONS_PER_FRAME_BUDGET.get());
         int ccx = cameraPos.getX() >> 4;
         int ccz = cameraPos.getZ() >> 4;
-        int radius = 5;
+        int mcRd = 8;
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.options != null) mcRd = mc.options.getEffectiveRenderDistance();
+        } catch (Throwable ignored) {}
+        int radius = Math.max(6, Math.min(10, mcRd));
+        this.activeRadiusChunks = radius;
         int uploaded = 0;
 
         for (int r = 0; r <= radius && uploaded < budget; r++) {
@@ -213,6 +220,7 @@ public final class WorldCapture121 {
 
     public long totalPackedPrimitives() { return totalPackedPrimitives; }
     public int uploadedSectionCount() { return chunkToSlot.size(); }
+    public int activeRadiusBlocks() { return activeRadiusChunks * 16; }
 
     public static long packChunkKey(int cx, int cz) {
         return (((long) cx) << 32) | (cz & 0xFFFFFFFFL);
