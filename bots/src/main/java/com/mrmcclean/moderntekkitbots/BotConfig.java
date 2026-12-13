@@ -10,6 +10,9 @@ public final class BotConfig {
     public static final ModConfigSpec.BooleanValue USE_RUST_FFM;
     public static final ModConfigSpec.BooleanValue AUTO_SPAWN_PERSISTENT_BOTS;
     public static final ModConfigSpec.IntValue PERSISTENT_BOT_COUNT;
+    public static final ModConfigSpec.BooleanValue BOT_SILENT_UNLESS_SPOKEN_TO;
+    public static final ModConfigSpec.BooleanValue SHOW_BOTS_IN_TAB_LIST;
+    public static final ModConfigSpec.BooleanValue SHOW_BOTS_ON_MINIMAP;
 
     // Ollama LLM (GTX 1060 6GB server defaults + optional Client RTX GPU Offload)
     public static final ModConfigSpec.ConfigValue<String> OLLAMA_URL;
@@ -55,6 +58,12 @@ public final class BotConfig {
                 .define("autoSpawnPersistentBots", true);
         PERSISTENT_BOT_COUNT = b.comment("Number of persistent bots to auto-spawn on server startup (default 3: Ada, Steve, Brock).")
                 .defineInRange("persistentBotCount", 3, 0, 16);
+        BOT_SILENT_UNLESS_SPOKEN_TO = b.comment("Keep AI companion bots silent in chat unless a player explicitly speaks to them (default true).")
+                .define("silentUnlessSpokenTo", true);
+        SHOW_BOTS_IN_TAB_LIST = b.comment("Display active AI companion bots in the multiplayer TAB player list (default true).")
+                .define("showBotsInTabList", true);
+        SHOW_BOTS_ON_MINIMAP = b.comment("Sync active AI companion bot positions to JourneyMap minimap & fullscreen map markers (default true).")
+                .define("showBotsOnMinimap", true);
         b.pop();
 
         b.push("ollama");

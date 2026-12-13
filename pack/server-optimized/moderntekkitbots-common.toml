@@ -7,6 +7,12 @@
 	# Default: 3
 	# Range: 0 ~ 16
 	persistentBotCount = 3
+	#Keep AI companion bots silent in chat unless a player explicitly speaks to them (default true).
+	silentUnlessSpokenTo = true
+	#Display active AI companion bots in the multiplayer TAB player list (default true).
+	showBotsInTabList = true
+	#Sync active AI companion bot positions to JourneyMap minimap & fullscreen map markers (default true).
+	showBotsOnMinimap = true
 
 [ollama]
 	#Local server Ollama base URL (fallback when client offload is disabled or offline).

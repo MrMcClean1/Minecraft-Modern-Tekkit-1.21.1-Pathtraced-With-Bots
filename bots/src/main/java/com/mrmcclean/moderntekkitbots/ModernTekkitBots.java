@@ -9,6 +9,7 @@ import com.mrmcclean.moderntekkitbots.betasurvival.BetaSurvival;
 import com.mrmcclean.moderntekkitbots.entity.CompanionManager;
 import com.mrmcclean.moderntekkitbots.ffi.RustCore;
 import com.mrmcclean.moderntekkitbots.museum.HistoryMuseum;
+import com.mrmcclean.moderntekkitbots.net.BotPositionsPayload;
 import com.mrmcclean.moderntekkitbots.net.PackActionPayload;
 import com.mrmcclean.moderntekkitbots.packoptions.*;
 import net.minecraft.commands.Commands;
@@ -24,6 +25,7 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.ServerChatEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -72,6 +74,7 @@ public final class ModernTekkitBots {
         NeoForge.EVENT_BUS.addListener(this::onServerTick);
         NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(this::onServerChat);
+        NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedIn);
 
         // Beta Survival (independent hunger / sprint / combat)
         NeoForge.EVENT_BUS.addListener(BetaSurvival::onPlayerLogin);
@@ -104,6 +107,9 @@ public final class ModernTekkitBots {
                 BetaSurvival.clientNoSprint = payload.noSprint();
                 BetaSurvival.clientBetaCombat = payload.betaCombat();
             });
+        });
+        reg.playToClient(BotPositionsPayload.TYPE, BotPositionsPayload.STREAM_CODEC, (payload, ctx) -> {
+            ctx.enqueueWork(() -> BotPositionsPayload.applyClient(payload));
         });
         reg.playToServer(PackActionPayload.TYPE, PackActionPayload.STREAM_CODEC, (payload, ctx) -> {
             ctx.enqueueWork(() -> {
@@ -166,6 +172,21 @@ public final class ModernTekkitBots {
             case "bot_follow" -> manager.handleChatOrder(sp, "Ada follow me");
             case "bot_doctor" -> sp.sendSystemMessage(Component.literal("[MachineDoctor] " + manager.diagnoseLookedAtMachine(sp)));
             case "bot_status" -> sp.sendSystemMessage(Component.literal(manager.statusSummary()));
+            case "toggle_bot_silent" -> {
+                boolean next = !manager.isSilentUnlessSpokenTo();
+                manager.setSilentUnlessSpokenTo(server, next);
+                sp.sendSystemMessage(Component.literal("[Bots] Silent unless spoken to: " + (next ? "ON" : "OFF")));
+            }
+            case "toggle_bot_tablist" -> {
+                boolean next = !manager.isShowBotsInTabList();
+                manager.setShowBotsInTabList(server, next);
+                sp.sendSystemMessage(Component.literal("[Bots] Show in TAB player list: " + (next ? "ON" : "OFF")));
+            }
+            case "toggle_bot_minimap" -> {
+                boolean next = !manager.isShowBotsOnMinimap();
+                manager.setShowBotsOnMinimap(server, next);
+                sp.sendSystemMessage(Component.literal("[Bots] Show on JourneyMap minimap: " + (next ? "ON" : "OFF")));
+            }
             case "goals" -> sp.sendSystemMessage(Component.literal(PackGoals.summary(sp)));
             case "museum_build" -> {
                 if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to build the museum.")); return; }
@@ -212,6 +233,12 @@ public final class ModernTekkitBots {
 
     private void onServerChat(ServerChatEvent event) {
         manager.handleChatOrder(event.getPlayer(), event.getRawText());
+    }
+
+    private void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            manager.onPlayerLoggedIn(sp);
+        }
     }
 
     private void onRegisterCommands(RegisterCommandsEvent event) {
@@ -286,6 +313,39 @@ public final class ModernTekkitBots {
                                     ctx.getSource().sendSuccess(() -> Component.literal("[RustPlanner] " + manager.solveRecipeRust(p, 0L, item, count)), false);
                                     return 1;
                                 }))))
+                .then(Commands.literal("silent")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Bots] silentUnlessSpokenTo=" + manager.isSilentUnlessSpokenTo()), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            manager.setSilentUnlessSpokenTo(ctx.getSource().getServer(), v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Bots] Silent unless spoken to: " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("tablist")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Bots] showBotsInTabList=" + manager.isShowBotsInTabList()), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            manager.setShowBotsInTabList(ctx.getSource().getServer(), v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Bots] Show in TAB player list: " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("minimap")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Bots] showBotsOnMinimap=" + manager.isShowBotsOnMinimap()), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            manager.setShowBotsOnMinimap(ctx.getSource().getServer(), v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Bots] Show on JourneyMap minimap: " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
                 .then(Commands.literal("vulkan").executes(ctx -> {
                     ctx.getSource().sendSuccess(() -> Component.literal("[RustVulkanProbe] " + RustCore.probeVulkanJson()), false);
                     return 1;
