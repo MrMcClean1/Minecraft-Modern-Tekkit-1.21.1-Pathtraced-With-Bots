@@ -224,7 +224,11 @@ function Start-Pack([string]$Target) {
     if ($key -eq "atm10" -and (Test-Path $meta.Start)) {
         powershell -NoProfile -ExecutionPolicy Bypass -File $meta.Start
     } elseif ($meta.Start.EndsWith(".bat") -or $meta.Start.EndsWith(".cmd")) {
-        Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$($meta.Start)`"" -WorkingDirectory $meta.Dir -WindowStyle Hidden
+        $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+            CommandLine      = "cmd.exe /c `"$($meta.Start)`""
+            CurrentDirectory = $meta.Dir
+        }
+        if ($res.ReturnValue -ne 0) { throw "Failed to spawn detached process (rc=$($res.ReturnValue))" }
     } else {
         throw "Launcher not found: $($meta.Start)"
     }
