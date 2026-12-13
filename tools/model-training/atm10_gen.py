@@ -10,7 +10,7 @@ Parses LIVE ground-truth data directly from the ATM10 fork repository:
   4. Universal NeoForge Capabilities Machine Doctor 2.0 + ATM10 multiblock diagnostics & feed/collect automation
   5. Beta 1.7.3 split toggles (No-Hunger ON + Sprinting ON by default), Alpha/Beta nostalgia packs,
      Vulkan RT (F6) with Distant Horizons coexistence & VoxelShape non-cube modded blocks,
-     Live Simple Voice Chat (UDP 25566) -> Rust VAD -> Whisper voice orders, Hold-H Radial Wheel,
+     Live Simple Voice Chat (UDP 25566) -> Rust VAD -> Whisper voice orders, Hold-; Radial Wheel,
      Pack Options GUI, Client LLM Offload (/bot offload), Timber, Death Chest, World Amounts,
      Essentials, Factions, and the 6-Era History Museum.
 
@@ -221,8 +221,8 @@ BETA_AND_PACK_QA = [
         ["how do I open the radial wheel or pack options menu?",
          "is there a menu so I do not have to type commands?",
          "what key opens the ATM10 PT menu?"],
-        "Hold H in-game to open the 8-wedge Radial Wheel, tap H for the full Pack Options GUI, or click the ATM10 PT button in the Pause or Options screen.",
-        ["hold h", "radial"]
+        "Hold ; (semicolon) in-game to open the 8-wedge Radial Wheel, tap ; for the full Pack Options GUI, or click the ATM10 PT button in the Pause or Options screen.",
+        ["hold ;", "radial"]
     ),
     (
         ["how do I toggle the path tracer?",

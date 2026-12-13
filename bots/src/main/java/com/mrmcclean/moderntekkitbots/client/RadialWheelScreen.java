@@ -1,5 +1,6 @@
 package com.mrmcclean.moderntekkitbots.client;
 
+import com.mrmcclean.moderntekkitbots.betasurvival.ModernTekkitBotsClient;
 import com.mrmcclean.moderntekkitbots.net.PackActionPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -8,7 +9,7 @@ import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * Hold-H 8-wedge Quick Radial Wheel so players can command bots, run Machine Doctor,
+ * Hold-; (zero-conflict default) 8-wedge Quick Radial Wheel so players can command bots, run Machine Doctor,
  * cycle Timber, teleport Home/SetHome, or open Pack Options without typing commands.
  */
 public final class RadialWheelScreen extends Screen {
@@ -84,7 +85,7 @@ public final class RadialWheelScreen extends Screen {
 
         // Center hub
         g.fill(cx - 44, cy - 16, cx + 44, cy + 16, 0xCC11161F);
-        String centerText = selected >= 0 ? SLICES[selected].label() : "Release H";
+        String centerText = selected >= 0 ? SLICES[selected].label() : ("Release " + ModernTekkitBotsClient.getWheelKeyLabel());
         g.drawCenteredString(this.font, Component.literal(centerText), cx, cy - 4, selected >= 0 ? 0xFFFFE066 : 0xCCCCCC);
 
         // 8 radial cards around center

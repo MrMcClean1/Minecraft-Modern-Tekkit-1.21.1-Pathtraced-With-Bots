@@ -121,8 +121,8 @@ public final class BotConfig {
                 .define("timberNeedsAxe", true);
         TIMBER_MODDED_TREES = b.comment("Support modded ATM10 trees (Regions Unexplored, Twilight Forest, Aether, Eternal Starlight, Archwood, Menril, Edelwood, Mangrove, Nether stems).")
                 .define("timberModdedTrees", true);
-        TIMBER_GIANT_TREES = b.comment("Allow felling giant vanilla & modded trees up to 384 connected logs (64 when false).")
-                .define("timberGiantTrees", true);
+        TIMBER_GIANT_TREES = b.comment("Allow Timber on extra-large / giant 2x2+ and >64-log trees (up to 384 connected logs). Off by default so massive modded trees stay manual unless opted in.")
+                .define("timberGiantTrees", false);
         TIMBER_GIANT_MUSHROOMS = b.comment("Allow Timber to fell vanilla & modded giant mushrooms.")
                 .define("timberGiantMushrooms", true);
         TIMBER_REQUIRE_LEAVES = b.comment("House-safety guard: require at least 2 natural leaves/caps attached to the trunk before felling.")

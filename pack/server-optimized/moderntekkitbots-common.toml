@@ -64,13 +64,13 @@
 	#Enable whole-tree felling (Timber).
 	timberEnabled = true
 	#Default Timber mode per player: always, sneak, off.
-	timberDefaultMode = "sneak"
+	timberDefaultMode = "always"
 	#Require an axe in main hand for Timber.
 	timberNeedsAxe = true
 	#Support modded ATM10 trees (Regions Unexplored, Twilight Forest, Aether, Eternal Starlight, Archwood, Menril, Edelwood, Mangrove, Nether stems).
 	timberModdedTrees = true
-	#Allow felling giant vanilla & modded trees up to 384 connected logs (64 when false).
-	timberGiantTrees = true
+	#Allow Timber on extra-large / giant 2x2+ and >64-log trees (up to 384 connected logs). Off by default so massive modded trees stay manual unless opted in.
+	timberGiantTrees = false
 	#Allow Timber to fell vanilla & modded giant mushrooms.
 	timberGiantMushrooms = true
 	#House-safety guard: require at least 2 natural leaves/caps attached to the trunk before felling.

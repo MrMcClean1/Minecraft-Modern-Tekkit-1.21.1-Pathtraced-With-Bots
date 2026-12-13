@@ -169,6 +169,11 @@ public final class ModernTekkitBots {
                 Timber.setModdedTrees(!Timber.isModdedTrees());
                 sp.sendSystemMessage(Component.literal(Timber.statusSummary(sp.getUUID())));
             }
+            case "toggle_timber_giant" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to change global Timber giant-tree options.")); return; }
+                Timber.setGiantTrees(!Timber.isGiantTrees());
+                sp.sendSystemMessage(Component.literal(Timber.statusSummary(sp.getUUID())));
+            }
             case "toggle_timber_leaves" -> {
                 if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to change global Timber leaf clearing.")); return; }
                 Timber.setClearLeaves(!Timber.isClearLeaves());

@@ -22,15 +22,20 @@ import java.util.concurrent.ConcurrentHashMap;
  *  - Per-player modes: `always`, `sneak`, `off`
  *  - Modded trees (Regions Unexplored, Twilight Forest, Aether, Eternal Starlight, Ars Archwood,
  *    Integrated Dynamics Menril, Forbidden & Arcanus Edelwood, Productive Trees, Mangrove, Nether stems)
- *  - Giant trees (up to 384 logs), Giant mushrooms, House-guard leaf check, & Natural leaf clearing
+ *  - Giant / extra-large trees (2x2+ trunks or >64 logs): skipped by default so massive Twilight Forest /
+ *    Regions Unexplored / 2x2 mega-trees stay manual unless opted in via `/timber giant true` or Pack Options
+ *  - Giant mushrooms, House-guard leaf check, & Natural leaf clearing
  */
 public final class Timber {
+    private static final int NORMAL_TREE_MAX_LOGS = 64;
+    private static final int GIANT_TREE_MAX_LOGS = 384;
+
     private static final Map<UUID, String> PLAYER_MODE = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> FELLING = ThreadLocal.withInitial(() -> false);
 
     private static volatile boolean enabled = true;
     private static volatile boolean moddedTrees = true;
-    private static volatile boolean giantTrees = true;
+    private static volatile boolean giantTrees = false;
     private static volatile boolean giantMushrooms = true;
     private static volatile boolean requireLeaves = true;
     private static volatile boolean clearLeaves = true;
@@ -74,7 +79,7 @@ public final class Timber {
         return "[Timber] enabled=" + enabled
                 + ", mode=" + getPlayerMode(playerId)
                 + ", moddedTrees=" + moddedTrees
-                + ", giantTrees=" + giantTrees + " (max " + (giantTrees ? 384 : 64) + ")"
+                + ", giantTrees=" + giantTrees + (giantTrees ? " (max " + GIANT_TREE_MAX_LOGS + ")" : " (skipping 2x2+ & >" + NORMAL_TREE_MAX_LOGS + "-log trees)")
                 + ", mushrooms=" + giantMushrooms
                 + ", clearLeaves=" + clearLeaves
                 + ", houseGuard=" + requireLeaves;
@@ -100,9 +105,16 @@ public final class Timber {
         if (BotConfig.TIMBER_NEEDS_AXE.get() && !held.is(ItemTags.AXES)) return;
 
         BlockPos origin = event.getPos();
-        int maxLogs = giantTrees ? 384 : 64;
-        List<BlockPos> logs = collectTreeTrunks(level, origin, maxLogs, isMushroom);
+        // Skip extra-large / giant trees completely by default (never half-chop a mega-tree!)
+        if (!isMushroom && !giantTrees && (isAlwaysExtraLargeTrunk(state) || isWideTrunk(level, origin))) {
+            return;
+        }
+        int searchLimit = giantTrees ? GIANT_TREE_MAX_LOGS : (NORMAL_TREE_MAX_LOGS + 1);
+        List<BlockPos> logs = collectTreeTrunks(level, origin, searchLimit, isMushroom);
         if (logs.size() <= 1) return;
+        if (!isMushroom && !giantTrees && logs.size() > NORMAL_TREE_MAX_LOGS) {
+            return;
+        }
 
         // House-safety guard: require at least 2 natural leaves/caps connected to the upper trunk
         if (requireLeaves && !isMushroom && !hasAttachedNaturalLeaves(level, logs)) {
@@ -154,6 +166,29 @@ public final class Timber {
                     || path.contains("edelwood_log") || path.contains("rubber_wood")
                     || path.contains("rubber_log") || path.contains("skyroot_log")
                     || path.contains("golden_oak_log");
+        }
+        return false;
+    }
+
+    private static boolean isAlwaysExtraLargeTrunk(BlockState state) {
+        var key = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        if (key == null) return false;
+        String path = key.getPath().toLowerCase(Locale.ROOT);
+        return path.contains("giant_log") || path.contains("huge_stalk") || path.contains("mega_log");
+    }
+
+    private static boolean isWideTrunk(ServerLevel level, BlockPos origin) {
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 0; dx++) {
+                for (int dz = -1; dz <= 0; dz++) {
+                    if (isTreeTrunk(level.getBlockState(origin.offset(dx, dy, dz)))
+                            && isTreeTrunk(level.getBlockState(origin.offset(dx + 1, dy, dz)))
+                            && isTreeTrunk(level.getBlockState(origin.offset(dx, dy, dz + 1)))
+                            && isTreeTrunk(level.getBlockState(origin.offset(dx + 1, dy, dz + 1)))) {
+                        return true;
+                    }
+                }
+            }
         }
         return false;
     }

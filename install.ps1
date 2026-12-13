@@ -248,10 +248,20 @@ function Install-Client([string]$TargetInstanceDir) {
             }
         }
 
+        # Migrate legacy overlapping H keybind to zero-conflict semicolon (;) if present in existing options.txt
+        $optsTxt = Join-Path $mcDir "options.txt"
+        if (Test-Path $optsTxt) {
+            $optsRaw = Get-Content -Raw $optsTxt
+            if ($optsRaw -match "key_key\.moderntekkitbots\.wheel:key\.keyboard\.h") {
+                $optsRaw = $optsRaw -replace "key_key\.moderntekkitbots\.wheel:key\.keyboard\.h", "key_key.moderntekkitbots.wheel:key.keyboard.semicolon"
+                Set-Content -Path $optsTxt -Value $optsRaw -NoNewline -Encoding UTF8
+            }
+        }
+
         $finalCount = (Get-ChildItem -Path $modsDir -Filter "*.jar" -ErrorAction SilentlyContinue | Measure-Object).Count
         Write-Host "`n[CLIENT READY] Installed $finalCount mods + Vulkan Hardware-RT + AI Bots + Rust Core + Nostalgia Packs!" -ForegroundColor Green
         Write-Host "  Instance folder : $TargetInstanceDir" -ForegroundColor White
-        Write-Host "  Controls        : F6 = Toggle Vulkan RT | Hold H = Radial Wheel | Tap H = Pack Options" -ForegroundColor White
+        Write-Host "  Controls        : F6 = Toggle Vulkan RT | Hold ; = Radial Wheel | Tap ; = Pack Options (zero-conflict)" -ForegroundColor White
         Write-Host "  Restart MultiMC / Prism Launcher and launch 'ATM10 PT + Bots (1.21.1)'." -ForegroundColor Yellow
     } finally {
         Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue

@@ -8,7 +8,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * C2S NeoForge 1.21.1 packet triggered by the Pack Options Menu and Hold-H Radial Wheel
+ * C2S NeoForge 1.21.1 packet triggered by the Pack Options Menu and Hold-; Radial Wheel
  * so players can toggle Beta Survival, Timber, World Amounts, Bots, Museum, and Essentials
  * without ever typing commands.
  */
