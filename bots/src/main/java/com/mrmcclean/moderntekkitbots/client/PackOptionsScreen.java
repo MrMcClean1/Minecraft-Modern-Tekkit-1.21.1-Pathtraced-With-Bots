@@ -56,8 +56,10 @@ public final class PackOptionsScreen extends Screen {
             b.setMessage(labelCombat());
         }).bounds(left, y, w2, 20).build());
 
-        addAction(Button.builder(Component.literal("Cycle Timber Mode"), b -> send("cycle_timber", ""))
-                .bounds(right, y, w2, 20).build());
+        addAction(Button.builder(Component.literal("Timber Mode"), b -> send("cycle_timber", ""))
+                .bounds(right, y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Mod Trees"), b -> send("toggle_timber_modded", ""))
+                .bounds(right + w4 + 4, y, w4, 20).build());
         y += 28;
 
         // Row 3: World Amounts Presets (4 buttons)

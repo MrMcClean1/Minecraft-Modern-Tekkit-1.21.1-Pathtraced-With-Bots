@@ -162,7 +162,17 @@ public final class ModernTekkitBots {
                 String cur = Timber.getPlayerMode(sp.getUUID());
                 String next = "always".equals(cur) ? "sneak" : ("sneak".equals(cur) ? "off" : "always");
                 Timber.setPlayerMode(sp.getUUID(), next);
-                sp.sendSystemMessage(Component.literal("[Timber] Mode set to: " + next));
+                sp.sendSystemMessage(Component.literal("[Timber] Mode set to: " + next + " (hold Shift in always mode to chop 1 log)"));
+            }
+            case "toggle_timber_modded" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to change global Timber modded options.")); return; }
+                Timber.setModdedTrees(!Timber.isModdedTrees());
+                sp.sendSystemMessage(Component.literal(Timber.statusSummary(sp.getUUID())));
+            }
+            case "toggle_timber_leaves" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to change global Timber leaf clearing.")); return; }
+                Timber.setClearLeaves(!Timber.isClearLeaves());
+                sp.sendSystemMessage(Component.literal(Timber.statusSummary(sp.getUUID())));
             }
             case "world_preset" -> {
                 if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to change world amounts.")); return; }
@@ -204,6 +214,7 @@ public final class ModernTekkitBots {
         activeServer = event.getServer();
         BetaSurvival.applyConfigDefaults(event.getServer());
         WorldAmounts.loadFromConfig();
+        Timber.loadFromConfig();
         manager.onServerStarted(event.getServer());
         activeVoiceBridge = new com.mrmcclean.moderntekkitbots.voice.VoiceChatBridge(
                 FMLPaths.GAMEDIR.get(),
@@ -396,11 +407,68 @@ public final class ModernTekkitBots {
                             return 1;
                         })));
 
-        // /timber always|sneak|off
+        // /timber [always|sneak|off|on|status] & modded tree toggles
         d.register(Commands.literal("timber")
+                .executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal(Timber.statusSummary(p.getUUID())), false);
+                    return 1;
+                })
+                .then(Commands.literal("modded")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            Timber.setModdedTrees(v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Timber] Modded ATM10 trees: " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("giant")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            Timber.setGiantTrees(v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Timber] Giant trees (up to 384 logs): " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("mushrooms")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            Timber.setGiantMushrooms(v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Timber] Giant mushrooms: " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("leaves")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            Timber.setClearLeaves(v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Timber] Fast natural leaf clearing: " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("houseguard")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            Timber.setRequireLeaves(v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Timber] House-safety leaf check: " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
+                .then(Commands.literal("global")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(ctx -> {
+                            boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                            Timber.setEnabled(v);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Timber] Global Timber enabled: " + (v ? "ON" : "OFF")), true);
+                            return 1;
+                        })))
                 .then(Commands.argument("mode", StringArgumentType.word()).executes(ctx -> {
                     ServerPlayer p = ctx.getSource().getPlayerOrException();
                     String mode = StringArgumentType.getString(ctx, "mode");
+                    if ("status".equalsIgnoreCase(mode)) {
+                        ctx.getSource().sendSuccess(() -> Component.literal(Timber.statusSummary(p.getUUID())), false);
+                        return 1;
+                    }
                     Timber.setPlayerMode(p.getUUID(), mode);
                     ctx.getSource().sendSuccess(() -> Component.literal("Timber mode set to: " + Timber.getPlayerMode(p.getUUID())), false);
                     return 1;
