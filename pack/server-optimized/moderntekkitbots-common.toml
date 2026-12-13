@@ -48,7 +48,7 @@
 
 [beta_survival]
 	#Default for /gamerule betaNoHunger: disable hunger bar and heal directly from food (independent of sprint).
-	betaNoHungerDefault = false
+	betaNoHungerDefault = true
 	#Default for /gamerule betaNoSprint: disable sprinting for classic Beta pace (independent of hunger).
 	betaNoSprintDefault = false
 	#Default for /gamerule betaCombat: remove 1.9 attack cooldown, crits, and sprint knockback.

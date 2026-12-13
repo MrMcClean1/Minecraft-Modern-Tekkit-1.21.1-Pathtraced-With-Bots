@@ -91,7 +91,7 @@ public final class BotConfig {
 
         b.push("beta_survival");
         BETA_NO_HUNGER_DEFAULT = b.comment("Default for /gamerule betaNoHunger: disable hunger bar and heal directly from food (independent of sprint).")
-                .define("betaNoHungerDefault", false);
+                .define("betaNoHungerDefault", true);
         BETA_NO_SPRINT_DEFAULT = b.comment("Default for /gamerule betaNoSprint: disable sprinting for classic Beta pace (independent of hunger).")
                 .define("betaNoSprintDefault", false);
         BETA_COMBAT_DEFAULT = b.comment("Default for /gamerule betaCombat: remove 1.9 attack cooldown, crits, and sprint knockback.")
