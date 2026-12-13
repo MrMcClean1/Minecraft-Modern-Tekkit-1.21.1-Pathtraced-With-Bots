@@ -5,11 +5,13 @@ import com.mrmcclean.moderntekkitbots.ModernTekkitBots;
 import com.mrmcclean.moderntekkitbots.client.DigitalGuideScreen;
 import com.mrmcclean.moderntekkitbots.client.PackOptionsScreen;
 import com.mrmcclean.moderntekkitbots.client.RadialWheelScreen;
+import com.mrmcclean.moderntekkitbots.client.WorldAmountsScreen;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionResult;
@@ -117,6 +119,12 @@ public final class ModernTekkitBotsClient {
             event.addListener(Button.builder(Component.literal("ATM10 PT..."),
                     b -> Minecraft.getInstance().setScreen(new PackOptionsScreen(event.getScreen())))
                     .bounds(x, y, 110, 20).build());
+        } else if (event.getScreen() instanceof CreateWorldScreen) {
+            int x = event.getScreen().width - 122;
+            int y = 8;
+            event.addListener(Button.builder(Component.literal("World Amounts..."),
+                    b -> Minecraft.getInstance().setScreen(new WorldAmountsScreen(event.getScreen(), true)))
+                    .bounds(x, y, 114, 20).build());
         }
     }
 }

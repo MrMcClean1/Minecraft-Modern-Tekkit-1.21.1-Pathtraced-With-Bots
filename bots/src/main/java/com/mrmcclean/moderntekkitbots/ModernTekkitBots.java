@@ -88,6 +88,8 @@ public final class ModernTekkitBots {
         NeoForge.EVENT_BUS.addListener(Timber::onBlockBreak);
         NeoForge.EVENT_BUS.addListener(DeathChest::onLivingDrops);
         NeoForge.EVENT_BUS.addListener(WorldAmounts::onBlockDrops);
+        NeoForge.EVENT_BUS.addListener(WorldAmounts::onLivingDrops);
+        NeoForge.EVENT_BUS.addListener(WorldAmounts::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(WorldAmounts::onMobSpawnCheck);
         NeoForge.EVENT_BUS.addListener(Essentials::onDeath);
         NeoForge.EVENT_BUS.addListener(Factions::onBlockBreak);
@@ -183,6 +185,17 @@ public final class ModernTekkitBots {
                 if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to change world amounts.")); return; }
                 sp.sendSystemMessage(Component.literal(WorldAmounts.applyPreset(arg)));
             }
+            case "world_set" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to change world amounts.")); return; }
+                int colon = arg.indexOf(':');
+                if (colon > 0) {
+                    try {
+                        String k = arg.substring(0, colon);
+                        double v = Double.parseDouble(arg.substring(colon + 1));
+                        sp.sendSystemMessage(Component.literal(WorldAmounts.set(k, v)));
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
             case "bot_spawn" -> manager.spawn(sp.serverLevel(), arg.isEmpty() ? "Ada" : arg, sp.blockPosition().offset(2, 0, 0), sp.getName().getString());
             case "bot_follow" -> manager.handleChatOrder(sp, "Ada follow me");
             case "bot_doctor" -> sp.sendSystemMessage(Component.literal("[MachineDoctor] " + manager.diagnoseLookedAtMachine(sp)));
@@ -218,7 +231,7 @@ public final class ModernTekkitBots {
     private void onServerStarted(ServerStartedEvent event) {
         activeServer = event.getServer();
         BetaSurvival.applyConfigDefaults(event.getServer());
-        WorldAmounts.loadFromConfig();
+        WorldAmounts.onServerStarted(event.getServer());
         Timber.loadFromConfig();
         manager.onServerStarted(event.getServer());
         activeVoiceBridge = new com.mrmcclean.moderntekkitbots.voice.VoiceChatBridge(

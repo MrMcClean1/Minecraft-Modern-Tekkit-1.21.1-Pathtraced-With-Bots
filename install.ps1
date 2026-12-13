@@ -45,6 +45,7 @@ $ServerFilesUrl = "https://mediafilez.forgecdn.net/files/10130/202/ServerFiles-8
 $SodiumUrl      = "https://cdn.modrinth.com/data/AANobbMI/versions/npJ9iftz/sodium-neoforge-0.8.15%2Bmc1.21.1.jar"
 $VoiceChatUrl   = "https://cdn.modrinth.com/data/9eGKb6K1/versions/2s7zUspF/voicechat-neoforge-1.21.1-2.6.22.jar"
 $DhUrl          = "https://cdn.modrinth.com/data/uCdwusMi/versions/BoqqUsRP/DistantHorizons-3.4.1-1.21.1-fabric-neoforge.jar"
+$ModernerBetaUrl = "https://cdn.modrinth.com/data/xkrdwmh2/versions/VHZeASxW/moderner-beta-neoforge-4.1.10%2B1.21.1.jar"
 $WhisperBinUrl  = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip"
 $WhisperModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
 
@@ -214,6 +215,10 @@ function Install-Client([string]$TargetInstanceDir) {
         if (-not (Get-ChildItem -Path $modsDir -Filter "DistantHorizons-*.jar" -ErrorAction SilentlyContinue)) {
             Download-File $DhUrl $dhDst "DistantHorizons-3.4.1-1.21.1-fabric-neoforge.jar"
         }
+        $mbDst = Join-Path $modsDir "moderner-beta-neoforge-4.1.10+1.21.1.jar"
+        if (-not (Get-ChildItem -Path $modsDir -Filter "moderner-beta-*.jar" -ErrorAction SilentlyContinue)) {
+            Download-File $ModernerBetaUrl $mbDst "moderner-beta-neoforge-4.1.10+1.21.1.jar"
+        }
         # Remove IrisSearch addon when Iris itself is not installed (Vulkan RT replaces shaderpack Iris)
         if (-not (Get-ChildItem -Path $modsDir -Filter "iris-*.jar" -ErrorAction SilentlyContinue)) {
             Get-ChildItem -Path $modsDir -Filter "IrisSearch-*.jar" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -322,6 +327,9 @@ function Install-Server([string]$TargetServerDir) {
         }
         if (-not (Get-ChildItem -Path $modsDir -Filter "DistantHorizons-*.jar" -ErrorAction SilentlyContinue)) {
             Download-File $DhUrl (Join-Path $modsDir "DistantHorizons-3.4.1-1.21.1-fabric-neoforge.jar") "DistantHorizons-3.4.1-1.21.1-fabric-neoforge.jar"
+        }
+        if (-not (Get-ChildItem -Path $modsDir -Filter "moderner-beta-*.jar" -ErrorAction SilentlyContinue)) {
+            Download-File $ModernerBetaUrl (Join-Path $modsDir "moderner-beta-neoforge-4.1.10+1.21.1.jar") "moderner-beta-neoforge-4.1.10+1.21.1.jar"
         }
 
         # 4. Pull server-optimized configs & mcs CLI from release template (or local repo)

@@ -81,15 +81,23 @@
 	deathChestEnabled = true
 	#Prevent hostile mob spawns near players holding torches, glowstone, lava, or emissive blocks.
 	heldLightEnabled = true
-	#Ore drop multiplier (0.0 to 4.0, 1.0 = normal).
+	#Ore drop multiplier for vanilla + all modded ores (0.0 to 4.0, 1.0 = normal).
 	# Default: 1.0
 	# Range: 0.0 ~ 4.0
 	worldOreMultiplier = 1.0
+	#Other underground block deposit multiplier (dirt, gravel, clay, sand, quicksoil; 0.0 to 4.0, 1.0 = normal).
+	# Default: 1.0
+	# Range: 0.0 ~ 4.0
+	worldBlocksMultiplier = 1.0
+	#World structure & dungeon density multiplier (0.0 to 4.0, 1.0 = normal).
+	# Default: 1.0
+	# Range: 0.0 ~ 4.0
+	worldStructuresMultiplier = 1.0
 	#Hostile mob spawn multiplier (0.0 to 4.0, 1.0 = normal).
 	# Default: 1.0
 	# Range: 0.0 ~ 4.0
 	worldMobMultiplier = 1.0
-	#Loot multiplier (0.0 to 4.0, 1.0 = normal).
+	#Dungeon chest & mob loot multiplier (0.0 to 4.0, 1.0 = normal).
 	# Default: 1.0
 	# Range: 0.0 ~ 4.0
 	worldLootMultiplier = 1.0

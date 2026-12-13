@@ -20,6 +20,8 @@ final class ChunkMesher {
     static final int KIND_FACE = 0, KIND_CROSS = 1, KIND_FACE2 = 3; // 2 is mobs (MobMesher)
     /** BlockTable's FLAG_CUTOUT: a modded full cube with see-through pixels (its leaves, glass). */
     static final int FLAG_CUTOUT = 4;
+    /** BlockTable's FLAG_WATERLOGGED: submerged plant (kelp/seagrass/coral) or waterlogged block treated as contiguous water. */
+    static final int FLAG_WATERLOGGED = 8;
 
     /** One group: corners (x, y, z), 6 indices per square, 2 x 12 ints per square. */
     private static final int[][] CORNERS = {{0, 1, 2}, {0, 2, 3}}; // the quad's two triangles
@@ -131,7 +133,10 @@ final class ChunkMesher {
     private boolean sameLiquid(int id, int x, int y, int z) {
         if (y < 0 || y > 255) return false;
         int n = id(x, y, z);
-        if (id == 8 || id == 9) return n == 8 || n == 9;
+        if (id == 8 || id == 9) {
+            if (n == 8 || n == 9) return true;
+            return n != 0 && (((info[(n * 16 + meta(x, y, z)) * 9] >> 16) & FLAG_WATERLOGGED) != 0);
+        }
         if (id == 10 || id == 11) return n == 10 || n == 11;
         return Math.abs(n - id) <= 1 && n != 0 && (info[(n * 16 + meta(x, y, z)) * 9] & 15) == LIQUID;
     }
