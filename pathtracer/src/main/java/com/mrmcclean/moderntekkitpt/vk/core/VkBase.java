@@ -38,6 +38,51 @@ abstract class VkBase {
     protected final List<long[]> buffers = java.util.Collections.synchronizedList(new ArrayList<>());
     protected final Map<String, Object> out = new HashMap<>();
 
+    /** Dedicated 512 KB thread-local MemoryStack so Vulkan never overflows LWJGL's 64 KB Render-thread stack! */
+    private static final ThreadLocal<MemoryStack> VK_STACK = ThreadLocal.withInitial(() -> MemoryStack.create(512 * 1024));
+    public static MemoryStack vkStackPush() {
+        return VK_STACK.get().push();
+    }
+
+    /**
+     * Runs a Vulkan LWJGL constructor (such as `new VkInstance(...)`, whose internal
+     * `getAvailableDeviceExtensions` allocates ~68 KB on `MemoryStack.TLS` on RTX 50-series GPUs)
+     * on a clean helper thread whose `MemoryStack.TLS` is upgraded to 512 KB, never touching the
+     * Render thread's own `MemoryStack`. Works in MultiMC/Prism/CurseForge with ZERO JVM flags!
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> T runWithBigLwjglStack(java.util.function.Supplier<T> task) {
+        if (MemoryStack.stackGet().getSize() >= 512 * 1024) {
+            return task.get();
+        }
+        final Object[] box = new Object[2];
+        Thread t = new Thread(() -> {
+            try {
+                java.lang.reflect.Field f = MemoryStack.class.getDeclaredField("TLS");
+                f.setAccessible(true);
+                ThreadLocal<MemoryStack> tls = (ThreadLocal<MemoryStack>) f.get(null);
+                tls.set(MemoryStack.create(512 * 1024));
+                box[0] = task.get();
+            } catch (Throwable err) {
+                box[1] = err;
+            }
+        }, "ModernTekkitPT-VkInit");
+        t.start();
+        try {
+            t.join();
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(ie);
+        }
+        if (box[1] != null) {
+            Throwable err = (Throwable) box[1];
+            if (err instanceof RuntimeException re) throw re;
+            if (err instanceof Error e) throw e;
+            throw new RuntimeException(err);
+        }
+        return (T) box[0];
+    }
+
     protected static final boolean DEBUG = Boolean.getBoolean("betapt.vk.debug");
     protected static void check(int r, String what) {
         if (DEBUG) System.err.println("[vk] " + what + " -> " + r);
@@ -107,10 +152,10 @@ abstract class VkBase {
 
     protected void createDevice(byte[] uuid, String... extraExtensions) {
         if (keepDevice() && kept != null) {
-            try (MemoryStack stack = MemoryStack.stackPush()) { adopt(kept, stack); }
+            try (MemoryStack stack = vkStackPush()) { adopt(kept, stack); }
             return;
         }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkApplicationInfo app = VkApplicationInfo.calloc(stack).sType$Default()
                     .pApplicationName(stack.UTF8("BetaPT RT probe")).apiVersion(VK_API_VERSION_1_2);
             PointerBuffer pp = stack.mallocPointer(1);
@@ -119,7 +164,8 @@ abstract class VkBase {
             surfaceOn = keepDevice() && org.lwjgl.system.Platform.get() == org.lwjgl.system.Platform.WINDOWS;
             if (surfaceOn) ici.ppEnabledExtensionNames(stack.pointers(stack.UTF8("VK_KHR_surface"), stack.UTF8("VK_KHR_win32_surface")));
             check(vkCreateInstance(ici, null, pp), "vkCreateInstance");
-            instance = new VkInstance(pp.get(0), ici);
+            final long instHandle = pp.get(0);
+            instance = runWithBigLwjglStack(() -> new VkInstance(instHandle, ici));
 
             IntBuffer n = stack.mallocInt(1);
             vkEnumeratePhysicalDevices(instance, n, null);
@@ -224,7 +270,8 @@ abstract class VkBase {
             VkDeviceCreateInfo dci = VkDeviceCreateInfo.calloc(stack).sType$Default().pNext(v12.address()).pEnabledFeatures(enable)
                     .pQueueCreateInfos(qci).ppEnabledExtensionNames(exts);
             check(vkCreateDevice(physical, dci, null, pp), "vkCreateDevice");
-            device = new VkDevice(pp.get(0), physical, dci, VK_API_VERSION_1_2);
+            final long devHandle = pp.get(0);
+            device = runWithBigLwjglStack(() -> new VkDevice(devHandle, physical, dci, VK_API_VERSION_1_2));
             vkGetDeviceQueue(device, queueFamily, 0, pp);
             queue = new VkQueue(pp.get(0), device);
             LongBuffer lp = stack.mallocLong(1);
@@ -236,7 +283,7 @@ abstract class VkBase {
     }
 
     protected static byte[] deviceUuid(VkPhysicalDevice d) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkPhysicalDeviceIDProperties id = VkPhysicalDeviceIDProperties.calloc(stack).sType$Default();
             vkGetPhysicalDeviceProperties2(d, VkPhysicalDeviceProperties2.calloc(stack).sType$Default().pNext(id.address()));
             byte[] u = new byte[VK_UUID_SIZE];
@@ -246,7 +293,7 @@ abstract class VkBase {
     }
 
     protected static boolean hasExtensions(VkPhysicalDevice d, String... names) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             IntBuffer n = stack.mallocInt(1);
             vkEnumerateDeviceExtensionProperties(d, (ByteBuffer) null, n, null);
             // on the heap: NVIDIA lists about 250 device extensions of 260 bytes each, more than LWJGL's 64 KB stack
@@ -290,7 +337,7 @@ abstract class VkBase {
     }
 
     protected long[] buffer(long size, int usage, int memFlags, int fallbackFlags) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateBuffer(device, VkBufferCreateInfo.calloc(stack).sType$Default().size(Math.max(16, size)).usage(usage)
                     .sharingMode(VK_SHARING_MODE_EXCLUSIVE), null, lp), "vkCreateBuffer");
@@ -322,7 +369,7 @@ abstract class VkBase {
     }
 
     protected long map(long[] b) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             PointerBuffer pp = stack.mallocPointer(1);
             check(vkMapMemory(device, b[1], 0, VK_WHOLE_SIZE, 0, pp), "vkMapMemory");
             return pp.get(0);
@@ -332,7 +379,7 @@ abstract class VkBase {
     protected void unmap(long[] b) { vkUnmapMemory(device, b[1]); }
 
     protected long address(long buffer) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             return vkGetBufferDeviceAddress(device, VkBufferDeviceAddressInfo.calloc(stack).sType$Default().buffer(buffer));
         }
     }
@@ -341,7 +388,7 @@ abstract class VkBase {
 
     /** Builds and waits. Returns {buffer, memory, handle, deviceAddress, sizeBytes}. */
     protected long[] buildAs(int type, VkAccelerationStructureGeometryKHR.Buffer geo, int primitives) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkAccelerationStructureBuildGeometryInfoKHR.Buffer info = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
             info.get(0).sType$Default().type(type).flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR)
                     .mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR).geometryCount(geo.remaining()).pGeometries(geo); // pGeometries doesn't set the count
@@ -390,7 +437,7 @@ abstract class VkBase {
     }
 
     protected long image(int w, int h, int format, int usage, int exportType) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             VkExternalMemoryImageCreateInfo ext = VkExternalMemoryImageCreateInfo.calloc(stack).sType$Default().handleTypes(exportType);
             check(vkCreateImage(device, VkImageCreateInfo.calloc(stack).sType$Default().pNext(exportType != 0 ? ext.address() : 0).imageType(VK_IMAGE_TYPE_2D)
@@ -418,7 +465,7 @@ abstract class VkBase {
     protected long imageView(long image) { return imageView(image, VK_FORMAT_R8G8B8A8_UNORM); }
 
     protected long imageView(long image, int format) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateImageView(device, VkImageViewCreateInfo.calloc(stack).sType$Default().image(image)
                     .viewType(VK_IMAGE_VIEW_TYPE_2D).format(format)
@@ -428,7 +475,7 @@ abstract class VkBase {
     }
 
     protected void imageBarrier(VkCommandBuffer cb, long image, int from, int to, int srcAccess, int dstAccess, int srcStage, int dstStage) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkImageMemoryBarrier.Buffer b = VkImageMemoryBarrier.calloc(1, stack);
             b.get(0).sType$Default().oldLayout(from).newLayout(to).srcAccessMask(srcAccess).dstAccessMask(dstAccess)
                     .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).image(image)
@@ -438,7 +485,7 @@ abstract class VkBase {
     }
 
     protected VkCommandBuffer beginOneShot() {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             PointerBuffer pp = stack.mallocPointer(1);
             check(vkAllocateCommandBuffers(device, VkCommandBufferAllocateInfo.calloc(stack).sType$Default()
                     .commandPool(commandPool).level(VK_COMMAND_BUFFER_LEVEL_PRIMARY).commandBufferCount(1), pp), "command buffer");
@@ -450,7 +497,7 @@ abstract class VkBase {
     }
 
     protected void endOneShot(VkCommandBuffer cb) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             check(vkEndCommandBuffer(cb), "end");
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, lp), "fence");

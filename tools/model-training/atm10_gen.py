@@ -6,11 +6,13 @@ Dataset Generator for Qwen3.5-4B LoRA Fine-Tuning (`atm10-qwen:4b`).
 Parses LIVE ground-truth data directly from the ATM10 fork repository:
   1. All ~500 mods listed in `MOD_ISSUES.md`
   2. All 67 real FTB Quest chapters in `config/ftbquests/quests/lang/en_us/chapters/*.snbt`
-  3. Exact `OllamaAgent.java` JSON-Schema autonomy tool calls (all 9 tools + reflections + survival)
-  4. Universal NeoForge Capabilities Machine Doctor 2.0 diagnostics across ATM10 tech/magic mods
-  5. Beta 1.7.3 split toggles (hunger/sprint/combat), Alpha/Beta nostalgia packs, Vulkan RT (F6),
-     Hold-H Radial Wheel, Pack Options GUI, Client LLM Offload (/bot offload), Timber, Death Chest,
-     World Amounts, Essentials, Factions, and the 6-Era History Museum.
+  3. Exact `OllamaAgent.java` JSON-Schema autonomy tool calls (all 11 tools incl. feed_machine & collect_machine)
+  4. Universal NeoForge Capabilities Machine Doctor 2.0 + ATM10 multiblock diagnostics & feed/collect automation
+  5. Beta 1.7.3 split toggles (No-Hunger ON + Sprinting ON by default), Alpha/Beta nostalgia packs,
+     Vulkan RT (F6) with Distant Horizons coexistence & VoxelShape non-cube modded blocks,
+     Live Simple Voice Chat (UDP 25566) -> Rust VAD -> Whisper voice orders, Hold-H Radial Wheel,
+     Pack Options GUI, Client LLM Offload (/bot offload), Timber, Death Chest, World Amounts,
+     Essentials, Factions, and the 6-Era History Museum.
 
 Usage:
   python tools/model-training/atm10_gen.py --n 6400 --seed 42 --out C:\MinecraftBetaRaytracing\training\data\atm10-train-v1.jsonl
@@ -197,8 +199,9 @@ BETA_AND_PACK_QA = [
     (
         ["how do I enable Beta 1.7.3 no hunger without disabling sprint?",
          "can I turn off hunger like Beta 1.7.3 and still sprint?",
-         "how do Beta Survival split toggles work?"],
-        "Run /betasurvival nohunger true and keep /betasurvival nosprint false, or tap H to toggle Beta No-Hunger and Beta No-Sprint independently in Pack Options.",
+         "how do Beta Survival split toggles work?",
+         "what are the default Beta Survival settings on the server?"],
+        "Beta No-Hunger is ON and Sprinting is ON by default on the server (betaNoHunger=true, betaNoSprint=false). You can toggle hunger, sprint, and Beta combat independently via /betasurvival or the tap-H Pack Options menu.",
         ["nohunger", "nosprint"]
     ),
     (
@@ -224,9 +227,29 @@ BETA_AND_PACK_QA = [
     (
         ["how do I toggle the path tracer?",
          "how does Vulkan ray tracing work in ATM10?",
-         "does the path tracer work with Sodium and Iris?"],
-        "Press F6 to toggle the Vulkan Hardware-RT + SER path tracer on or off; it hooks NeoForge RenderLevelStageEvent cleanly so it coexists with ATM10 Sodium and Iris.",
-        ["f6", "vulkan"]
+         "does the path tracer work with Sodium and Distant Horizons?"],
+        "Press F6 to toggle the Vulkan Hardware-RT + SER path tracer on or off; it hooks NeoForge RenderLevelStageEvent with exact VoxelShape modded block boxes and sky pass-through so Sodium and Distant Horizons far LODs coexist cleanly.",
+        ["f6", "vulkan", "distant horizons"]
+    ),
+    (
+        ["can bots feed items into modded machines or collect outputs?",
+         "how do /bot feed and /bot collect work?",
+         "can a companion bot load my Mekanism or AE2 machine automatically?"],
+        "Yes, bots use NeoForge ItemHandler Capabilities across all 6 faces with feed_machine and collect_machine (or /bot feed [item] and /bot collect) to insert ingredients and pull outputs from Mekanism, Create, AE2, Powah, MI, and IF machines without losing items.",
+        ["feed_machine", "/bot feed", "collect"]
+    ),
+    (
+        ["can bots diagnose ATM10 multiblocks and rituals?",
+         "how does Machine Doctor check Mekanism reactors or Hephaestus Forge?"],
+        "Machine Doctor scans both NeoForge Energy/Item/Fluid capabilities and the surrounding 5x5x5 structure for Mekanism Fission/Turbine/SPS, MI Blast Furnaces, Hephaestus Forge pedestals, Powah Energizing Orbs, Create Mixers, and AE2 Inscribers.",
+        ["multiblock", "machine doctor"]
+    ),
+    (
+        ["how do voice commands work with the bots?",
+         "does Simple Voice Chat work with the AI bots?",
+         "how do I talk to Ada, Steve, or Brock over microphone?"],
+        "Simple Voice Chat (UDP 25566) streams your 48kHz Opus mic audio through SimpleVoiceChatPlugin into the native Rust VAD and 16kHz resampler, then local Whisper transcribes your order straight into the companion bot planner.",
+        ["voice chat", "whisper", "25566"]
     ),
     (
         ["how do I use the Alpha 1.1.2 or Beta 1.6.6 texture packs with path tracing?",
@@ -306,10 +329,10 @@ def make_planner_example(rng: random.Random, quests: list[dict], is_test: bool) 
     inv_pool = ["16 cobblestone", "8 iron_ingot", "4 osmium_ingot", "2 diamond", "32 oak_log", "1 iron_pickaxe", "6 allthemodium_nugget", "12 certus_quartz_crystal", "8 inferium_essence", "3 cooked_beef"]
     inv = ", ".join(rng.sample(inv_pool, k=rng.randint(2, 4)))
 
-    # Pick scenario type covering ALL 9 tools + autonomy + survival + reflections + optional quests
+    # Pick scenario type covering ALL 11 tools + autonomy + survival + reflections + optional quests
     scenario = rng.choices(
-        ["defend_low_hp", "defend_order", "follow", "mine", "craft_plan", "inspect_machine", "recall_memory", "run_skill", "explore", "autonomous_self", "idle"],
-        weights=[10, 8, 10, 14, 18, 12, 6, 7, 7, 5, 3],
+        ["defend_low_hp", "defend_order", "follow", "mine", "craft_plan", "inspect_machine", "feed_machine", "collect_machine", "recall_memory", "run_skill", "explore", "autonomous_self", "idle"],
+        weights=[9, 7, 9, 12, 16, 10, 8, 8, 5, 6, 5, 3, 2],
         k=1,
     )[0]
 
@@ -392,8 +415,40 @@ def make_planner_example(rng: random.Random, quests: list[dict], is_test: bool) 
             "tool": "inspect_machine",
             "target": mid,
             "count": 1,
-            "reasoning": f"inspect {mname} capabilities ({issue})",
+            "reasoning": f"inspect {mname} capabilities and 5x5x5 multiblock layout ({issue})",
             "say": rng.choice([f"Checking your {mname} power and pipes now.", f"Running Machine Doctor on the {mname}."]),
+        }
+    elif scenario == "feed_machine":
+        mid, mname, _ = rng.choice(MACHINES)
+        feed_item = rng.choice(["minecraft:iron_ingot", "mekanism:osmium_ingot", "minecraft:coal", "minecraft:redstone", "ae2:certus_quartz_crystal", "powah:uraninite"])
+        cnt = rng.choice([4, 8, 16, 32])
+        user_msg = rng.choice([
+            f"{bot} feed {cnt} {feed_item.split(':')[1]} into the {mname}",
+            f"load the {mname} with {feed_item.split(':')[1]}",
+            f"{bot} put {feed_item.split(':')[1]} into that machine",
+            f"top up the {mname} input slot",
+        ])
+        action = {
+            "tool": "feed_machine",
+            "target": feed_item,
+            "count": cnt,
+            "reasoning": f"insert {feed_item} into {mname} via NeoForge ItemHandler capability",
+            "say": rng.choice([f"Feeding {feed_item.split(':')[1]} into the {mname} now.", f"Loading the {mname} input slot."]),
+        }
+    elif scenario == "collect_machine":
+        mid, mname, _ = rng.choice(MACHINES)
+        user_msg = rng.choice([
+            f"{bot} collect the finished items from the {mname}",
+            f"empty the output of my {mname}",
+            f"{bot} grab whatever finished in that machine",
+            f"pull the processed output from {mname}",
+        ])
+        action = {
+            "tool": "collect_machine",
+            "target": mid,
+            "count": 64,
+            "reasoning": f"extract finished output stacks from {mname} via NeoForge ItemHandler capability",
+            "say": rng.choice([f"Pulling the finished outputs from the {mname}.", f"Collecting everything from the {mname} now."]),
         }
     elif scenario == "recall_memory":
         topic = rng.choice(["allthemodium vein", "base coordinates", "ae2 controller", "portal location", "mekanism reactor", "quest progress"])
@@ -542,6 +597,27 @@ def make_mod_coverage_example(rng: random.Random, all_mods: list[str]) -> dict:
 
 
 def make_doctor_example(rng: random.Random) -> dict:
+    if rng.random() < 0.30:
+        mb = rng.choice([
+            ("Hephaestus Forge", "Darkstone Pedestals and Aureal/Blood/Souls", "Place Darkstone Pedestals around the Forge in the 5x5x5 ritual ring and supply Aureal, Souls, and Blood."),
+            ("Powah Energizing Orb", "Energizing Rods aimed at the orb", "Place at least one powered Energizing Rod within 5 blocks aimed at the Powah Energizing Orb."),
+            ("Mekanism Fission Reactor", "Fission Reactor Casings and Coolant Ports", "Enclose the Mekanism Fission Reactor with Casings, Reactor Glass, and coolant/fuel Ports before activating."),
+            ("MI Electric Blast Furnace", "casing blocks plus input/output/energy hatches", "Complete the Modern Industrialization Blast Furnace casing ring and attach item, fluid, and energy hatches."),
+            ("Create Mechanical Mixer", "Basin underneath and Blaze Burner", "Place a Create Basin directly under the Mechanical Mixer with a heated Blaze Burner and at least 30 RPM."),
+        ])
+        q = rng.choice([
+            f"Machine Doctor multiblock alert on {mb[0]}: missing {mb[1]}. How do I fix it?",
+            f"My {mb[0]} ritual or multiblock will not form. What is missing?",
+        ])
+        return {
+            "kind": "doctor",
+            "keywords": [mb[0].split()[0].lower(), mb[1].split()[0].lower()],
+            "messages": [
+                {"role": "system", "content": CHAT_SYSTEM},
+                {"role": "user", "content": q},
+                {"role": "assistant", "content": mb[2]},
+            ],
+        }
     mid, mname, issue = rng.choice(MACHINES)
     fe = rng.choice([0, 0, 120, 48000])
     cause = (

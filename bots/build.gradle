@@ -10,6 +10,14 @@ base {
     archivesName = 'moderntekkitbots'
 }
 
+repositories {
+    maven { url = 'https://maven.maxhenkel.de/repository/public' }
+}
+
+dependencies {
+    compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.0'
+}
+
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 neoForge {

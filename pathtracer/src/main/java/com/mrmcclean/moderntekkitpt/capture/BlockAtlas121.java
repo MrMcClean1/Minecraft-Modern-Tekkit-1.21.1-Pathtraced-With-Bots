@@ -12,6 +12,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.FoliageColor;
 import net.minecraft.world.level.GrassColor;
 import net.minecraft.world.level.block.Block;
@@ -26,6 +27,8 @@ import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.client.model.data.ModelData;
 
 import java.util.ArrayList;
@@ -76,7 +79,8 @@ public final class BlockAtlas121 {
 
     private final int[] blockInfo = new int[(MAX_PALETTE_IDS + 1) * 16 * 9];
     private final int[] blockLum = new int[MAX_PALETTE_IDS + 1];
-    private final float[] blockBoxes = new float[256 * 20];
+    private static final int MAX_BOX_SLOTS = 2048;
+    private final float[] blockBoxes = new float[MAX_BOX_SLOTS * 20];
     private int nextBoxSlot = 1;
     private final int[] atlas = new int[ATLAS_W * ATLAS_H];
     private final List<Integer> pendingTiles = new ArrayList<>(256);
@@ -173,18 +177,52 @@ public final class BlockAtlas121 {
         defineShapeAllMeta(id, shape, flags, bot, top, side);
     }
 
-    private int allocBox(float x0, float y0, float z0, float x1, float y1, float z1, int tile) {
-        if (nextBoxSlot >= 255) return 1;
+    /**
+     * Packs one sub-box in ChunkMesher's exact 20-float layout:
+     *   [0..2]=lo(x0,y0,z0), [3]=aw(0), [4..6]=hi(x1,y1,z1), [7]=tileOverride(0=use blockInfo face tiles, or tile+1), [8..19]=0.
+     */
+    private int allocBox(float x0, float y0, float z0, float x1, float y1, float z1, int tileOverrideOrZero) {
+        if (nextBoxSlot >= MAX_BOX_SLOTS - 1) return 1;
         int slot = nextBoxSlot++;
         int o = slot * 20;
         blockBoxes[o] = x0;
         blockBoxes[o + 1] = y0;
         blockBoxes[o + 2] = z0;
-        blockBoxes[o + 3] = x1;
-        blockBoxes[o + 4] = y1;
-        blockBoxes[o + 5] = z1;
-        for (int f = 0; f < 6; f++) blockBoxes[o + 6 + f] = tile;
+        blockBoxes[o + 3] = 0f;
+        blockBoxes[o + 4] = x1;
+        blockBoxes[o + 5] = y1;
+        blockBoxes[o + 6] = z1;
+        blockBoxes[o + 7] = tileOverrideOrZero > 0 ? (tileOverrideOrZero + 1f) : 0f;
+        for (int f = 8; f < 20; f++) blockBoxes[o + f] = 0f;
         return slot;
+    }
+
+    /** Extracts real Minecraft 1.21.1 VoxelShape AABBs (up to 4 sub-boxes) for any non-cube modded block. */
+    private int[] allocVoxelShapeBoxes(BlockState st) {
+        try {
+            VoxelShape vs = st.getShape(EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO);
+            if (vs == null || vs.isEmpty()) return null;
+            List<AABB> aabbs = vs.toAabbs();
+            if (aabbs.isEmpty()) return null;
+            int take = Math.min(4, aabbs.size());
+            if (nextBoxSlot + take >= MAX_BOX_SLOTS - 1) return null;
+            int first = nextBoxSlot;
+            int written = 0;
+            for (int i = 0; i < take; i++) {
+                AABB a = aabbs.get(i);
+                float x0 = (float) Math.max(0.0, Math.min(1.0, a.minX));
+                float y0 = (float) Math.max(0.0, Math.min(1.0, a.minY));
+                float z0 = (float) Math.max(0.0, Math.min(1.0, a.minZ));
+                float x1 = (float) Math.max(x0 + 0.02, Math.min(1.0, a.maxX));
+                float y1 = (float) Math.max(y0 + 0.02, Math.min(1.0, a.maxY));
+                float z1 = (float) Math.max(z0 + 0.02, Math.min(1.0, a.maxZ));
+                allocBox(x0, y0, z0, x1, y1, z1, 0);
+                written++;
+            }
+            return written > 0 ? new int[]{first, written} : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private void setBoxRef(int id, int meta, int boxSlot, int count) {
@@ -281,7 +319,11 @@ public final class BlockAtlas121 {
         } else if (block instanceof SlabBlock) {
             shape = SHAPE_BOX;
         } else if (block instanceof CrossCollisionBlock || block instanceof DoorBlock || block instanceof TrapDoorBlock
-                || path.contains("pipe") || path.contains("cable") || path.contains("conduit") || path.contains("shaft") || path.contains("cogwheel")) {
+                || block instanceof StairBlock
+                || path.contains("pipe") || path.contains("cable") || path.contains("conduit") || path.contains("shaft")
+                || path.contains("cogwheel") || path.contains("chest") || path.contains("hopper") || path.contains("anvil")
+                || path.contains("enchanting") || path.contains("press") || path.contains("mixer") || path.contains("basin")
+                || path.contains("belt") || path.contains("pedestal")) {
             shape = SHAPE_BOX;
             flags = FLAG_CUTOUT;
         } else if (st.is(BlockTags.LEAVES)) {
@@ -335,9 +377,15 @@ public final class BlockAtlas121 {
             setBoxRef(id, 1, 3, 1);
             blockInfo[(id * 16 + 2) * 9] = SHAPE_CUBE;
         } else if (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) {
-            for (int m = 0; m < 16; m++) setBoxRef(id, m, 4, 1);
+            int[] exact = allocVoxelShapeBoxes(st);
+            int slot = exact != null ? exact[0] : 4;
+            int cnt = exact != null ? exact[1] : 1;
+            for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
         } else if (shape == SHAPE_BOX) {
-            for (int m = 0; m < 16; m++) setBoxRef(id, m, 5, 1);
+            int[] exact = allocVoxelShapeBoxes(st);
+            int slot = exact != null ? exact[0] : 5;
+            int cnt = exact != null ? exact[1] : 1;
+            for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
         }
 
         tableDirty = true;

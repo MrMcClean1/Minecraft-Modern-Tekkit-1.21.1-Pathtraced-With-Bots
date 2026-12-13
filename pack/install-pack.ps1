@@ -134,6 +134,10 @@ if ($ClientInstanceDir) {
     if (Test-Path $PtJar)   { Copy-Item -Force $PtJar   (Join-Path $modsDir "moderntekkitpt-1.0.0.jar") }
     if (Test-Path $RustDll) { Copy-Item -Force $RustDll (Join-Path $mcDir "rust_core.dll") }
     Install-ExtraMods $modsDir
+    # Remove IrisSearch addon if Iris itself is not installed (Vulkan RT replaces shaderpack Iris)
+    if (-not (Get-ChildItem -Path $modsDir -Filter "iris-*.jar" -ErrorAction SilentlyContinue)) {
+        Get-ChildItem -Path $modsDir -Filter "IrisSearch-*.jar" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
 
     # Overlay fork configs/kubejs/datapacks
     foreach ($sub in @("config", "defaultconfigs", "kubejs", "datapacks")) {
@@ -158,6 +162,11 @@ if ($ClientInstanceDir) {
                 $cfgTxt = $cfgTxt -replace "(?m)^JvmArgs=(.*)$", 'JvmArgs=$1 -Dorg.lwjgl.system.stackSize=512'
             } else {
                 $cfgTxt += "`nJvmArgs=-Dorg.lwjgl.system.stackSize=512`n"
+            }
+            if ($cfgTxt -match "(?m)^OverrideJavaArgs=.*$") {
+                $cfgTxt = $cfgTxt -replace "(?m)^OverrideJavaArgs=.*$", "OverrideJavaArgs=true"
+            } else {
+                $cfgTxt += "`nOverrideJavaArgs=true`n"
             }
             Set-Content -Path $instCfg -Value $cfgTxt -NoNewline
         }

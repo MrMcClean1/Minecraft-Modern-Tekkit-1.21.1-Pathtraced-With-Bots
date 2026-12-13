@@ -96,14 +96,15 @@ public final class VulkanHardwareTracer {
 
     private void probeVulkanLwjgl() {
         VkInstance inst = null;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = com.mrmcclean.moderntekkitpt.vk.core.VkLive.vkStackPush()) {
             VkApplicationInfo app = VkApplicationInfo.calloc(stack).sType$Default()
                     .apiVersion(VK12.VK_API_VERSION_1_2);
             VkInstanceCreateInfo ci = VkInstanceCreateInfo.calloc(stack).sType$Default()
                     .pApplicationInfo(app);
             PointerBuffer pInst = stack.mallocPointer(1);
             if (VK10.vkCreateInstance(ci, null, pInst) != VK10.VK_SUCCESS) return;
-            inst = new VkInstance(pInst.get(0), ci);
+            final long instH = pInst.get(0);
+            inst = com.mrmcclean.moderntekkitpt.vk.core.VkLive.runWithBigLwjglStack(() -> new VkInstance(instH, ci));
             IntBuffer count = stack.mallocInt(1);
             VK10.vkEnumeratePhysicalDevices(inst, count, null);
             int n = count.get(0);
@@ -234,7 +235,7 @@ public final class VulkanHardwareTracer {
             LOG.info("Opened live Vulkan RT surface {}x{} (SER={})", w, h, serSupported);
             return true;
         } catch (Throwable t) {
-            LOG.warn("Could not open live Vulkan RT surface ({}); falling back to vanilla/Path A", t.getMessage());
+            LOG.warn("Could not open live Vulkan RT surface ({}); falling back to vanilla/Path A", t.toString(), t);
             liveInitFailed = true;
             closeVk();
             return false;

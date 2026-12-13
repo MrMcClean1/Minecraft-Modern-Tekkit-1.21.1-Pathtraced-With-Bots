@@ -72,7 +72,7 @@ final class VkPresent {
                 shared = v.sharedImage(w, h, VK_FORMAT_R8G8B8A8_UNORM, GL11C.GL_RGBA8);
             }
             waitDone();
-            try (MemoryStack stack = MemoryStack.stackPush()) {
+            try (MemoryStack stack = VkBase.vkStackPush()) {
                 IntBuffer idx = stack.mallocInt(1);
                 int r = vkAcquireNextImageKHR(v.device, swapchain, 1_000_000_000L, acquired, VK_NULL_HANDLE, idx);
                 if (r == VK_ERROR_OUT_OF_DATE_KHR) { stale = true; return true; }
@@ -132,7 +132,7 @@ final class VkPresent {
 
     private void waitDone() {
         if (cb == null) return;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = VkBase.vkStackPush()) {
             VkBase.check(vkWaitForFences(v.device, stack.longs(fence), true, 10_000_000_000L), "present wait");
             vkResetFences(v.device, stack.longs(fence));
         }
@@ -148,7 +148,7 @@ final class VkPresent {
         if (p == 0) { status = "Vulkan window: no game window"; return false; }
         if (p != parent && child != 0) close(); // the game made a new window (full screen switch)
         parent = p;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = VkBase.vkStackPush()) {
             long rect = stack.ncalloc(4, 16, 1);
             getClientRect.call(parent, rect);
             int cw = MemoryUtil.memGetInt(rect + 8), ch = MemoryUtil.memGetInt(rect + 12);
@@ -182,7 +182,7 @@ final class VkPresent {
         if (v.nv != null) v.nv.fgOff(); // NVIDIA: Frame Generation off while the swap chain changes (back on at the next present)
         waitDone();
         vkQueueWaitIdle(v.queue);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = VkBase.vkStackPush()) {
             VkSurfaceCapabilitiesKHR caps = VkSurfaceCapabilitiesKHR.calloc(stack);
             VkBase.check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical, surface, caps), "surface capabilities");
             int w = caps.currentExtent().width(), h = caps.currentExtent().height();

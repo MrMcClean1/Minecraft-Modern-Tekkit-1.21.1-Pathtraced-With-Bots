@@ -50,7 +50,7 @@ final class ChunkMemory {
      * kind: KIND_HOST (the CPU writes it: triangles) or KIND_DEVICE (search trees).
      */
     long[] buffer(long size, int usage, int kind) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = VkBase.vkStackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             VkBase.check(vkCreateBuffer(device, VkBufferCreateInfo.calloc(stack).sType$Default().size(Math.max(16, size)).usage(usage)
                     .sharingMode(VK_SHARING_MODE_EXCLUSIVE), null, lp), "vkCreateBuffer");
@@ -162,7 +162,7 @@ final class ChunkMemory {
     }
 
     private Block newBlock(int type, int kind, long size) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = VkBase.vkStackPush()) {
             VkMemoryAllocateFlagsInfo flags = VkMemoryAllocateFlagsInfo.calloc(stack).sType$Default().flags(VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT);
             LongBuffer lp = stack.mallocLong(1);
             VkBase.check(vkAllocateMemory(device, VkMemoryAllocateInfo.calloc(stack).sType$Default().pNext(flags.address())

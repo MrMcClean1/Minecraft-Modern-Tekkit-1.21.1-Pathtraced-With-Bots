@@ -90,24 +90,13 @@ public final class EntityAndItemCapture121 {
             }
         }
 
-        // 2. First-person Held Item + Dynamic Held Light
+        // 2. Dynamic Held Light (torches, lanterns, glowstone, lava buckets, modded emissives)
         if (localPlayer != null) {
             ItemStack main = localPlayer.getMainHandItem();
             ItemStack off = localPlayer.getOffhandItem();
             int heldLum = Math.max(itemEmission(main), itemEmission(off));
             if (heldLum > 0) {
                 addLight((float) camPos.x, (float) (camPos.y - yOrigin), (float) camPos.z, heldLum);
-            }
-            if (!camera.isDetached() && !main.isEmpty()) {
-                Vector3f look = camera.getLookVector();
-                Vector3f left = camera.getLeftVector();
-                Vector3f up = camera.getUpVector();
-                float hx = (float) camPos.x + look.x * 0.58f - left.x * 0.28f - up.x * 0.22f;
-                float hy = (float) (camPos.y - yOrigin) + look.y * 0.58f - left.y * 0.28f - up.y * 0.22f;
-                float hz = (float) camPos.z + look.z * 0.58f - left.z * 0.28f - up.z * 0.22f;
-                int rgb = itemColorRgb(main);
-                addBox(hx, hy, hz, 0.08f, 0.14f, 0.08f, (float) Math.toRadians(camera.getYRot()),
-                        ((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, -1f, 0);
             }
         }
 

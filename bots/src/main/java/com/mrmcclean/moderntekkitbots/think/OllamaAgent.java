@@ -45,7 +45,7 @@ public final class OllamaAgent {
               "properties": {
                 "tool": {
                   "type": "string",
-                  "enum": ["idle", "follow", "mine", "craft_plan", "inspect_machine", "recall_memory", "run_skill", "defend", "explore"]
+                  "enum": ["idle", "follow", "mine", "craft_plan", "inspect_machine", "feed_machine", "collect_machine", "recall_memory", "run_skill", "defend", "explore"]
                 },
                 "target": { "type": "string" },
                 "count": { "type": "integer", "minimum": 0, "maximum": 640 },
