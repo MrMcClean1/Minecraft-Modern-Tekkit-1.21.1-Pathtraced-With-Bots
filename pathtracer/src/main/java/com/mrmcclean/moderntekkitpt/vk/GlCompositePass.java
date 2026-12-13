@@ -1,5 +1,6 @@
 package com.mrmcclean.moderntekkitpt.vk;
 
+import com.mrmcclean.moderntekkitpt.PtSettings121;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
@@ -376,13 +377,15 @@ public final class GlCompositePass {
             layout(binding = 3) uniform sampler2D uBloom;
             uniform ivec2 uResolution;
             uniform float uBrightness;
+            uniform float uBloomStrength;
+            uniform float uRealism;
 
             vec3 acesFilmic(vec3 x) {
-                x *= 0.88;
+                x *= mix(0.96, 0.86, uRealism);
                 vec3 y = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
                 y = clamp(y, 0.0, 1.0);
                 float l = dot(y, vec3(0.2126, 0.7152, 0.0722));
-                return clamp(mix(vec3(l), y, 1.08), 0.0, 1.0);
+                return clamp(mix(vec3(l), y, mix(1.0, 1.12, uRealism)), 0.0, 1.0);
             }
 
             void main() {
@@ -395,7 +398,9 @@ public final class GlCompositePass {
                     float skyScale = mix(1.0, clamp(exposure, 0.45, 2.0), 0.35) * uBrightness;
                     c = mix(c, max(sf.rgb, vec3(0.0)) * skyScale, sf.a);
                 }
-                c += max(textureLod(uBloom, uv, 0.0).rgb, vec3(0.0)) * 0.20;
+                if (uBloomStrength > 0.001) {
+                    c += max(textureLod(uBloom, uv, 0.0).rgb, vec3(0.0)) * uBloomStrength;
+                }
                 c = acesFilmic(c);
                 c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
                 imageStore(outImage, px, vec4(c, 1.0));
@@ -422,11 +427,21 @@ public final class GlCompositePass {
             uniform float uHasMcDepth;
             uniform float uRtFadeStart;
             uniform float uRtFadeEnd;
+            uniform float uSharpen;
+            uniform vec2 uTexelSize;
             out vec4 fragColor;
 
             void main() {
                 float d0 = texture(uDepth, vUv).r;
                 vec3 rgb = texture(uFinal, vUv).rgb;
+                if (uSharpen > 0.01) {
+                    vec3 n = texture(uFinal, vUv + vec2(0.0, uTexelSize.y)).rgb;
+                    vec3 s = texture(uFinal, vUv - vec2(0.0, uTexelSize.y)).rgb;
+                    vec3 e = texture(uFinal, vUv + vec2(uTexelSize.x, 0.0)).rgb;
+                    vec3 w = texture(uFinal, vUv - vec2(uTexelSize.x, 0.0)).rgb;
+                    vec3 avg = 0.25 * (n + s + e + w);
+                    rgb = clamp(rgb + (rgb - avg) * (uSharpen * 0.65), 0.0, 1.0);
+                }
                 if (uDhPassthrough > 0.5 && uHasMcDepth > 0.5) {
                     float mcD = texture(uMcDepth, vUv).r;
                     bool hasDhTerrain = mcD < 0.99995;
@@ -584,7 +599,10 @@ public final class GlCompositePass {
         int prvHist = 1 - histIdx;
         int gx = (traceW + 7) / 8, gy = (traceH + 7) / 8;
 
-        // 1. Temporal reprojection + 24-frame accumulation + ReLAX firefly cut
+        PtSettings121 s = PtSettings121.INSTANCE;
+        float maxHist = !s.denoise ? 1.0f : (s.denoiserMode == PtSettings121.DENOISER_ADVANCED ? 24.0f : 8.0f);
+
+        // 1. Temporal reprojection + accumulation + ReLAX firefly cut
         GL20C.glUseProgram(temporalProg);
         GL20C.glUniform2i(GL20C.glGetUniformLocation(temporalProg, "uResolution"), traceW, traceH);
         GL20C.glUniform3f(GL20C.glGetUniformLocation(temporalProg, "uCamForward"), fx, fy, fz);
@@ -596,8 +614,8 @@ public final class GlCompositePass {
         GL20C.glUniform3f(GL20C.glGetUniformLocation(temporalProg, "uPrevUp"), prevUx, prevUy, prevUz);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(temporalProg, "uPrevTanHalfFov"), prevTanHalf);
         GL20C.glUniform3f(GL20C.glGetUniformLocation(temporalProg, "uEyeDelta"), (float) dx, (float) dy, (float) dz);
-        GL20C.glUniform1i(GL20C.glGetUniformLocation(temporalProg, "uHistoryValid"), historyValid ? 1 : 0);
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(temporalProg, "uMaxHistory"), 24.0f);
+        GL20C.glUniform1i(GL20C.glGetUniformLocation(temporalProg, "uHistoryValid"), (historyValid && s.denoise) ? 1 : 0);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(temporalProg, "uMaxHistory"), maxHist);
 
         bindImg16f(0, glTex[0], GL15C.GL_READ_ONLY);
         bindImg16f(1, curGeom, GL15C.GL_READ_ONLY);
@@ -624,60 +642,75 @@ public final class GlCompositePass {
         bindImg16f(4, glTex[3], GL15C.GL_READ_ONLY);
         bindImg16f(5, hdrTex, GL15C.GL_WRITE_ONLY);
         int inTex = filtTex[0];
-        for (int p = 0; p < ATROUS_STEPS.length; p++) {
-            int outTex = (inTex == filtTex[0]) ? filtTex[1] : filtTex[0];
-            GL20C.glUniform1i(locStep, ATROUS_STEPS[p]);
-            GL20C.glUniform1i(locFinal, (p == ATROUS_STEPS.length - 1) ? 1 : 0);
+        if (!s.denoise) {
+            GL20C.glUniform1i(locStep, 0);
+            GL20C.glUniform1i(locFinal, 1);
             bindImg16f(0, inTex, GL15C.GL_READ_ONLY);
-            bindImg16f(2, outTex, GL15C.GL_WRITE_ONLY);
+            bindImg16f(2, filtTex[1], GL15C.GL_WRITE_ONLY);
             GL43C.glDispatchCompute(gx, gy, 1);
             GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
-            inTex = outTex;
+        } else {
+            int passCount = (s.denoiserMode == PtSettings121.DENOISER_ADVANCED) ? ATROUS_STEPS.length : 3;
+            for (int p = 0; p < passCount; p++) {
+                int outTex = (inTex == filtTex[0]) ? filtTex[1] : filtTex[0];
+                GL20C.glUniform1i(locStep, ATROUS_STEPS[p]);
+                GL20C.glUniform1i(locFinal, (p == passCount - 1) ? 1 : 0);
+                bindImg16f(0, inTex, GL15C.GL_READ_ONLY);
+                bindImg16f(2, outTex, GL15C.GL_WRITE_ONLY);
+                GL43C.glDispatchCompute(gx, gy, 1);
+                GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
+                inTex = outTex;
+            }
         }
 
         // 3. Auto-exposure (prevents sand/snow blowout while keeping caves & nights readable)
         GL20C.glUseProgram(exposureProg);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uDeltaTime"), dt);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uKey"), 0.48f);
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uAdapt"), 0.45f);
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uMinExposure"), 0.14f);
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uMaxExposure"), 1.35f);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uAdapt"), s.autoExposure ? 0.45f : 0.0f);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uMinExposure"), s.autoExposure ? 0.14f : 0.58f);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uMaxExposure"), s.autoExposure ? 1.35f : 0.58f);
         bindTex(1, hdrTex, GL20C.glGetUniformLocation(exposureProg, "uHdr"), GL11C.GL_LINEAR);
         GL30C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, 6, exposureSsbo);
         GL43C.glDispatchCompute(1, 1, 1);
         GL42C.glMemoryBarrier(GL43C.GL_SHADER_STORAGE_BARRIER_BIT);
 
         // 4. Quarter-res Karis anti-firefly HDR bloom (downsample + H blur + V blur)
-        GL20C.glUseProgram(bloomProg);
-        int bx = (bloomW + 7) / 8, by = (bloomH + 7) / 8;
-        GL20C.glUniform2i(GL20C.glGetUniformLocation(bloomProg, "uDstSize"), bloomW, bloomH);
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(bloomProg, "uBrightness"), 1.0f);
-        int locBloomMode = GL20C.glGetUniformLocation(bloomProg, "uMode");
-        int locBloomSrc = GL20C.glGetUniformLocation(bloomProg, "uSrc");
-        bindTex(2, glTex[1], GL20C.glGetUniformLocation(bloomProg, "uSkyFog"), GL11C.GL_LINEAR);
+        float bloomStr = s.bloom ? (s.fxCinematic ? (0.14f + 0.12f * s.realism) : 0.12f) : 0.0f;
+        if (bloomStr > 0.001f) {
+            GL20C.glUseProgram(bloomProg);
+            int bx = (bloomW + 7) / 8, by = (bloomH + 7) / 8;
+            GL20C.glUniform2i(GL20C.glGetUniformLocation(bloomProg, "uDstSize"), bloomW, bloomH);
+            GL20C.glUniform1f(GL20C.glGetUniformLocation(bloomProg, "uBrightness"), s.brightness);
+            int locBloomMode = GL20C.glGetUniformLocation(bloomProg, "uMode");
+            int locBloomSrc = GL20C.glGetUniformLocation(bloomProg, "uSrc");
+            bindTex(2, glTex[1], GL20C.glGetUniformLocation(bloomProg, "uSkyFog"), GL11C.GL_LINEAR);
 
-        GL20C.glUniform1i(locBloomMode, 0);
-        bindTex(1, hdrTex, locBloomSrc, GL11C.GL_LINEAR);
-        bindImg16f(0, bloomA, GL15C.GL_WRITE_ONLY);
-        GL43C.glDispatchCompute(bx, by, 1);
-        GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
+            GL20C.glUniform1i(locBloomMode, 0);
+            bindTex(1, hdrTex, locBloomSrc, GL11C.GL_LINEAR);
+            bindImg16f(0, bloomA, GL15C.GL_WRITE_ONLY);
+            GL43C.glDispatchCompute(bx, by, 1);
+            GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
 
-        GL20C.glUniform1i(locBloomMode, 1);
-        bindTex(1, bloomA, locBloomSrc, GL11C.GL_LINEAR);
-        bindImg16f(0, bloomB, GL15C.GL_WRITE_ONLY);
-        GL43C.glDispatchCompute(bx, by, 1);
-        GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
+            GL20C.glUniform1i(locBloomMode, 1);
+            bindTex(1, bloomA, locBloomSrc, GL11C.GL_LINEAR);
+            bindImg16f(0, bloomB, GL15C.GL_WRITE_ONLY);
+            GL43C.glDispatchCompute(bx, by, 1);
+            GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
 
-        GL20C.glUniform1i(locBloomMode, 2);
-        bindTex(1, bloomB, locBloomSrc, GL11C.GL_LINEAR);
-        bindImg16f(0, bloomA, GL15C.GL_WRITE_ONLY);
-        GL43C.glDispatchCompute(bx, by, 1);
-        GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
+            GL20C.glUniform1i(locBloomMode, 2);
+            bindTex(1, bloomB, locBloomSrc, GL11C.GL_LINEAR);
+            bindImg16f(0, bloomA, GL15C.GL_WRITE_ONLY);
+            GL43C.glDispatchCompute(bx, by, 1);
+            GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
+        }
 
         // 5. ACES filmic tonemap + exact sky/fog coverage blend -> finalLdrTex
         GL20C.glUseProgram(tonemapProg);
         GL20C.glUniform2i(GL20C.glGetUniformLocation(tonemapProg, "uResolution"), traceW, traceH);
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(tonemapProg, "uBrightness"), 1.0f);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(tonemapProg, "uBrightness"), s.brightness);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(tonemapProg, "uBloomStrength"), bloomStr);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(tonemapProg, "uRealism"), s.realism);
         bindTex(1, hdrTex, GL20C.glGetUniformLocation(tonemapProg, "uHdr"), GL11C.GL_LINEAR);
         bindTex(2, glTex[1], GL20C.glGetUniformLocation(tonemapProg, "uSkyFog"), GL11C.GL_LINEAR);
         bindTex(3, bloomA, GL20C.glGetUniformLocation(tonemapProg, "uBloom"), GL11C.GL_LINEAR);
@@ -703,7 +736,8 @@ public final class GlCompositePass {
         GL20C.glUseProgram(presentProg);
         bindTex(0, finalLdrTex, GL20C.glGetUniformLocation(presentProg, "uFinal"), GL11C.GL_LINEAR);
         bindTex(1, glTex[5], GL20C.glGetUniformLocation(presentProg, "uDepth"), GL11C.GL_NEAREST);
-        boolean hasMcD = mcDepthTex > 0 && isDistantHorizonsLoaded();
+        boolean useDh = s.dhBlend && isDistantHorizonsLoaded();
+        boolean hasMcD = mcDepthTex > 0 && useDh;
         if (hasMcD) {
             ensureDepthCopy(viewportW, viewportH);
             GL13C.glActiveTexture(GL13C.GL_TEXTURE2);
@@ -712,10 +746,12 @@ public final class GlCompositePass {
             int locMcD = GL20C.glGetUniformLocation(presentProg, "uMcDepth");
             if (locMcD >= 0) GL20C.glUniform1i(locMcD, 2);
         }
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uDhPassthrough"), isDistantHorizonsLoaded() ? 1.0f : 0.0f);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uDhPassthrough"), useDh ? 1.0f : 0.0f);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uHasMcDepth"), hasMcD ? 1.0f : 0.0f);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uRtFadeStart"), rtFadeStart);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uRtFadeEnd"), rtFadeEnd);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uSharpen"), s.sharpen);
+        GL20C.glUniform2f(GL20C.glGetUniformLocation(presentProg, "uTexelSize"), 1.0f / traceW, 1.0f / traceH);
 
         GL30C.glBindVertexArray(vao);
         GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);

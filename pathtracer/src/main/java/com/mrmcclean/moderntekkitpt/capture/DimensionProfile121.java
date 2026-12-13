@@ -1,5 +1,6 @@
 package com.mrmcclean.moderntekkitpt.capture;
 
+import com.mrmcclean.moderntekkitpt.PtSettings121;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.material.FogType;
@@ -71,9 +72,11 @@ public final class DimensionProfile121 {
             tanHalfFov = (float) Math.tan(Math.toRadians(Math.max(30f, Math.min(120f, fovDeg)) * 0.5));
         }
 
-        float maxDist = Math.max(128.0f, rtRadiusBlocks + 48.0f);
-        float fogStart = Math.max(72.0f, rtRadiusBlocks * 0.72f);
-        float fogEnd = Math.max(fogStart + 64.0f, rtRadiusBlocks * 1.45f);
+        PtSettings121 s = PtSettings121.INSTANCE;
+        float traceLimit = s.traceDistance > 0 ? (float) s.traceDistance : (float) rtRadiusBlocks;
+        float maxDist = Math.max(64.0f, traceLimit + 48.0f);
+        float fogStart = Math.max(48.0f, traceLimit * 0.72f);
+        float fogEnd = Math.max(fogStart + 48.0f, traceLimit * 1.45f);
 
         f[0] = (float) (pos.x - bx);
         f[1] = (float) (wy - by);
@@ -98,11 +101,15 @@ public final class DimensionProfile121 {
         Vec3 sky = level.getSkyColor(pos, partialTick);
         float sr = (float) sky.x, sg = (float) sky.y, sb = (float) sky.z;
         float fr = sr * 0.85f + 0.12f, fg = sg * 0.85f + 0.12f, fb = sb * 0.85f + 0.14f;
-        float ambient = 0.05f;
-        float skyFill = 0.35f;
+        float realism = s.realism;
+        float ambient = 0.08f - 0.045f * realism;
+        if (s.darkNights && daylight < 0.25f) {
+            ambient *= 0.35f;
+        }
+        float skyFill = 0.28f + 0.16f * realism;
         float cloudY = 192f - yOrigin;
         float cloudStrength = 1.0f;
-        float lavaGlow = 1.0f;
+        float lavaGlow = 0.85f + 0.40f * realism;
 
         if ("minecraft:the_nether".equals(dim) || level.dimensionType().hasCeiling()) {
             sr = 0.28f; sg = 0.06f; sb = 0.05f;
@@ -138,17 +145,26 @@ public final class DimensionProfile121 {
             sunX = 0.75f; sunY = 0.45f; sunZ = 0.48f;
         }
 
+        float moonGlow = daylight < 0.15f ? (s.darkNights ? 0.14f : 0.38f) : 0f;
+        float skySat = 0.85f + 0.25f * realism;
         f[16] = sr; f[17] = sg; f[18] = sb; f[19] = daylight;
         f[20] = fr; f[21] = fg; f[22] = fb; f[23] = rain;
         f[24] = 0f; f[25] = 0f; f[26] = 0f; f[27] = 0f;
         f[28] = sunX; f[29] = sunY; f[30] = sunZ; f[31] = ambient;
-        f[32] = daylight < 0.15f ? 0.35f : 0f; f[33] = 0.12f; f[34] = 1.0f; f[35] = skyFill;
-        f[36] = 0f; f[37] = 0f; f[38] = 0.25f; f[39] = lavaGlow;
+        f[32] = moonGlow; f[33] = 0.12f; f[34] = skySat; f[35] = skyFill;
+        f[36] = 0f; f[37] = 0f; f[38] = s.cloudShadows; f[39] = lavaGlow;
         f[40] = (level.getGameTime() * 0.02f) % 256f; f[41] = cloudY; f[42] = cloudStrength; f[43] = 0f;
         f[44] = (level.getGameTime() % 24000L) / 20.0f; f[45] = 0.25f; f[46] = rain; f[47] = 0f;
 
         boolean isNether = "minecraft:the_nether".equals(dim) || level.dimensionType().hasCeiling();
-        int effects = FX_WET | FX_HAZE | FX_GODRAYS | FX_WAVING | FX_WAVES | FX_CINEMATIC | FX_CINEMATIC_SKY;
+        int effects = 0;
+        if (s.fxWet) effects |= FX_WET;
+        if (s.fxHaze) effects |= FX_HAZE;
+        if (s.fxSparkle) effects |= FX_SPARKLE;
+        if (s.fxGodRays) effects |= FX_GODRAYS;
+        if (s.fxWaving) effects |= FX_WAVING;
+        if (s.fxWaves) effects |= FX_WAVES;
+        if (s.fxCinematic) effects |= (FX_CINEMATIC | FX_CINEMATIC_SKY);
         if (isNether) {
             effects &= ~(FX_WET | FX_GODRAYS | FX_HAZE | FX_CINEMATIC_SKY);
         }
@@ -162,12 +178,12 @@ public final class DimensionProfile121 {
         iv[6] = bz;
         iv[7] = 0;
         iv[8] = frame & 1;
-        iv[9] = 1;  // water/metal reflections
+        iv[9] = s.reflections;
         iv[10] = 0;
-        iv[11] = 2; // bounces
+        iv[11] = Math.max(1, Math.min(3, s.bounces));
         iv[12] = effects;
         iv[13] = 0; // uHandEnt
-        iv[14] = BlockAtlas121.GRASS_SIDE_OVERLAY_TILE + 1; // uGrassOverlay (Fancy grass side trim)
+        iv[14] = s.fastLeaves ? 0 : (BlockAtlas121.GRASS_SIDE_OVERLAY_TILE + 1); // uGrassOverlay (Fancy grass side trim)
         iv[15] = (camera.getFluidInCamera() == FogType.WATER) ? 1 : 0; // uCamInWater
     }
 }

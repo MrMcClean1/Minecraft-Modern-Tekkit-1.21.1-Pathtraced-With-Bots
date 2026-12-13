@@ -1,5 +1,6 @@
 package com.mrmcclean.moderntekkitpt.capture;
 
+import com.mrmcclean.moderntekkitpt.PtSettings121;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -57,41 +58,48 @@ public final class EntityAndItemCapture121 {
         setCameraBlockOrigin((int) Math.floor(camPos.x), (int) Math.floor(camPos.y - yOrigin), (int) Math.floor(camPos.z));
         double timeSec = (level.getGameTime() + partialTick) / 20.0;
 
+        PtSettings121 s = PtSettings121.INSTANCE;
         // 1. Entities: Mobs, Players, AI Companions, Dropped Items, Projectiles
         int entIndex = 1;
-        for (Entity e : level.entitiesForRendering()) {
-            if (e == localPlayer && !camera.isDetached()) continue;
-            if (e.distanceToSqr(camPos) > 96.0 * 96.0) continue;
+        if (s.entityShadows) {
+            for (Entity e : level.entitiesForRendering()) {
+                if (e == localPlayer && !camera.isDetached()) continue;
+                if (e.distanceToSqr(camPos) > 96.0 * 96.0) continue;
 
-            double ex = e.xo + (e.getX() - e.xo) * partialTick;
-            double ey = (e.yo + (e.getY() - e.yo) * partialTick) - yOrigin;
-            double ez = e.zo + (e.getZ() - e.zo) * partialTick;
+                double ex = e.xo + (e.getX() - e.xo) * partialTick;
+                double ey = (e.yo + (e.getY() - e.yo) * partialTick) - yOrigin;
+                double ez = e.zo + (e.getZ() - e.zo) * partialTick;
 
-            if (e instanceof LivingEntity living) {
-                captureLiving(living, ex, ey, ez, partialTick, entIndex++);
-            } else if (e instanceof ItemEntity itemEnt) {
-                captureDroppedItem(itemEnt, ex, ey, ez, timeSec, entIndex++);
-            } else if (e instanceof Projectile) {
-                float r = 1.0f, g = 0.78f, b = 0.35f;
-                addBox((float) ex, (float) ey + 0.15f, (float) ez, 0.12f, 0.12f, 0.12f,
-                        (float) timeSec * 4f, r, g, b, -1f, entIndex++);
-                if (e.isOnFire() || BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().contains("fire")
-                        || BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().contains("spell")) {
-                    addLight((float) ex, (float) ey + 0.2f, (float) ez, 13.0f);
+                if (e instanceof LivingEntity living) {
+                    captureLiving(living, ex, ey, ez, partialTick, entIndex++);
+                    if (s.heldLights == PtSettings121.HELD_EVERYONE && living instanceof Player other && other != localPlayer) {
+                        int oLum = Math.max(itemEmission(other.getMainHandItem()), itemEmission(other.getOffhandItem()));
+                        if (oLum > 0) addLight((float) ex, (float) ey + 1.2f, (float) ez, oLum);
+                    }
+                } else if (e instanceof ItemEntity itemEnt) {
+                    captureDroppedItem(itemEnt, ex, ey, ez, timeSec, entIndex++);
+                } else if (e instanceof Projectile) {
+                    float r = 1.0f, g = 0.78f, b = 0.35f;
+                    addBox((float) ex, (float) ey + 0.15f, (float) ez, 0.12f, 0.12f, 0.12f,
+                            (float) timeSec * 4f, r, g, b, -1f, entIndex++);
+                    if (e.isOnFire() || BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().contains("fire")
+                            || BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().contains("spell")) {
+                        addLight((float) ex, (float) ey + 0.2f, (float) ez, 13.0f);
+                    }
+                } else {
+                    // Minecarts, boats, modded vehicles/contraptions
+                    AABB bb = e.getBoundingBox();
+                    float hx = (float) Math.max(0.15, (bb.maxX - bb.minX) * 0.5);
+                    float hy = (float) Math.max(0.15, (bb.maxY - bb.minY) * 0.5);
+                    float hz = (float) Math.max(0.15, (bb.maxZ - bb.minZ) * 0.5);
+                    addBox((float) ex, (float) ey + hy, (float) ez, hx, hy, hz,
+                            (float) Math.toRadians(e.getYRot()), 0.58f, 0.45f, 0.34f, -1f, entIndex++);
                 }
-            } else {
-                // Minecarts, boats, modded vehicles/contraptions
-                AABB bb = e.getBoundingBox();
-                float hx = (float) Math.max(0.15, (bb.maxX - bb.minX) * 0.5);
-                float hy = (float) Math.max(0.15, (bb.maxY - bb.minY) * 0.5);
-                float hz = (float) Math.max(0.15, (bb.maxZ - bb.minZ) * 0.5);
-                addBox((float) ex, (float) ey + hy, (float) ez, hx, hy, hz,
-                        (float) Math.toRadians(e.getYRot()), 0.58f, 0.45f, 0.34f, -1f, entIndex++);
             }
         }
 
         // 2. Dynamic Held Light (torches, lanterns, glowstone, lava buckets, modded emissives)
-        if (localPlayer != null) {
+        if (localPlayer != null && s.heldLights != PtSettings121.HELD_OFF) {
             ItemStack main = localPlayer.getMainHandItem();
             ItemStack off = localPlayer.getOffhandItem();
             int heldLum = Math.max(itemEmission(main), itemEmission(off));
@@ -101,7 +109,9 @@ public final class EntityAndItemCapture121 {
         }
 
         // 3. Modded Machines & Active BlockEntities around camera (Create, Mekanism, AE2, Powah, Furnaces, Chests)
-        captureMachines(level, camPos, yOrigin, timeSec);
+        if (s.machineLights) {
+            captureMachines(level, camPos, yOrigin, timeSec);
+        }
     }
 
     private void captureLiving(LivingEntity mob, double x, double y, double z, float partialTick, int entId) {

@@ -2,11 +2,16 @@ package com.mrmcclean.moderntekkitpt;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mrmcclean.moderntekkitpt.ffi.PtRustBridge;
+import com.mrmcclean.moderntekkitpt.gui.PathTracerOptionsScreen121;
 import com.mrmcclean.moderntekkitpt.vk.VulkanHardwareTracer;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.options.OptionsScreen;
+import net.minecraft.client.gui.screens.options.VideoSettingsScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
@@ -27,6 +32,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.lwjgl.glfw.GLFW;
@@ -74,6 +80,24 @@ public final class ModernTekkitPT {
         NeoForge.EVENT_BUS.addListener(this::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
         NeoForge.EVENT_BUS.addListener(this::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(this::onScreenInit);
+    }
+
+    private void onScreenInit(ScreenEvent.Init.Post event) {
+        var scr = event.getScreen();
+        String cls = scr.getClass().getSimpleName();
+        boolean isPauseOrOpt = (scr instanceof PauseScreen) || (scr instanceof OptionsScreen);
+        boolean isVideoOrPack = (scr instanceof VideoSettingsScreen)
+                || cls.contains("SodiumOptions")
+                || "PackOptionsScreen".equals(cls);
+        if (isPauseOrOpt || isVideoOrPack) {
+            // Sit cleanly beside the "ATM10 PT..." button (width - 118) on Pause/Options, or top-right on Video/Pack screens
+            int x = isPauseOrOpt ? (scr.width - 234) : (scr.width - 118);
+            int y = 8;
+            event.addListener(Button.builder(Component.literal("Path Tracer..."),
+                    b -> Minecraft.getInstance().setScreen(new PathTracerOptionsScreen121(scr, tracer)))
+                    .bounds(x, y, 110, 20).build());
+        }
     }
 
     private static String resolveAutotestOut(java.nio.file.Path gameDir) {
