@@ -1,6 +1,7 @@
 package com.mrmcclean.moderntekkitpt.capture;
 
 import com.mrmcclean.moderntekkitpt.PtConfig;
+import com.mrmcclean.moderntekkitpt.PtSettings121;
 import com.mrmcclean.moderntekkitpt.ffi.PtRustBridge;
 import com.mrmcclean.moderntekkitpt.vk.core.VkLive;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -91,7 +92,8 @@ public final class WorldCapture121 {
             net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
             if (mc != null && mc.options != null) mcRd = mc.options.getEffectiveRenderDistance();
         } catch (Throwable ignored) {}
-        int radius = Math.max(6, Math.min(10, mcRd));
+        int td = PtSettings121.INSTANCE.traceDistance;
+        int radius = td > 0 ? Math.max(2, Math.min(12, (td + 15) / 16)) : Math.max(6, Math.min(10, mcRd));
         this.activeRadiusChunks = radius;
         int uploaded = 0;
 

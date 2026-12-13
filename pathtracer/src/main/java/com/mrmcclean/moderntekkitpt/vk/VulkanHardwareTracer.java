@@ -3,6 +3,7 @@ package com.mrmcclean.moderntekkitpt.vk;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mrmcclean.moderntekkitpt.PtConfig;
+import com.mrmcclean.moderntekkitpt.PtSettings121;
 import com.mrmcclean.moderntekkitpt.capture.BlockAtlas121;
 import com.mrmcclean.moderntekkitpt.capture.DimensionProfile121;
 import com.mrmcclean.moderntekkitpt.capture.EntityAndItemCapture121;
@@ -49,6 +50,7 @@ public final class VulkanHardwareTracer {
     private VkLive vk = null;
     private int vkWidth = 0;
     private int vkHeight = 0;
+    private boolean vkOpenedSer = false;
     private int frameCounter = 0;
     private double lastTraceMs = 0.0;
 
@@ -62,6 +64,7 @@ public final class VulkanHardwareTracer {
     private int spirvBytes = 0;
 
     public void init() {
+        PtSettings121.INSTANCE.load();
         if (PtRustBridge.isAvailable()) {
             String probeJson = PtRustBridge.probeVulkanJson();
             try {
@@ -77,7 +80,7 @@ public final class VulkanHardwareTracer {
             probeVulkanLwjgl();
         }
 
-        String shaderRes = (serSupported && PtConfig.USE_NVIDIA_SER.get())
+        String shaderRes = (serSupported && PtConfig.USE_NVIDIA_SER.get() && PtSettings121.INSTANCE.useNvidiaSer)
                 ? "/assets/moderntekkitpt/shaders/vk/vkpath_ser.spv"
                 : "/assets/moderntekkitpt/shaders/vk/vkpath.spv";
         spirvBytes = readResourceSize(shaderRes);
@@ -165,14 +168,18 @@ public final class VulkanHardwareTracer {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || camera == null) return;
 
+        PtSettings121 s = PtSettings121.INSTANCE;
+        s.onDimension(mc.level.dimension().location().toString());
+
         int fbW = Math.max(64, mc.getMainRenderTarget().width);
         int fbH = Math.max(64, mc.getMainRenderTarget().height);
-        // Trace at balanced 75% internal resolution when window is >1080p for high FPS, 100% otherwise
-        int rtW = fbW > 1920 ? (fbW * 3) / 4 : fbW;
-        int rtH = fbH > 1080 ? (fbH * 3) / 4 : fbH;
+        float scale = Math.max(0.5f, Math.min(1.0f, s.renderScale));
+        int rtW = Math.max(64, Math.round(fbW * scale));
+        int rtH = Math.max(64, Math.round(fbH * scale));
+        boolean wantSer = serSupported && PtConfig.USE_NVIDIA_SER.get() && s.useNvidiaSer;
 
-        if (vk == null || rtW != vkWidth || rtH != vkHeight) {
-            if (!openVk(rtW, rtH)) return;
+        if (vk == null || rtW != vkWidth || rtH != vkHeight || wantSer != vkOpenedSer) {
+            if (!openVk(rtW, rtH, wantSer)) return;
         }
 
         // 1. Capture dirty/new 1.21.1 chunks (vanilla + modded blocks, negative-Y window, biome tints)
@@ -196,8 +203,9 @@ public final class VulkanHardwareTracer {
             lastTraceMs = vk.trace(paramsF, paramsI, entityCapture.lights());
             var camPos = camera.getPosition();
             int mcDepthTex = mc.getMainRenderTarget().getDepthTextureId();
-            float rtFadeEnd = Math.max(64.0f, rtRadiusBlocks - 6.0f);
-            float rtFadeStart = Math.max(32.0f, rtFadeEnd - 22.0f);
+            float effectiveRange = s.traceDistance > 0 ? Math.min(rtRadiusBlocks, s.traceDistance) : rtRadiusBlocks;
+            float rtFadeEnd = Math.max(48.0f, effectiveRange - 6.0f);
+            float rtFadeStart = Math.max(24.0f, rtFadeEnd - 22.0f);
             composite.render(
                     vk.glTextures(), rtW, rtH, fbW, fbH, curFrame & 1,
                     camPos.x, camPos.y - yOrigin, camPos.z,
@@ -212,7 +220,7 @@ public final class VulkanHardwareTracer {
         }
     }
 
-    private boolean openVk(int w, int h) {
+    private boolean openVk(int w, int h, boolean useSer) {
         closeVk();
         try {
             int[] clouds = new int[256 * 256];
@@ -233,7 +241,7 @@ public final class VulkanHardwareTracer {
             in.put("clouds", clouds);
             in.put("atlasS", new int[]{0});
             in.put("atlasN", new int[]{0});
-            in.put("ser", serSupported && PtConfig.USE_NVIDIA_SER.get());
+            in.put("ser", useSer);
             in.put("omm", Boolean.FALSE);
             in.put("dlss", Boolean.FALSE);
             in.put("reflex", Boolean.FALSE);
@@ -242,10 +250,11 @@ public final class VulkanHardwareTracer {
             vk = (VkLive) VkLive.open(in);
             vkWidth = w;
             vkHeight = h;
+            vkOpenedSer = useSer;
             frameCounter = 0;
             worldCapture.reset(null);
             composite.invalidateHistory();
-            LOG.info("Opened live Vulkan RT surface {}x{} (SER={})", w, h, serSupported);
+            LOG.info("Opened live Vulkan RT surface {}x{} (SER={})", w, h, useSer);
             return true;
         } catch (Throwable t) {
             LOG.warn("Could not open live Vulkan RT surface ({}); falling back to vanilla/Path A", t.toString(), t);
@@ -293,6 +302,10 @@ public final class VulkanHardwareTracer {
     }
 
     public boolean isPathBActive() { return activePathB; }
+    public boolean isHwRtSupported() { return vulkanAvailable && hwRtSupported; }
+    public boolean isSerSupported() { return serSupported; }
+    public String deviceName() { return deviceName; }
+    public void invalidateHistory() { composite.invalidateHistory(); }
 
     public String summary() {
         return String.format(java.util.Locale.ROOT,

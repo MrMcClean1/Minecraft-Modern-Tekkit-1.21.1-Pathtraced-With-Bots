@@ -417,7 +417,14 @@ def main() -> int:
     assert 'case "toggle_timber_giant"' in bots_main and "toggle_timber_giant" in opt_scr
     dh_toml = (ROOT / "pack/server-optimized/DistantHorizons.toml").read_text(encoding="utf-8")
     assert 'rendererMode = "DEFAULT"' in dh_toml and "enableRealTimeUpdates = true" in dh_toml and "synchronizeOnLoad = true" in dh_toml
-    print("  PASS  18_reg_all_4_limits_fixed       (SVGF PT, VoxelShape, DH on, 512KB VK, feed/collect, SVC, TAB+JM+Guide+Silent+Timber+NoOverlapKey)")
+    pt_set = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/PtSettings121.java").read_text(encoding="utf-8")
+    pt_opt = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/gui/PathTracerOptionsScreen121.java").read_text(encoding="utf-8")
+    pt_fx = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/gui/PathTracerEffectsScreen121.java").read_text(encoding="utf-8")
+    assert "StylePreset" in pt_set and "QualityPreset" in pt_set and "otherDimensionsWithOwnSettings" in pt_set
+    assert "Render scale:" in pt_opt and "Trace distance:" in pt_opt and "Effects..." in pt_opt and "DH Blend:" in pt_opt
+    assert "Wet surfaces:" in pt_fx and "God rays:" in pt_fx and "Cinematic shader:" in pt_fx and "Auto-Exposure:" in pt_fx
+    assert "PathTracerOptionsScreen121" in pt_main
+    print("  PASS  18_reg_all_4_limits_fixed       (SVGF PT+FullOptionsGUI, VoxelShape, DH on, 512KB VK, feed/collect, SVC, TAB+JM+Guide+Silent+Timber+NoOverlapKey)")
 
     print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 18/18 suites PASSED (0 failures)")
     return 0
