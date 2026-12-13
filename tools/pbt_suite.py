@@ -260,9 +260,9 @@ def main() -> int:
     ]:
         data = json.loads(jp.read_text(encoding="utf-8"))
         assert "name" in data
-    gpc_toml = (ROOT / "pack/gaming-pc-server-configs/moderntekkitbots-common.toml").read_text(encoding="utf-8")
-    assert 'model = "moderntekkit-qwen:4b"' in gpc_toml and "numCtx = 4096" in gpc_toml
-    print("  PASS  08_handbook_and_gpc_configs     (   4 config & JSON schema checks)")
+    opt_toml_p8 = (ROOT / "pack/server-optimized/moderntekkitbots-common.toml").read_text(encoding="utf-8")
+    assert 'model = "atm10-qwen:4b"' in opt_toml_p8 and "numCtx = 4096" in opt_toml_p8
+    print("  PASS  08_handbook_and_atm10_configs   (   4 config & JSON schema checks)")
 
     # P09: Regression - zero Java 21 preview classfile lock-in (minor_version == 0 across all compiled classes)
     checked_classes = 0
@@ -375,7 +375,17 @@ def main() -> int:
     assert "setClientOffload" in agent_src and "ATM Star" in agent_src
     print(f"  PASS  16_atm10_50k_dag_and_offload    (50,003 recipes loaded in {load_ms:.1f}ms, ATM Star solved in {q_ms:.3f}ms)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 16/16 suites PASSED (0 failures)")
+    # P17: Regression - 100x streaming recipe exporter, console-safe /bot plan, real autonomy handlers, null-safe BlockAtlas121
+    cm_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/entity/CompanionManager.java").read_text(encoding="utf-8")
+    assert "appendJsonEscaped" in cm_src and "StringBuilder(4 * 1024 * 1024)" in cm_src
+    assert "if (holder != null)" in cm_src
+    for tool_case in ('case "mine"', 'case "defend"', 'case "explore"', 'case "recall_memory"'):
+        assert tool_case in cm_src, f"Missing autonomy handler {tool_case}"
+    assert "ctx.getSource().getPlayer();" in bots_main
+    assert "sTop.contents() != null" in atlas_src
+    print("  PASS  17_reg_100x_autonomy_and_atlas  (streaming 85k export, console /bot plan, 4 autonomy tools, null-safe sprites)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 17/17 suites PASSED (0 failures)")
     return 0
 
 

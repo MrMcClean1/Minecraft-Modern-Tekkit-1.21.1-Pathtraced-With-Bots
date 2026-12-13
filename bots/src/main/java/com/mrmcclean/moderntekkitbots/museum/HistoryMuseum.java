@@ -39,7 +39,7 @@ public final class HistoryMuseum {
         stampMuseum(level, bestOrigin);
         PackGoals.markDone(player, "museum_visit");
         return "Built the 6-Era History Museum at " + bestOrigin.toShortString()
-                + " (Classic 0.30 -> Indev -> Alpha 1.1.2 -> Beta 1.7.3 -> Tekkit 1.12.2 -> Modern Tekkit 1.21.1)!";
+                + " (Classic 0.30 -> Indev -> Alpha 1.1.2 -> Beta 1.7.3 -> Tekkit 1.12.2 -> ATM10 1.21.1)!";
     }
 
     private static BlockPos findFlattestPlot(ServerLevel level, BlockPos center) {
@@ -152,7 +152,8 @@ public final class HistoryMuseum {
         placeSign(level, origin.offset(6, 1, 17), new String[]{"HISTORY MUSEUM", "one house in", "six versions", "of Minecraft"});
 
         Block tekkitPedestal = resolveBlockOr("ae2:fluix_block", Blocks.IRON_BLOCK);
-        Block modernPedestal = resolveBlockOr("create:brass_block", resolveBlockOr("mekanism:block_osmium", Blocks.NETHERITE_BLOCK));
+        Block modernPedestal = resolveBlockOr("allthemodium:allthemodium_block",
+                resolveBlockOr("create:brass_block", resolveBlockOr("mekanism:block_osmium", Blocks.NETHERITE_BLOCK)));
 
         Object[][] eras = {
                 {Blocks.GOLD_BLOCK, new String[]{"CLASSIC 0.30", "2009: 49 blocks", "one finite map", ""}},
@@ -160,7 +161,7 @@ public final class HistoryMuseum {
                 {Blocks.JUKEBOX, new String[]{"ALPHA 1.1.2", "2010: endless", "worlds, fences,", "redstone"}},
                 {Blocks.LAPIS_BLOCK, new String[]{"BETA 1.7.3", "2011: pistons,", "lapis, beds,", "wool colours"}},
                 {tekkitPedestal, new String[]{"TEKKIT 1.12.2", "2017 + mods:", "machines, AE2,", "space travel"}},
-                {modernPedestal, new String[]{"MODERN 1.21.1", "2026: Create 6,", "Mekanism, Rust", "FFM + Vulkan RT"}},
+                {modernPedestal, new String[]{"ATM10 1.21.1", "2026: 500 mods,", "Rust FFM Bots", "+ Vulkan RT"}},
         };
 
         for (int i = 0; i < eras.length; i++) {

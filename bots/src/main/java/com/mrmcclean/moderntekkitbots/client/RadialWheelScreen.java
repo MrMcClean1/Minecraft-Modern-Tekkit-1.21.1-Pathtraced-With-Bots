@@ -28,7 +28,7 @@ public final class RadialWheelScreen extends Screen {
     private int selected = -1;
 
     public RadialWheelScreen() {
-        super(Component.literal("Modern Tekkit Radial Wheel"));
+        super(Component.literal("ATM10 PT Radial Wheel"));
     }
 
     @Override
