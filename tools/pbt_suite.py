@@ -411,9 +411,13 @@ def main() -> int:
     assert "ATM10 Path-Traced - Digital Guide" in dg_src
     timber_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/packoptions/Timber.java").read_text(encoding="utf-8")
     assert "hasAttachedNaturalLeaves" in timber_src and "clearConnectedNaturalLeaves" in timber_src and "isGiantMushroomBlock" in timber_src
+    assert "isWideTrunk" in timber_src and "isAlwaysExtraLargeTrunk" in timber_src and "giantTrees = false" in timber_src
+    assert 'timberGiantTrees = false' in opt_toml and 'timberDefaultMode = "always"' in opt_toml
+    assert "GLFW.GLFW_KEY_SEMICOLON" in bots_client and "GLFW.GLFW_KEY_H" not in bots_client
+    assert 'case "toggle_timber_giant"' in bots_main and "toggle_timber_giant" in opt_scr
     dh_toml = (ROOT / "pack/server-optimized/DistantHorizons.toml").read_text(encoding="utf-8")
     assert 'rendererMode = "DEFAULT"' in dh_toml and "enableRealTimeUpdates = true" in dh_toml and "synchronizeOnLoad = true" in dh_toml
-    print("  PASS  18_reg_all_4_limits_fixed       (SVGF PT, VoxelShape, DH on, 512KB VK, feed/collect, SVC, TAB+JM+Guide+Silent+Timber)")
+    print("  PASS  18_reg_all_4_limits_fixed       (SVGF PT, VoxelShape, DH on, 512KB VK, feed/collect, SVC, TAB+JM+Guide+Silent+Timber+NoOverlapKey)")
 
     print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 18/18 suites PASSED (0 failures)")
     return 0

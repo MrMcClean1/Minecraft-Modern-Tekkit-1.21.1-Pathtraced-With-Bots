@@ -1,6 +1,7 @@
 package com.mrmcclean.moderntekkitbots.client;
 
 import com.mrmcclean.moderntekkitbots.betasurvival.BetaSurvival;
+import com.mrmcclean.moderntekkitbots.betasurvival.ModernTekkitBotsClient;
 import com.mrmcclean.moderntekkitbots.net.BotPositionsPayload;
 import com.mrmcclean.moderntekkitbots.net.PackActionPayload;
 import net.minecraft.client.Minecraft;
@@ -11,8 +12,8 @@ import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * Full clickable Modern Tekkit Options GUI (accessible from Pause Menu, Options Menu, or tapping H).
- * Exposes independent Beta Survival toggles, Timber, World Amounts presets, Bots, Museum, and Essentials.
+ * Full clickable Modern Tekkit Options GUI (accessible from Pause Menu, Options Menu, or tapping ;).
+ * Exposes independent Beta Survival toggles, Timber (mode, modded trees, giant trees), World Amounts presets, Bots, Museum, and Essentials.
  */
 public final class PackOptionsScreen extends Screen {
     private final Screen parent;
@@ -49,17 +50,19 @@ public final class PackOptionsScreen extends Screen {
         }).bounds(right, y, w2, 20).build());
         y += 24;
 
-        // Row 2: Beta Combat + Timber Mode cycle
+        // Row 2: Beta Combat + Timber Mode / Modded Trees / Giant Trees (4 buttons)
         btnCombat = addAction(Button.builder(labelCombat(), b -> {
             send("toggle_betacombat", "");
             BetaSurvival.clientBetaCombat = !BetaSurvival.clientBetaCombat;
             b.setMessage(labelCombat());
-        }).bounds(left, y, w2, 20).build());
+        }).bounds(left, y, w4, 20).build());
 
         addAction(Button.builder(Component.literal("Timber Mode"), b -> send("cycle_timber", ""))
-                .bounds(right, y, w4, 20).build());
+                .bounds(left + (w4 + 4), y, w4, 20).build());
         addAction(Button.builder(Component.literal("Mod Trees"), b -> send("toggle_timber_modded", ""))
-                .bounds(right + w4 + 4, y, w4, 20).build());
+                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Giant Trees"), b -> send("toggle_timber_giant", ""))
+                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
         y += 28;
 
         // Row 3: World Amounts Presets (4 buttons)
@@ -164,7 +167,7 @@ public final class PackOptionsScreen extends Screen {
     }
 
     private static Component labelCombat() {
-        return Component.literal("Beta Combat: " + (BetaSurvival.clientBetaCombat ? "ON" : "OFF"));
+        return Component.literal("Combat: " + (BetaSurvival.clientBetaCombat ? "ON" : "OFF"));
     }
 
     private static void send(String action, String arg) {
@@ -176,9 +179,10 @@ public final class PackOptionsScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(this.font, this.title, this.width / 2, 12, 0xFFFFFF);
+        String wk = ModernTekkitBotsClient.getWheelKeyLabel();
         String sub = this.inWorld
-                ? "Hold [H] in-game for Radial Wheel  |  Tap [H] for this menu  |  [F6] Path Tracer"
-                : "Join a world or server to use in-game pack controls  |  [H] Radial Wheel  |  [F6] Path Tracer";
+                ? "Hold [" + wk + "] in-game for Radial Wheel  |  Tap [" + wk + "] for this menu  |  [F6] Path Tracer"
+                : "Join a world or server to use in-game pack controls  |  [" + wk + "] Radial Wheel  |  [F6] Path Tracer";
         g.drawCenteredString(this.font, Component.literal(sub), this.width / 2, 22, this.inWorld ? 0xA8D8FF : 0xFFCC66);
     }
 

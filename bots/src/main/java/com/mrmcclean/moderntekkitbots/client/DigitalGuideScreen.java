@@ -25,17 +25,17 @@ public final class DigitalGuideScreen extends Screen {
             new String[]{
                     "Welcome to All the Mods 10 Path-Traced + AI Bots (ATM10 v8.7 / 1.21.1)",
                     "",
-                    "Key Controls:",
+                    "Key Controls (zero-conflict defaults):",
                     "  [F6]     Toggle Real-Time Vulkan Hardware Ray Tracing + SER",
-                    "  [Hold H] Open the 8-wedge Quick Radial Wheel",
-                    "  [Tap H]  Open Full Pack Options GUI (Beta Survival, Timber, Bots, Museum)",
+                    "  [Hold ;] Open the 8-wedge Quick Radial Wheel",
+                    "  [Tap ;]  Open Full Pack Options GUI (Beta Survival, Timber, Bots, Museum)",
                     "  [J]      Open JourneyMap Fullscreen Map & Minimap Options",
                     "  [V]      Simple Voice Chat settings (UDP 25566, voice-to-bot orders)",
                     "",
                     "Beta 1.7.3 Survival Defaults:",
                     "  - Beta No-Hunger is ON (food heals hearts directly, no hunger bar).",
                     "  - Sprinting is ON by default (toggle hunger, sprint, and combat separately).",
-                    "  - Timber tree chopping & Death Chest item protection are ON by default.",
+                    "  - Timber is ON for normal & modded trees (giant 2x2+ trees OFF by default).",
                     "  - FTB Quests are 100% optional: play sandbox or follow quests anytime."
             },
             new String[]{
@@ -113,7 +113,7 @@ public final class DigitalGuideScreen extends Screen {
         }
 
         int bottomY = Math.min(this.height - 28, 250);
-        addRenderableWidget(Button.builder(Component.literal("Pack Options (H)"),
+        addRenderableWidget(Button.builder(Component.literal("Pack Options (;)"),
                 b -> Minecraft.getInstance().setScreen(new PackOptionsScreen(this)))
                 .bounds(left, bottomY, 130, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Close"),

@@ -25,17 +25,21 @@ import org.lwjgl.glfw.GLFW;
 
 /**
  * Dedicated client-only entrypoint for ModernTekkitBots (`dist = Dist.CLIENT`).
- * Registers Beta Survival HUD/sprint hooks, the Hold-H Radial Wheel / Tap-H Pack Options keybind,
- * and adds a "Modern Tekkit..." button directly into Minecraft's Pause and Options menus.
+ * Registers Beta Survival HUD/sprint hooks, the zero-conflict Hold-; Radial Wheel / Tap-; Pack Options keybind,
+ * and adds an "ATM10 PT..." button directly into Minecraft's Pause and Options menus.
  */
 @Mod(value = ModernTekkitBots.MOD_ID, dist = Dist.CLIENT)
 public final class ModernTekkitBotsClient {
     private static final KeyMapping KEY_WHEEL_OR_MENU = new KeyMapping(
             "key.moderntekkitbots.wheel",
             InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_H,
+            GLFW.GLFW_KEY_SEMICOLON,
             "key.categories.moderntekkitbots"
     );
+
+    public static String getWheelKeyLabel() {
+        return KEY_WHEEL_OR_MENU.getTranslatedKeyMessage().getString();
+    }
 
     private long keyDownSinceMs = 0L;
     private boolean wheelOpenedThisHold = false;
