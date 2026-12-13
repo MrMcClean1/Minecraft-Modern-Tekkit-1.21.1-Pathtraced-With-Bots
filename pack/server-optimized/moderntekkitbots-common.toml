@@ -67,6 +67,16 @@
 	timberDefaultMode = "sneak"
 	#Require an axe in main hand for Timber.
 	timberNeedsAxe = true
+	#Support modded ATM10 trees (Regions Unexplored, Twilight Forest, Aether, Eternal Starlight, Archwood, Menril, Edelwood, Mangrove, Nether stems).
+	timberModdedTrees = true
+	#Allow felling giant vanilla & modded trees up to 384 connected logs (64 when false).
+	timberGiantTrees = true
+	#Allow Timber to fell vanilla & modded giant mushrooms.
+	timberGiantMushrooms = true
+	#House-safety guard: require at least 2 natural leaves/caps attached to the trunk before felling.
+	timberRequireLeaves = true
+	#Clear connected non-persistent natural leaves around felled trees so modded canopies do not float.
+	timberClearLeaves = true
 	#Place a Death Chest holding player items on death.
 	deathChestEnabled = true
 	#Prevent hostile mob spawns near players holding torches, glowstone, lava, or emissive blocks.

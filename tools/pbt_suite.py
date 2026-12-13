@@ -409,7 +409,11 @@ def main() -> int:
     assert "@JourneyMapPlugin" in jm_src and "showBotsOnMinimap" in jm_src
     dg_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/client/DigitalGuideScreen.java").read_text(encoding="utf-8")
     assert "ATM10 Path-Traced - Digital Guide" in dg_src
-    print("  PASS  18_reg_all_4_limits_fixed       (SVGF PT, VoxelShape, DH, 512KB VK_STACK, feed/collect, SVC->Whisper, TAB+JM+DigitalGuide+Silent)")
+    timber_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/packoptions/Timber.java").read_text(encoding="utf-8")
+    assert "hasAttachedNaturalLeaves" in timber_src and "clearConnectedNaturalLeaves" in timber_src and "isGiantMushroomBlock" in timber_src
+    dh_toml = (ROOT / "pack/server-optimized/DistantHorizons.toml").read_text(encoding="utf-8")
+    assert 'rendererMode = "DEFAULT"' in dh_toml and "enableRealTimeUpdates = true" in dh_toml and "synchronizeOnLoad = true" in dh_toml
+    print("  PASS  18_reg_all_4_limits_fixed       (SVGF PT, VoxelShape, DH on, 512KB VK, feed/collect, SVC, TAB+JM+Guide+Silent+Timber)")
 
     print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 18/18 suites PASSED (0 failures)")
     return 0

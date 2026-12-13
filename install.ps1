@@ -230,13 +230,21 @@ function Install-Client([string]$TargetInstanceDir) {
         Get-ReleaseAsset "Alpha-1.1.2_01-1.21.1.zip"  (Join-Path $rpDir   "Alpha-1.1.2_01-1.21.1.zip")
         Get-ReleaseAsset "Beta-1.6.6-1.21.1.zip"      (Join-Path $rpDir   "Beta-1.6.6-1.21.1.zip")
 
-        # Apply pack config overlay if present in template
+        # Apply pack config overlays (Bots + Distant Horizons enabled by default for clients)
         $cfgOverlay = Join-Path $tplOut "server-optimized\moderntekkitbots-common.toml"
         if (Test-Path $cfgOverlay) {
             $dstCfg = Join-Path $mcDir "config\moderntekkitbots-common.toml"
             if (-not (Test-Path $dstCfg)) {
                 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dstCfg) | Out-Null
                 Copy-Item -Force $cfgOverlay $dstCfg
+            }
+        }
+        $dhOverlay = Join-Path $tplOut "server-optimized\DistantHorizons.toml"
+        if (Test-Path $dhOverlay) {
+            $dstDh = Join-Path $mcDir "config\DistantHorizons.toml"
+            if (-not (Test-Path $dstDh)) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dstDh) | Out-Null
+                Copy-Item -Force $dhOverlay $dstDh
             }
         }
 

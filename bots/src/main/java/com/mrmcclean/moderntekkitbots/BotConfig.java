@@ -40,6 +40,11 @@ public final class BotConfig {
     public static final ModConfigSpec.BooleanValue TIMBER_ENABLED;
     public static final ModConfigSpec.ConfigValue<String> TIMBER_DEFAULT_MODE;
     public static final ModConfigSpec.BooleanValue TIMBER_NEEDS_AXE;
+    public static final ModConfigSpec.BooleanValue TIMBER_MODDED_TREES;
+    public static final ModConfigSpec.BooleanValue TIMBER_GIANT_TREES;
+    public static final ModConfigSpec.BooleanValue TIMBER_GIANT_MUSHROOMS;
+    public static final ModConfigSpec.BooleanValue TIMBER_REQUIRE_LEAVES;
+    public static final ModConfigSpec.BooleanValue TIMBER_CLEAR_LEAVES;
     public static final ModConfigSpec.BooleanValue DEATH_CHEST_ENABLED;
     public static final ModConfigSpec.BooleanValue HELD_LIGHT_ENABLED;
     public static final ModConfigSpec.DoubleValue WORLD_ORE_MULTIPLIER;
@@ -114,6 +119,16 @@ public final class BotConfig {
                 .define("timberDefaultMode", "always");
         TIMBER_NEEDS_AXE = b.comment("Require an axe in main hand for Timber.")
                 .define("timberNeedsAxe", true);
+        TIMBER_MODDED_TREES = b.comment("Support modded ATM10 trees (Regions Unexplored, Twilight Forest, Aether, Eternal Starlight, Archwood, Menril, Edelwood, Mangrove, Nether stems).")
+                .define("timberModdedTrees", true);
+        TIMBER_GIANT_TREES = b.comment("Allow felling giant vanilla & modded trees up to 384 connected logs (64 when false).")
+                .define("timberGiantTrees", true);
+        TIMBER_GIANT_MUSHROOMS = b.comment("Allow Timber to fell vanilla & modded giant mushrooms.")
+                .define("timberGiantMushrooms", true);
+        TIMBER_REQUIRE_LEAVES = b.comment("House-safety guard: require at least 2 natural leaves/caps attached to the trunk before felling.")
+                .define("timberRequireLeaves", true);
+        TIMBER_CLEAR_LEAVES = b.comment("Clear connected non-persistent natural leaves around felled trees so modded canopies do not float.")
+                .define("timberClearLeaves", true);
         DEATH_CHEST_ENABLED = b.comment("Place a Death Chest holding player items on death.")
                 .define("deathChestEnabled", true);
         HELD_LIGHT_ENABLED = b.comment("Prevent hostile mob spawns near players holding torches, glowstone, lava, or emissive blocks.")
