@@ -1,6 +1,12 @@
 [rust_core]
 	#Use compiled rust_core native library via Java 21-25 FFM for 3D A*, recipe DAG, memory, and voice DSP.
 	useRustFfm = true
+	#Automatically spawn persistent companion bots from moderntekkit-roster.properties when the server starts.
+	autoSpawnPersistentBots = true
+	#Number of persistent bots to auto-spawn on server startup (default 3: Ada, Steve, Brock).
+	# Default: 3
+	# Range: 0 ~ 16
+	persistentBotCount = 3
 
 [ollama]
 	#Local server Ollama base URL (fallback when client offload is disabled or offline).
