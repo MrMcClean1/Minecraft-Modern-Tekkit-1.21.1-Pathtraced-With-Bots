@@ -389,6 +389,9 @@ def main() -> int:
     assert "allocVoxelShapeBoxes" in atlas_src and "MAX_BOX_SLOTS = 2048" in atlas_src and "blockBoxes[o + 4] = x1" in atlas_src
     gl_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/GlCompositePass.java").read_text(encoding="utf-8")
     assert "uDhPassthrough" in gl_src and "GL_SCISSOR_TEST" in gl_src and "GL_VIEWPORT" in gl_src and "glColorMask" in gl_src
+    assert "TEMPORAL_COMP" in gl_src and "ATROUS_COMP" in gl_src and "EXPOSURE_COMP" in gl_src and "BLOOM_COMP" in gl_src and "uMcDepth" in gl_src
+    assert "block instanceof LiquidBlock" in atlas_src and "TINT_FOLIAGE" in atlas_src and "GRASS_SIDE_OVERLAY_TILE" in atlas_src
+    assert "FX_WAVES" in dim_src and "projMatrix.m11()" in dim_src
     md_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/machine/MachineDoctor.java").read_text(encoding="utf-8")
     assert "feedMachine(" in md_src and "collectMachine(" in md_src and "diagnoseMultiblock(" in md_src
     assert '"feed_machine"' in agent_src and '"collect_machine"' in agent_src

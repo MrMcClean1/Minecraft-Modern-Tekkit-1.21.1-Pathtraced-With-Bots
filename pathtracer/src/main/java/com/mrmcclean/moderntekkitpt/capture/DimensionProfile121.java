@@ -2,7 +2,9 @@ package com.mrmcclean.moderntekkitpt.capture;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 /**
@@ -27,15 +29,21 @@ public final class DimensionProfile121 {
         return Math.max(minBuildY, Math.min(maxOrigin, desired));
     }
 
+    /** BetaPT FX_* bitflags consumed by vkpath_body.glsl (`P.ifx.x = uEffects`). */
+    public static final int FX_WET = 1, FX_HAZE = 2, FX_SPARKLE = 4, FX_GODRAYS = 8,
+            FX_WAVING = 16, FX_WAVES = 32, FX_CINEMATIC = 64, FX_CINEMATIC_SKY = 128;
+
     /**
-     * Populates the 52-float `paramsF` uniform block consumed by `vkpath.spv` / `vkpath_ser.spv`.
+     * Populates the 52-float `paramsF` and 16-int `paramsI` uniform blocks consumed by `vkpath.spv` / `vkpath_ser.spv`.
      */
     public static void fillCameraAndWorldParams(
             ClientLevel level,
             Camera camera,
+            Matrix4f projMatrix,
             float partialTick,
             float fovDeg,
             int yOrigin,
+            int rtRadiusBlocks,
             float[] f,
             int[] iv,
             int width,
@@ -55,16 +63,26 @@ public final class DimensionProfile121 {
         // Right = -left
         float rx = -left.x, ry = -left.y, rz = -left.z;
 
-        float tanHalfFov = (float) Math.tan(Math.toRadians(Math.max(30f, Math.min(120f, fovDeg)) * 0.5));
+        // Extract exact tanHalfFov from Minecraft's live projection matrix (matches sprint/underwater/zoom FOV pixel-for-pixel!)
+        float tanHalfFov;
+        if (projMatrix != null && projMatrix.m11() > 0.1f) {
+            tanHalfFov = 1.0f / projMatrix.m11();
+        } else {
+            tanHalfFov = (float) Math.tan(Math.toRadians(Math.max(30f, Math.min(120f, fovDeg)) * 0.5));
+        }
+
+        float maxDist = Math.max(128.0f, rtRadiusBlocks + 48.0f);
+        float fogStart = Math.max(72.0f, rtRadiusBlocks * 0.72f);
+        float fogEnd = Math.max(fogStart + 64.0f, rtRadiusBlocks * 1.45f);
 
         f[0] = (float) (pos.x - bx);
         f[1] = (float) (wy - by);
         f[2] = (float) (pos.z - bz);
         f[3] = tanHalfFov;
 
-        f[4] = look.x; f[5] = look.y; f[6] = look.z; f[7] = 256.0f;
-        f[8] = rx;     f[9] = ry;     f[10] = rz;    f[11] = 112.0f;
-        f[12] = up.x;  f[13] = up.y;  f[14] = up.z;  f[15] = 256.0f;
+        f[4] = look.x; f[5] = look.y; f[6] = look.z; f[7] = maxDist;
+        f[8] = rx;     f[9] = ry;     f[10] = rz;    f[11] = fogStart;
+        f[12] = up.x;  f[13] = up.y;  f[14] = up.z;  f[15] = fogEnd;
 
         String dim = level.dimension().location().toString();
         float timeOfDay = level.getTimeOfDay(partialTick); // 0=noon, 0.25=sunset, 0.5=midnight, 0.75=sunrise
@@ -129,6 +147,12 @@ public final class DimensionProfile121 {
         f[40] = (level.getGameTime() * 0.02f) % 256f; f[41] = cloudY; f[42] = cloudStrength; f[43] = 0f;
         f[44] = (level.getGameTime() % 24000L) / 20.0f; f[45] = 0.25f; f[46] = rain; f[47] = 0f;
 
+        boolean isNether = "minecraft:the_nether".equals(dim) || level.dimensionType().hasCeiling();
+        int effects = FX_WET | FX_HAZE | FX_GODRAYS | FX_WAVING | FX_WAVES | FX_CINEMATIC | FX_CINEMATIC_SKY;
+        if (isNether) {
+            effects &= ~(FX_WET | FX_GODRAYS | FX_HAZE | FX_CINEMATIC_SKY);
+        }
+
         iv[0] = width;
         iv[1] = height;
         iv[2] = frame;
@@ -141,5 +165,9 @@ public final class DimensionProfile121 {
         iv[9] = 1;  // water/metal reflections
         iv[10] = 0;
         iv[11] = 2; // bounces
+        iv[12] = effects;
+        iv[13] = 0; // uHandEnt
+        iv[14] = BlockAtlas121.GRASS_SIDE_OVERLAY_TILE + 1; // uGrassOverlay (Fancy grass side trim)
+        iv[15] = (camera.getFluidInCamera() == FogType.WATER) ? 1 : 0; // uCamInWater
     }
 }

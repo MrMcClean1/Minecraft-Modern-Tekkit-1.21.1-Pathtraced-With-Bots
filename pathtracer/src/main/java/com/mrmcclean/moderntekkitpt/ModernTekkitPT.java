@@ -125,7 +125,7 @@ public final class ModernTekkitPT {
 
     private void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-            tracer.onFrameEnd(event.getCamera(), event.getPartialTick().getGameTimeDeltaPartialTick(false));
+            tracer.onFrameEnd(event.getCamera(), event.getProjectionMatrix(), event.getPartialTick().getGameTimeDeltaPartialTick(false));
             if (!autotestOut.isEmpty() && !autotestCaptured) {
                 Minecraft mc = Minecraft.getInstance();
                 if (autotestFrames == 15 && mc.player != null) {

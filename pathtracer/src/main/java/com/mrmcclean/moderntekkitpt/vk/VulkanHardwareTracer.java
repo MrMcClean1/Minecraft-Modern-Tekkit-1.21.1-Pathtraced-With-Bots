@@ -160,7 +160,7 @@ public final class VulkanHardwareTracer {
         LOG.info("ModernTekkitPT Path B Vulkan RT toggled: {}", activePathB ? "ON" : "OFF");
     }
 
-    public void onFrameEnd(Camera camera, float partialTick) {
+    public void onFrameEnd(Camera camera, org.joml.Matrix4f projMatrix, float partialTick) {
         if (!activePathB || liveInitFailed) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || camera == null) return;
@@ -178,21 +178,33 @@ public final class VulkanHardwareTracer {
         // 1. Capture dirty/new 1.21.1 chunks (vanilla + modded blocks, negative-Y window, biome tints)
         worldCapture.captureAroundCamera(mc.level, mc.player.blockPosition(), vk, rustMesherHandle);
         int yOrigin = worldCapture.currentYOrigin();
+        int rtRadiusBlocks = worldCapture.activeRadiusBlocks();
 
-        // 2. Capture live mobs, players, AI companions, dropped items, held items, & modded machines
+        // 2. Capture live mobs, players, AI companions, dropped items, dynamic held light, & modded machines
         entityCapture.captureAll(mc.level, camera, mc.player, yOrigin, partialTick);
         vk.setMobs(entityCapture.boxes(), entityCapture.boxCount(), entityCapture.boxEntity());
 
-        // 3. Fill dimension-accurate camera, sky, fog, sun/moon, & weather uniforms
+        // 3. Fill dimension-accurate camera, exact projection FOV, sky, fog, waves, godrays, & weather uniforms
         float fov = mc.options.fov().get();
+        int curFrame = frameCounter++;
         DimensionProfile121.fillCameraAndWorldParams(
-                mc.level, camera, partialTick, fov, yOrigin,
-                paramsF, paramsI, rtW, rtH, frameCounter++, entityCapture.lightCount());
+                mc.level, camera, projMatrix, partialTick, fov, yOrigin, rtRadiusBlocks,
+                paramsF, paramsI, rtW, rtH, curFrame, entityCapture.lightCount());
 
-        // 4. Trace hardware rays on Vulkan GPU & composite onto Minecraft's OpenGL framebuffer!
+        // 4. Trace hardware rays on Vulkan GPU & run full SVGF temporal + A-Trous + auto-exposure + bloom + tonemap!
         try {
             lastTraceMs = vk.trace(paramsF, paramsI, entityCapture.lights());
-            composite.render(vk.glTextures(), fbW, fbH);
+            var camPos = camera.getPosition();
+            int mcDepthTex = mc.getMainRenderTarget().getDepthTextureId();
+            float rtFadeEnd = Math.max(64.0f, rtRadiusBlocks - 6.0f);
+            float rtFadeStart = Math.max(32.0f, rtFadeEnd - 22.0f);
+            composite.render(
+                    vk.glTextures(), rtW, rtH, fbW, fbH, curFrame & 1,
+                    camPos.x, camPos.y - yOrigin, camPos.z,
+                    paramsF[4], paramsF[5], paramsF[6],
+                    paramsF[8], paramsF[9], paramsF[10],
+                    paramsF[12], paramsF[13], paramsF[14],
+                    paramsF[3], mcDepthTex, rtFadeStart, rtFadeEnd);
         } catch (Throwable t) {
             LOG.error("Vulkan trace/composite error; disabling Path B until F6 retry: {}", t.toString());
             liveInitFailed = true;
@@ -232,6 +244,7 @@ public final class VulkanHardwareTracer {
             vkHeight = h;
             frameCounter = 0;
             worldCapture.reset(null);
+            composite.invalidateHistory();
             LOG.info("Opened live Vulkan RT surface {}x{} (SER={})", w, h, serSupported);
             return true;
         } catch (Throwable t) {
@@ -260,6 +273,7 @@ public final class VulkanHardwareTracer {
 
     public void onWorldUnload() {
         worldCapture.reset(vk);
+        composite.invalidateHistory();
     }
 
     public void shutdown() {
