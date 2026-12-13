@@ -74,6 +74,12 @@ public final class BetaSurvival {
         if (RULE_BETA_COMBAT != null && BotConfig.BETA_COMBAT_DEFAULT.get()) {
             gr.getRule(RULE_BETA_COMBAT).set(true, server);
         }
+        org.slf4j.LoggerFactory.getLogger("ModernTekkitBots").info(
+                "BetaSurvival active: betaNoHunger={} (Beta direct-heart food healing), betaNoSprint={} (sprinting {}), betaCombat={}",
+                isNoHunger(server.overworld()),
+                isNoSprint(server.overworld()),
+                isNoSprint(server.overworld()) ? "disabled" : "enabled",
+                isBetaCombat(server.overworld()));
     }
 
     public static boolean isNoHunger(Level level) {
@@ -135,9 +141,14 @@ public final class BetaSurvival {
         Player p = event.getEntity();
         Level lvl = p.level();
 
-        // 1. Independent No-Hunger rule (locks food at 20 with 0 saturation so hunger never drains or passively heals)
+        // 1. Independent No-Hunger rule (Beta 1.7.3 healing):
+        //    - When hurt: foodLevel=17 (>6 allows sprinting, <18 blocks vanilla passive regen, <20 lets food be eaten to heal!)
+        //    - When full HP: foodLevel=20 (prevents wasting regular food when already at full health)
         if (isNoHunger(lvl) && !lvl.isClientSide) {
-            p.getFoodData().setFoodLevel(20);
+            int targetFood = (p.getHealth() < p.getMaxHealth()) ? 17 : 20;
+            if (p.getFoodData().getFoodLevel() != targetFood) {
+                p.getFoodData().setFoodLevel(targetFood);
+            }
             p.getFoodData().setSaturation(0.0f);
             p.getFoodData().setExhaustion(0.0f);
         }
@@ -170,8 +181,9 @@ public final class BetaSurvival {
         float heal = healAmountFor(event.getItem());
         if (heal > 0f) {
             p.heal(heal);
-            p.getFoodData().setFoodLevel(20);
+            p.getFoodData().setFoodLevel((p.getHealth() < p.getMaxHealth()) ? 17 : 20);
             p.getFoodData().setSaturation(0.0f);
+            p.getFoodData().setExhaustion(0.0f);
         }
     }
 

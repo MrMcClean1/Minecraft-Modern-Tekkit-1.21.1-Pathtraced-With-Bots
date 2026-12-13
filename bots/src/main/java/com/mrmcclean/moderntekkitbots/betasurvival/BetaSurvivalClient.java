@@ -24,9 +24,15 @@ public final class BetaSurvivalClient {
     }
 
     public static void onClientTick(ClientTickEvent.Post event) {
-        if (!BetaSurvival.clientNoSprint) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null && mc.player.isSprinting()) {
+        if (mc.player == null) return;
+        if (BetaSurvival.clientNoHunger) {
+            int targetFood = (mc.player.getHealth() < mc.player.getMaxHealth()) ? 17 : 20;
+            mc.player.getFoodData().setFoodLevel(targetFood);
+            mc.player.getFoodData().setSaturation(0.0f);
+        }
+        if (!BetaSurvival.clientNoSprint) return;
+        if (mc.player.isSprinting()) {
             mc.player.setSprinting(false);
         }
         if (mc.options != null && mc.options.keySprint.isDown()) {
