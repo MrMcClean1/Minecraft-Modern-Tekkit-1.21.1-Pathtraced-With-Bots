@@ -48,6 +48,8 @@ public final class BotConfig {
     public static final ModConfigSpec.BooleanValue DEATH_CHEST_ENABLED;
     public static final ModConfigSpec.BooleanValue HELD_LIGHT_ENABLED;
     public static final ModConfigSpec.DoubleValue WORLD_ORE_MULTIPLIER;
+    public static final ModConfigSpec.DoubleValue WORLD_BLOCKS_MULTIPLIER;
+    public static final ModConfigSpec.DoubleValue WORLD_STRUCTURES_MULTIPLIER;
     public static final ModConfigSpec.DoubleValue WORLD_MOB_MULTIPLIER;
     public static final ModConfigSpec.DoubleValue WORLD_LOOT_MULTIPLIER;
     public static final ModConfigSpec.BooleanValue ESSENTIALS_ENABLED;
@@ -133,11 +135,15 @@ public final class BotConfig {
                 .define("deathChestEnabled", true);
         HELD_LIGHT_ENABLED = b.comment("Prevent hostile mob spawns near players holding torches, glowstone, lava, or emissive blocks.")
                 .define("heldLightEnabled", true);
-        WORLD_ORE_MULTIPLIER = b.comment("Ore drop multiplier (0.0 to 4.0, 1.0 = normal).")
+        WORLD_ORE_MULTIPLIER = b.comment("Ore drop multiplier for vanilla + all modded ores (0.0 to 4.0, 1.0 = normal).")
                 .defineInRange("worldOreMultiplier", 1.0, 0.0, 4.0);
+        WORLD_BLOCKS_MULTIPLIER = b.comment("Other underground block deposit multiplier (dirt, gravel, clay, sand, quicksoil; 0.0 to 4.0, 1.0 = normal).")
+                .defineInRange("worldBlocksMultiplier", 1.0, 0.0, 4.0);
+        WORLD_STRUCTURES_MULTIPLIER = b.comment("World structure & dungeon density multiplier (0.0 to 4.0, 1.0 = normal).")
+                .defineInRange("worldStructuresMultiplier", 1.0, 0.0, 4.0);
         WORLD_MOB_MULTIPLIER = b.comment("Hostile mob spawn multiplier (0.0 to 4.0, 1.0 = normal).")
                 .defineInRange("worldMobMultiplier", 1.0, 0.0, 4.0);
-        WORLD_LOOT_MULTIPLIER = b.comment("Loot multiplier (0.0 to 4.0, 1.0 = normal).")
+        WORLD_LOOT_MULTIPLIER = b.comment("Dungeon chest & mob loot multiplier (0.0 to 4.0, 1.0 = normal).")
                 .defineInRange("worldLootMultiplier", 1.0, 0.0, 4.0);
         ESSENTIALS_ENABLED = b.comment("Enable /sethome, /home, /back, /spawn, /tpa, /tpaccept.")
                 .define("essentialsEnabled", true);

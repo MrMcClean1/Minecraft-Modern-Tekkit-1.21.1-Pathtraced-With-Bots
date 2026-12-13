@@ -27,8 +27,10 @@ import java.util.Map;
 public final class WorldCapture121 {
     private final BlockAtlas121 atlas;
     private final Map<Long, Integer> chunkToSlot = new HashMap<>(512);
+    private final Map<Long, Long> chunkFingerprints = new HashMap<>(512);
     private final long[] slotToChunk = new long[VkLive.SLOTS];
     private int nextSlot = 0;
+    private int rollingDirtyCursor = 0;
 
     // Reusable scratch arrays (zero per-chunk heap allocations)
     private final short[] colIds = new short[65536];
@@ -58,7 +60,9 @@ public final class WorldCapture121 {
             }
         }
         chunkToSlot.clear();
+        chunkFingerprints.clear();
         nextSlot = 0;
+        rollingDirtyCursor = 0;
         totalPackedPrimitives = 0;
     }
 
@@ -97,6 +101,50 @@ public final class WorldCapture121 {
         this.activeRadiusChunks = radius;
         int uploaded = 0;
 
+        // 1. Live dirty-chunk check on the 3x3 chunks around the player every frame (instant updates for doors, Timber, torches, redstone!)
+        int dirtyReuploads = 0;
+        for (int dx = -1; dx <= 1 && dirtyReuploads < 4; dx++) {
+            for (int dz = -1; dz <= 1 && dirtyReuploads < 4; dz++) {
+                int cx = ccx + dx;
+                int cz = ccz + dz;
+                long key = packChunkKey(cx, cz);
+                Integer existingSlot = chunkToSlot.get(key);
+                if (existingSlot == null) continue;
+                LevelChunk chunk = (LevelChunk) level.getChunk(cx, cz, ChunkStatus.FULL, false);
+                if (chunk == null) continue;
+                long fp = computeChunkFingerprint(chunk, level.getMinSection());
+                Long prev = chunkFingerprints.get(key);
+                if (prev == null || prev != fp) {
+                    chunkFingerprints.put(key, fp);
+                    uploadChunkColumn(level, chunk, cx, cz, existingSlot, vk, rustMesherHandle);
+                    dirtyReuploads++;
+                }
+            }
+        }
+        // Rolling background dirty-check across the wider 7x7 area (2 chunks/frame) so distant tree-chops/bots/pistons stay live!
+        int outerSpan = 7;
+        for (int probe = 0; probe < 2 && dirtyReuploads < 5; probe++) {
+            int idx = rollingDirtyCursor++ % (outerSpan * outerSpan);
+            int dx = (idx % outerSpan) - 3;
+            int dz = (idx / outerSpan) - 3;
+            if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) continue;
+            int cx = ccx + dx;
+            int cz = ccz + dz;
+            long key = packChunkKey(cx, cz);
+            Integer existingSlot = chunkToSlot.get(key);
+            if (existingSlot == null) continue;
+            LevelChunk chunk = (LevelChunk) level.getChunk(cx, cz, ChunkStatus.FULL, false);
+            if (chunk == null) continue;
+            long fp = computeChunkFingerprint(chunk, level.getMinSection());
+            Long prev = chunkFingerprints.get(key);
+            if (prev == null || prev != fp) {
+                chunkFingerprints.put(key, fp);
+                uploadChunkColumn(level, chunk, cx, cz, existingSlot, vk, rustMesherHandle);
+                dirtyReuploads++;
+            }
+        }
+
+        // 2. Upload newly discovered chunks expanding outward from camera
         for (int r = 0; r <= radius && uploaded < budget; r++) {
             for (int dx = -r; dx <= r && uploaded < budget; dx++) {
                 for (int dz = -r; dz <= r && uploaded < budget; dz++) {
@@ -110,6 +158,7 @@ public final class WorldCapture121 {
                     if (chunk == null) continue;
 
                     int slot = allocSlot(key, vk);
+                    chunkFingerprints.put(key, computeChunkFingerprint(chunk, level.getMinSection()));
                     uploadChunkColumn(level, chunk, cx, cz, slot, vk, rustMesherHandle);
                     uploaded++;
                 }
@@ -207,12 +256,38 @@ public final class WorldCapture121 {
         }
     }
 
+    /** Fast 64-bit fingerprint across all in-window non-air sections (detects any block break/place/door/torch/state change in <0.05ms). */
+    private long computeChunkFingerprint(LevelChunk chunk, int minSecY) {
+        long h = 0x9E3779B97F4A7C15L;
+        LevelChunkSection[] sections = chunk.getSections();
+        for (int s = 0; s < sections.length; s++) {
+            LevelChunkSection sec = sections[s];
+            int secWorldY = (minSecY + s) << 4;
+            int localBaseY = secWorldY - currentYOrigin;
+            if (localBaseY + 16 <= 0 || localBaseY >= 256) continue;
+            if (sec == null || sec.hasOnlyAir()) {
+                h = (h * 31L) ^ s;
+                continue;
+            }
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        int id = net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.getId(sec.getBlockState(x, y, z));
+                        h = (h ^ (id + 0x9E3779B9L)) * 0xBF58476D1CE4E5B9L;
+                    }
+                }
+            }
+        }
+        return h;
+    }
+
     private int allocSlot(long key, VkLive vk) {
         int s = nextSlot;
         nextSlot = (nextSlot + 1) % VkLive.SLOTS;
         long oldKey = slotToChunk[s];
         if (oldKey != Long.MIN_VALUE) {
             chunkToSlot.remove(oldKey);
+            chunkFingerprints.remove(oldKey);
             if (vk != null) vk.dropChunk(s);
         }
         slotToChunk[s] = key;

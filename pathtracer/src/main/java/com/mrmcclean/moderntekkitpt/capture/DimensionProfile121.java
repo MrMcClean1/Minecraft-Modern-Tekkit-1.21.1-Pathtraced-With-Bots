@@ -75,8 +75,9 @@ public final class DimensionProfile121 {
         PtSettings121 s = PtSettings121.INSTANCE;
         float traceLimit = s.traceDistance > 0 ? (float) s.traceDistance : (float) rtRadiusBlocks;
         float maxDist = Math.max(64.0f, traceLimit + 48.0f);
-        float fogStart = Math.max(48.0f, traceLimit * 0.72f);
-        float fogEnd = Math.max(fogStart + 48.0f, traceLimit * 1.45f);
+        // Blend far ocean/horizon smoothly into sky fog before the chunk border ends (no sharp dark navy edge!)
+        float fogStart = Math.max(40.0f, traceLimit * 0.56f);
+        float fogEnd = Math.max(fogStart + 36.0f, traceLimit * 0.98f);
 
         f[0] = (float) (pos.x - bx);
         f[1] = (float) (wy - by);

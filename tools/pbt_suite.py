@@ -287,6 +287,7 @@ def main() -> int:
         "BetaSurvivalClient.java", "ModernTekkitBotsClient.java",
         "PackOptionsScreen.java", "RadialWheelScreen.java",
         "DigitalGuideScreen.java", "JourneyMapBotPlugin.java",
+        "WorldAmountsScreen.java",
     }
     for java_file in (ROOT / "bots/src/main/java").rglob("*.java"):
         if java_file.name in client_allow:
@@ -390,7 +391,13 @@ def main() -> int:
     print("  PASS  17_reg_100x_autonomy_and_atlas  (streaming 85k export, console /bot plan, 4 autonomy tools, null-safe sprites)")
 
     # P18: Regression - Exact VoxelShape RT boxes, DH sky pass-through, MachineDoctor feed/collect/multiblock, live SVC voice plugin
-    assert "allocVoxelShapeBoxes" in atlas_src and "MAX_BOX_SLOTS = 2048" in atlas_src and "blockBoxes[o + 4] = x1" in atlas_src
+    assert "allocVoxelShapeBoxes" in atlas_src and "MAX_BOX_SLOTS = 4096" in atlas_src and "blockBoxes[o + 4] = x1" in atlas_src
+    assert "FLAG_WATERLOGGED" in atlas_src and "blockStateToMeta" in atlas_src
+    cmesh_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/core/ChunkMesher.java").read_text(encoding="utf-8")
+    assert "FLAG_WATERLOGGED" in cmesh_src
+    wc_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/WorldCapture121.java").read_text(encoding="utf-8")
+    assert "chunkFingerprints" in wc_src and "computeChunkFingerprint" in wc_src
+    assert "resolveEntitySkin" in ent_src and "resolveItemSkin" in ent_src and "shouldSkipEntity" in ent_src and "addTexturedSpriteQuad" in ent_src
     gl_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/GlCompositePass.java").read_text(encoding="utf-8")
     assert "uDhPassthrough" in gl_src and "GL_SCISSOR_TEST" in gl_src and "GL_VIEWPORT" in gl_src and "glColorMask" in gl_src
     assert "TEMPORAL_COMP" in gl_src and "ATROUS_COMP" in gl_src and "EXPOSURE_COMP" in gl_src and "BLOOM_COMP" in gl_src and "uMcDepth" in gl_src
@@ -412,6 +419,13 @@ def main() -> int:
     timber_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/packoptions/Timber.java").read_text(encoding="utf-8")
     assert "hasAttachedNaturalLeaves" in timber_src and "clearConnectedNaturalLeaves" in timber_src and "isGiantMushroomBlock" in timber_src
     assert "isWideTrunk" in timber_src and "isAlwaysExtraLargeTrunk" in timber_src and "giantTrees = false" in timber_src
+    assert "isWillowTree" in timber_src and "WILLOW_TREE_MAX_LOGS" in timber_src and "willow_vine" in timber_src
+    wa_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/packoptions/WorldAmounts.java").read_text(encoding="utf-8")
+    wa_scr = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/client/WorldAmountsScreen.java").read_text(encoding="utf-8")
+    assert "onRightClickBlock" in wa_src and "onLivingDrops" in wa_src and "pendingNewWorld" in wa_src
+    assert "CreateWorldScreen" in bots_client and "WorldAmountsScreen" in wa_scr
+    inst_root = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    assert "moderner-beta-neoforge-4.1.10" in inst_root
     assert 'timberGiantTrees = false' in opt_toml and 'timberDefaultMode = "always"' in opt_toml
     assert "GLFW.GLFW_KEY_SEMICOLON" in bots_client and "GLFW.GLFW_KEY_H" not in bots_client
     assert 'case "toggle_timber_giant"' in bots_main and "toggle_timber_giant" in opt_scr

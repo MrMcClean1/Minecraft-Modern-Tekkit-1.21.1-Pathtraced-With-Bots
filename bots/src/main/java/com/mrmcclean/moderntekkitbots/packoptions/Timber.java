@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class Timber {
     private static final int NORMAL_TREE_MAX_LOGS = 64;
+    private static final int WILLOW_TREE_MAX_LOGS = 160;
     private static final int GIANT_TREE_MAX_LOGS = 384;
 
     private static final Map<UUID, String> PLAYER_MODE = new ConcurrentHashMap<>();
@@ -105,14 +106,17 @@ public final class Timber {
         if (BotConfig.TIMBER_NEEDS_AXE.get() && !held.is(ItemTags.AXES)) return;
 
         BlockPos origin = event.getPos();
-        // Skip extra-large / giant trees completely by default (never half-chop a mega-tree!)
-        if (!isMushroom && !giantTrees && (isAlwaysExtraLargeTrunk(state) || isWideTrunk(level, origin))) {
+        boolean isWillow = !isMushroom && isWillowTree(state);
+        // Skip extra-large / giant trees completely by default (never half-chop a mega-tree!);
+        // Willow trees (Oh The Biomes We've Gone / Regions Unexplored) are treated as normal Timber trees, NOT giant trees!
+        if (!isMushroom && !isWillow && !giantTrees && (isAlwaysExtraLargeTrunk(state) || isWideTrunk(level, origin))) {
             return;
         }
-        int searchLimit = giantTrees ? GIANT_TREE_MAX_LOGS : (NORMAL_TREE_MAX_LOGS + 1);
+        int nonGiantCap = isWillow ? WILLOW_TREE_MAX_LOGS : NORMAL_TREE_MAX_LOGS;
+        int searchLimit = giantTrees ? GIANT_TREE_MAX_LOGS : (nonGiantCap + 1);
         List<BlockPos> logs = collectTreeTrunks(level, origin, searchLimit, isMushroom);
         if (logs.size() <= 1) return;
-        if (!isMushroom && !giantTrees && logs.size() > NORMAL_TREE_MAX_LOGS) {
+        if (!isMushroom && !giantTrees && logs.size() > nonGiantCap) {
             return;
         }
 
@@ -132,7 +136,8 @@ public final class Timber {
                 }
             }
             if (clearLeaves && !isMushroom) {
-                clearConnectedNaturalLeaves(level, logs, player, giantTrees ? 256 : 96);
+                int leafLimit = giantTrees ? 256 : (isWillow ? 220 : 96);
+                clearConnectedNaturalLeaves(level, logs, player, leafLimit, isWillow ? 9 : 6);
             }
         } finally {
             FELLING.set(false);
@@ -162,12 +167,21 @@ public final class Timber {
         }
         if (moddedTrees) {
             return path.endsWith("_log") || path.endsWith("_stem") || path.equals("mangrove_roots")
+                    || path.contains("willow_log") || path.contains("willow_wood")
                     || path.contains("menril_log") || path.contains("archwood_log")
                     || path.contains("edelwood_log") || path.contains("rubber_wood")
                     || path.contains("rubber_log") || path.contains("skyroot_log")
                     || path.contains("golden_oak_log");
         }
         return false;
+    }
+
+    public static boolean isWillowTree(BlockState state) {
+        if (state == null || state.isAir()) return false;
+        var key = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        if (key == null) return false;
+        String path = key.getPath().toLowerCase(Locale.ROOT);
+        return path.contains("willow") && isTreeTrunk(state);
     }
 
     private static boolean isAlwaysExtraLargeTrunk(BlockState state) {
@@ -212,6 +226,7 @@ public final class Timber {
         if (key == null) return false;
         String path = key.getPath().toLowerCase(Locale.ROOT);
         return path.endsWith("_leaves") || path.endsWith("_foliage") || path.equals("shroomlight")
+                || path.contains("willow_vine") || path.contains("willow_leaves")
                 || path.contains("menril_leaves") || path.contains("archwood_leaves");
     }
 
@@ -263,7 +278,7 @@ public final class Timber {
         return found;
     }
 
-    private static void clearConnectedNaturalLeaves(ServerLevel level, List<BlockPos> logs, ServerPlayer player, int maxLeaves) {
+    private static void clearConnectedNaturalLeaves(ServerLevel level, List<BlockPos> logs, ServerPlayer player, int maxLeaves, int maxHoriz) {
         Set<BlockPos> visited = new HashSet<>();
         ArrayDeque<BlockPos> q = new ArrayDeque<>();
         // Seed BFS from natural leaves directly adjacent to the felled trunk
@@ -283,7 +298,7 @@ public final class Timber {
         BlockPos origin = logs.get(0);
         while (!q.isEmpty() && cleared < maxLeaves) {
             BlockPos cur = q.poll();
-            if (Math.abs(cur.getX() - origin.getX()) > 6 || Math.abs(cur.getZ() - origin.getZ()) > 6) continue;
+            if (Math.abs(cur.getX() - origin.getX()) > maxHoriz || Math.abs(cur.getZ() - origin.getZ()) > maxHoriz) continue;
             BlockState st = level.getBlockState(cur);
             if (!isNaturalLeaf(st)) continue;
             level.destroyBlock(cur, true, player);

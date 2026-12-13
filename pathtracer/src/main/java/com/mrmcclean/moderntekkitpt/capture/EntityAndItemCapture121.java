@@ -1,17 +1,33 @@
 package com.mrmcclean.moderntekkitpt.capture;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mrmcclean.moderntekkitpt.PtSettings121;
+import com.mrmcclean.moderntekkitpt.vk.core.VkLive;
 import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.AreaEffectCloud;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.Spider;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -20,20 +36,24 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
+
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 
 /**
- * Unified real-time 1.21.1 dynamic scene capturer for Path B Vulkan Hardware-RT (`VkLive.setMobs` + `lights[]`):
- *  - Articulated Mobs, Players, & AI Companion Bots (limbs with walk swing, head yaw/pitch, hurt flash)
- *  - Dropped Items (`ItemEntity`) & Projectiles (spinning, bobbing 3D boxes + emissive item light)
- *  - First-Person Held Item + Dynamic Held Light (torches/glowstone/lanterns/lava/modded emissives)
- *  - Modded Machines & BlockEntities (Create spinning gears, Mekanism/Powah/AE2 active cores, chests, furnaces)
- *
- * Uses zero-allocation reusable scratch buffers (safe for 60-240 FPS without GC pressure).
+ * Real-time 1.21.1 dynamic scene capturer for Path B Vulkan Hardware-RT (`VkLive.setSkins` + `setMobs` + `lights[]`):
+ *  - Real 64x64 RGBA Entity Skin Atlas extracted live from Minecraft & modded EntityRenderers (uSkins)
+ *  - Real 64x64 RGBA Item Sprite Atlas extracted live from BakedModel sprites for spinning dropped items
+ *  - Articulated UV-mapped Humanoids, Creepers, Quadrupeds, Spiders, & Modded Creatures
+ *  - Strict filtering of invisible/marker/display/ghost entities (zero phantom white boxes!)
+ *  - Dynamic Held Lights & Modded Machine Emissive Lights (without opaque proxy cubes covering real machine geometry)
  */
 public final class EntityAndItemCapture121 {
     public static final int MAX_BOXES = 2048;
     public static final int MAX_LIGHTS = 128;
+    public static final int MAX_SKIN_LAYERS = 192;
 
     private final float[] boxes = new float[MAX_BOXES * 24];
     private final int[] boxEntity = new int[MAX_BOXES];
@@ -42,12 +62,49 @@ public final class EntityAndItemCapture121 {
     private int lightCount = 0;
     private float originBx = 0f, originBy = 0f, originBz = 0f;
 
-    /** Sets the camera block origin (uCamBlock) so all added boxes are stored camera-block-relative as VkLive requires. */
+    // 64x64 ARGB skin & item sprite atlas uploaded to VkLive's uSkins sampler2DArray
+    private final int[] skinPixels = new int[MAX_SKIN_LAYERS * 64 * 64];
+    private final float[] skinVScale = new float[MAX_SKIN_LAYERS];
+    private final Map<ResourceLocation, Integer> entitySkinMap = new HashMap<>(128);
+    private final Map<Item, Integer> itemSkinMap = new HashMap<>(128);
+    private int skinCount = 0;
+    private boolean skinsDirty = false;
+
     public void setCameraBlockOrigin(int bx, int by, int bz) {
         this.originBx = bx;
         this.originBy = by;
         this.originBz = bz;
     }
+
+    public void invalidateSkins() {
+        entitySkinMap.clear();
+        itemSkinMap.clear();
+        skinCount = 0;
+        skinsDirty = false;
+    }
+
+    public void markSkinsNeedUpload() {
+        if (skinCount > 0) skinsDirty = true;
+    }
+
+    /** Registers a custom 64x64 ARGB skin layer (also used by headless VkLiveHarness tests). */
+    public int registerCustomSkin(int[] argb64x64, float vScale) {
+        if (skinCount >= MAX_SKIN_LAYERS || argb64x64 == null || argb64x64.length < 4096) return -1;
+        int layer = skinCount++;
+        System.arraycopy(argb64x64, 0, skinPixels, layer * 4096, 4096);
+        skinVScale[layer] = vScale;
+        skinsDirty = true;
+        return layer;
+    }
+
+    public void flushSkins(VkLive vk) {
+        if (vk != null && skinsDirty && skinCount > 0) {
+            vk.setSkins(skinPixels, skinCount);
+            skinsDirty = false;
+        }
+    }
+
+    public int skinLayerCount() { return skinCount; }
 
     public void captureAll(ClientLevel level, Camera camera, Player localPlayer, int yOrigin, float partialTick) {
         boxCount = 0;
@@ -59,11 +116,12 @@ public final class EntityAndItemCapture121 {
         double timeSec = (level.getGameTime() + partialTick) / 20.0;
 
         PtSettings121 s = PtSettings121.INSTANCE;
-        // 1. Entities: Mobs, Players, AI Companions, Dropped Items, Projectiles
+        // 1. Entities: Mobs, Players, AI Companions, Textured Dropped Items, Projectiles
         int entIndex = 1;
         if (s.entityShadows) {
             for (Entity e : level.entitiesForRendering()) {
                 if (e == localPlayer && !camera.isDetached()) continue;
+                if (shouldSkipEntity(e)) continue;
                 if (e.distanceToSqr(camPos) > 96.0 * 96.0) continue;
 
                 double ex = e.xo + (e.getX() - e.xo) * partialTick;
@@ -77,23 +135,32 @@ public final class EntityAndItemCapture121 {
                         if (oLum > 0) addLight((float) ex, (float) ey + 1.2f, (float) ez, oLum);
                     }
                 } else if (e instanceof ItemEntity itemEnt) {
-                    captureDroppedItem(itemEnt, ex, ey, ez, timeSec, entIndex++);
+                    captureDroppedItem(level, itemEnt, ex, ey, ez, timeSec, entIndex++);
+                } else if (e instanceof ExperienceOrb) {
+                    float bob = (float) Math.sin(timeSec * 4.0 + e.getId()) * 0.05f;
+                    addBox((float) ex, (float) ey + 0.14f + bob, (float) ez, 0.07f, 0.07f, 0.07f,
+                            (float) timeSec * 2f, 0.45f, 1.0f, 0.25f, -1f, entIndex++);
                 } else if (e instanceof Projectile) {
-                    float r = 1.0f, g = 0.78f, b = 0.35f;
-                    addBox((float) ex, (float) ey + 0.15f, (float) ez, 0.12f, 0.12f, 0.12f,
-                            (float) timeSec * 4f, r, g, b, -1f, entIndex++);
-                    if (e.isOnFire() || BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().contains("fire")
-                            || BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().contains("spell")) {
-                        addLight((float) ex, (float) ey + 0.2f, (float) ez, 13.0f);
+                    float r = 0.85f, g = 0.72f, b = 0.48f;
+                    addBox((float) ex, (float) ey + 0.12f, (float) ez, 0.08f, 0.08f, 0.24f,
+                            (float) Math.toRadians(e.getYRot()), r, g, b, -1f, entIndex++);
+                    String ep = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
+                    if (e.isOnFire() || ep.contains("fire") || ep.contains("spell") || ep.contains("bolt")) {
+                        addLight((float) ex, (float) ey + 0.18f, (float) ez, 13.0f);
                     }
                 } else {
-                    // Minecarts, boats, modded vehicles/contraptions
                     AABB bb = e.getBoundingBox();
-                    float hx = (float) Math.max(0.15, (bb.maxX - bb.minX) * 0.5);
-                    float hy = (float) Math.max(0.15, (bb.maxY - bb.minY) * 0.5);
-                    float hz = (float) Math.max(0.15, (bb.maxZ - bb.minZ) * 0.5);
-                    addBox((float) ex, (float) ey + hy, (float) ez, hx, hy, hz,
-                            (float) Math.toRadians(e.getYRot()), 0.58f, 0.45f, 0.34f, -1f, entIndex++);
+                    double bw = bb.maxX - bb.minX, bh = bb.maxY - bb.minY, bd = bb.maxZ - bb.minZ;
+                    if (bw < 0.08 || bh < 0.08 || bd < 0.08 || bw > 8.0 || bh > 8.0) continue;
+                    int skin = resolveEntitySkin(e);
+                    float hx = (float) (bw * 0.46), hy = (float) (bh * 0.46), hz = (float) (bd * 0.46);
+                    if (skin >= 0) {
+                        addTexturedBox((float) ex, (float) ey + hy, (float) ez, hx, hy, hz,
+                                (float) Math.toRadians(e.getYRot()), 1f, 1f, 1f, skin, 0f, 0f, skinVScale[skin], 16, 16, 16, entIndex++);
+                    } else {
+                        addBox((float) ex, (float) ey + hy, (float) ez, hx, hy, hz,
+                                (float) Math.toRadians(e.getYRot()), 0.58f, 0.45f, 0.34f, -1f, entIndex++);
+                    }
                 }
             }
         }
@@ -108,96 +175,261 @@ public final class EntityAndItemCapture121 {
             }
         }
 
-        // 3. Modded Machines & Active BlockEntities around camera (Create, Mekanism, AE2, Powah, Furnaces, Chests)
+        // 3. Modded Machine & Active BlockEntity Dynamic Lights (real block shapes come from BlockAtlas121, zero opaque proxy boxes!)
         if (s.machineLights) {
-            captureMachines(level, camPos, yOrigin, timeSec);
+            captureMachineLights(level, camPos, yOrigin);
+        }
+    }
+
+    /** Filters invisible/ghost/utility entities so phantom white/gray boxes never float in the world. */
+    public static boolean shouldSkipEntity(Entity e) {
+        if (e == null || !e.isAlive() || e.isRemoved() || e.isInvisible() || e.isSpectator()) return true;
+        if (e instanceof Display || e instanceof Marker || e instanceof AreaEffectCloud || e instanceof Interaction) return true;
+        String path = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().toLowerCase(Locale.ROOT);
+        if (path.contains("vengeance_spirit") || path.contains("dummy") || path.contains("seat") || path.contains("marker")) {
+            return true;
+        }
+        return false;
+    }
+
+    private int resolveEntitySkin(Entity e) {
+        try {
+            ResourceLocation tex = null;
+            if (e instanceof AbstractClientPlayer acp) {
+                tex = acp.getSkin().texture();
+            } else {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc != null && mc.getEntityRenderDispatcher() != null) {
+                    @SuppressWarnings("unchecked")
+                    EntityRenderer<Entity> renderer = (EntityRenderer<Entity>) mc.getEntityRenderDispatcher().getRenderer(e);
+                    if (renderer != null) {
+                        tex = renderer.getTextureLocation(e);
+                    }
+                }
+            }
+            if (tex == null) return -1;
+            Integer cached = entitySkinMap.get(tex);
+            if (cached != null) return cached;
+            if (skinCount >= MAX_SKIN_LAYERS) return -1;
+
+            int loaded = loadTextureIntoSkinAtlas(tex);
+            entitySkinMap.put(tex, loaded);
+            return loaded;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private int loadTextureIntoSkinAtlas(ResourceLocation tex) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getResourceManager() == null) return -1;
+            var opt = mc.getResourceManager().getResource(tex);
+            if (opt.isEmpty()) return -1;
+            try (InputStream in = opt.get().open(); NativeImage img = NativeImage.read(in)) {
+                int w = img.getWidth();
+                int h = img.getHeight();
+                if (w <= 0 || h <= 0) return -1;
+                int layer = skinCount++;
+                int base = layer * 4096;
+                float vScale = (h * 2 == w) ? 2.0f : 1.0f;
+                skinVScale[layer] = vScale;
+                for (int y = 0; y < 64; y++) {
+                    int sy = Math.min(h - 1, (y * h) / 64);
+                    for (int x = 0; x < 64; x++) {
+                        int sx = Math.min(w - 1, (x * w) / 64);
+                        int abgr = img.getPixelRGBA(sx, sy);
+                        int a = (abgr >>> 24) & 0xFF;
+                        int b = (abgr >>> 16) & 0xFF;
+                        int g = (abgr >>> 8) & 0xFF;
+                        int r = abgr & 0xFF;
+                        skinPixels[base + y * 64 + x] = (a << 24) | (r << 16) | (g << 8) | b;
+                    }
+                }
+                skinsDirty = true;
+                return layer;
+            }
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private int resolveItemSkin(ClientLevel level, ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return -1;
+        Item item = stack.getItem();
+        Integer cached = itemSkinMap.get(item);
+        if (cached != null) return cached;
+        if (skinCount >= MAX_SKIN_LAYERS) return -1;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getItemRenderer() == null) return -1;
+            var model = mc.getItemRenderer().getModel(stack, level, null, 0);
+            if (model == null) { itemSkinMap.put(item, -1); return -1; }
+            TextureAtlasSprite sp = model.getParticleIcon();
+            if (sp == null || sp.contents() == null) { itemSkinMap.put(item, -1); return -1; }
+            SpriteContents sc = sp.contents();
+            NativeImage img = sc.getOriginalImage();
+            int sw = sc.width(), sh = sc.height();
+            if (img == null || sw <= 0 || sh <= 0) { itemSkinMap.put(item, -1); return -1; }
+
+            int layer = skinCount++;
+            int base = layer * 4096;
+            skinVScale[layer] = 1.0f;
+            for (int y = 0; y < 64; y++) {
+                int sy = Math.min(sh - 1, (y * sh) / 64);
+                for (int x = 0; x < 64; x++) {
+                    int sx = Math.min(sw - 1, (x * sw) / 64);
+                    int abgr = img.getPixelRGBA(sx, sy);
+                    int a = (abgr >>> 24) & 0xFF;
+                    int b = (abgr >>> 16) & 0xFF;
+                    int g = (abgr >>> 8) & 0xFF;
+                    int r = abgr & 0xFF;
+                    skinPixels[base + y * 64 + x] = (a << 24) | (r << 16) | (g << 8) | b;
+                }
+            }
+            skinsDirty = true;
+            itemSkinMap.put(item, layer);
+            return layer;
+        } catch (Throwable ignored) {
+            itemSkinMap.put(item, -1);
+            return -1;
         }
     }
 
     private void captureLiving(LivingEntity mob, double x, double y, double z, float partialTick, int entId) {
         float scale = mob.isBaby() ? 0.55f : 1.0f;
         float bodyYaw = (float) Math.toRadians(mob.yBodyRotO + (mob.yBodyRot - mob.yBodyRotO) * partialTick);
-        float swing = (float) Math.sin(mob.walkAnimation.position(partialTick) * 0.6662f) * mob.walkAnimation.speed(partialTick) * 0.45f;
+        float headYaw = (float) Math.toRadians(mob.yHeadRotO + (mob.yHeadRot - mob.yHeadRotO) * partialTick);
+        float swing = (float) Math.sin(mob.walkAnimation.position(partialTick) * 0.6662f) * mob.walkAnimation.speed(partialTick) * 0.35f;
 
-        String path = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath();
-        boolean humanoid = mob instanceof Player || path.contains("zombie") || path.contains("skeleton")
+        String path = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath().toLowerCase(Locale.ROOT);
+        int skin = resolveEntitySkin(mob);
+        float vScale = skin >= 0 ? skinVScale[skin] : 1.0f;
+
+        float r = 1f, g = 1f, b = 1f;
+        if (skin < 0) {
+            if (mob instanceof Player) { r = 0.25f; g = 0.55f; b = 0.88f; }
+            else if (path.contains("creeper")) { r = 0.24f; g = 0.72f; b = 0.24f; }
+            else if (path.contains("zombie")) { r = 0.28f; g = 0.52f; b = 0.26f; }
+            else if (path.contains("skeleton")) { r = 0.82f; g = 0.82f; b = 0.78f; }
+            else if (path.contains("pig")) { r = 0.94f; g = 0.64f; b = 0.68f; }
+            else if (path.contains("cow")) { r = 0.42f; g = 0.30f; b = 0.22f; }
+            else if (path.contains("sheep")) { r = 0.93f; g = 0.93f; b = 0.90f; }
+            else if (mob instanceof Enemy) { r = 0.68f; g = 0.20f; b = 0.22f; }
+            else { r = 0.72f; g = 0.62f; b = 0.48f; }
+        }
+
+        boolean isHumanoid = mob instanceof Player || path.contains("zombie") || path.contains("skeleton")
                 || path.contains("villager") || path.contains("piglin") || path.contains("pillager")
-                || path.contains("enderman") || path.contains("witch") || path.contains("bot");
+                || path.contains("enderman") || path.contains("witch") || path.contains("drowned")
+                || path.contains("husk") || path.contains("stray") || path.contains("bot");
 
-        float r, g, b;
-        if (mob instanceof Player) { r = 0.25f; g = 0.55f; b = 0.88f; }
-        else if (path.contains("creeper")) { r = 0.24f; g = 0.72f; b = 0.24f; }
-        else if (path.contains("zombie")) { r = 0.28f; g = 0.52f; b = 0.26f; }
-        else if (path.contains("skeleton")) { r = 0.82f; g = 0.82f; b = 0.78f; }
-        else if (path.contains("pig")) { r = 0.94f; g = 0.64f; b = 0.68f; }
-        else if (path.contains("cow")) { r = 0.42f; g = 0.30f; b = 0.22f; }
-        else if (path.contains("sheep")) { r = 0.93f; g = 0.93f; b = 0.90f; }
-        else if (mob instanceof Enemy) { r = 0.68f; g = 0.20f; b = 0.22f; }
-        else { r = 0.72f; g = 0.62f; b = 0.48f; }
+        float cosY = (float) Math.cos(bodyYaw);
+        float sinY = (float) Math.sin(bodyYaw);
 
-        if (humanoid) {
+        if (isHumanoid) {
+            boolean modern64 = (vScale < 1.5f);
             // Legs
-            addBox((float) x - 0.12f * scale, (float) y + 0.37f * scale, (float) z + swing * 0.2f,
-                    0.11f * scale, 0.37f * scale, 0.11f * scale, bodyYaw, r * 0.65f, g * 0.65f, b * 0.85f, -1f, entId);
-            addBox((float) x + 0.12f * scale, (float) y + 0.37f * scale, (float) z - swing * 0.2f,
-                    0.11f * scale, 0.37f * scale, 0.11f * scale, bodyYaw, r * 0.65f, g * 0.65f, b * 0.85f, -1f, entId);
+            addLocalBox(x, y, z, -0.12f * scale, 0.37f * scale, swing * 0.22f, cosY, sinY,
+                    0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
+                    0f, 16f, vScale, 4, 12, 4, entId);
+            addLocalBox(x, y, z, 0.12f * scale, 0.37f * scale, -swing * 0.22f, cosY, sinY,
+                    0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
+                    modern64 ? 16f : 0f, modern64 ? 48f : 16f, modern64 ? vScale : -vScale, 4, 12, 4, entId);
             // Torso
-            addBox((float) x, (float) y + 1.08f * scale, (float) z,
-                    0.24f * scale, 0.36f * scale, 0.13f * scale, bodyYaw, r, g, b, -1f, entId);
+            addLocalBox(x, y, z, 0f, 1.12f * scale, 0f, cosY, sinY,
+                    0.25f * scale, 0.37f * scale, 0.125f * scale, bodyYaw, r, g, b, skin,
+                    16f, 16f, vScale, 8, 12, 4, entId);
             // Arms
-            addBox((float) x - 0.34f * scale, (float) y + 1.06f * scale, (float) z - swing * 0.22f,
-                    0.10f * scale, 0.34f * scale, 0.10f * scale, bodyYaw, r * 0.9f, g * 0.9f, b * 0.9f, -1f, entId);
-            addBox((float) x + 0.34f * scale, (float) y + 1.06f * scale, (float) z + swing * 0.22f,
-                    0.10f * scale, 0.34f * scale, 0.10f * scale, bodyYaw, r * 0.9f, g * 0.9f, b * 0.9f, -1f, entId);
+            addLocalBox(x, y, z, -0.37f * scale, 1.12f * scale, -swing * 0.24f, cosY, sinY,
+                    0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
+                    40f, 16f, vScale, 4, 12, 4, entId);
+            addLocalBox(x, y, z, 0.37f * scale, 1.12f * scale, swing * 0.24f, cosY, sinY,
+                    0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
+                    modern64 ? 32f : 40f, modern64 ? 48f : 16f, modern64 ? vScale : -vScale, 4, 12, 4, entId);
             // Head
-            float headR = mob instanceof Player ? 0.88f : r * 1.08f;
-            float headG = mob instanceof Player ? 0.72f : g * 1.08f;
-            float headB = mob instanceof Player ? 0.58f : b * 1.08f;
-            addBox((float) x, (float) y + 1.66f * scale, (float) z,
-                    0.23f * scale, 0.23f * scale, 0.23f * scale,
-                    (float) Math.toRadians(mob.yHeadRot), headR, headG, headB, -1f, entId);
-        } else {
-            // Quadruped / modded creature articulated body + head
+            addTexturedBox((float) x, (float) y + 1.74f * scale, (float) z,
+                    0.25f * scale, 0.25f * scale, 0.25f * scale, headYaw, r, g, b, skin,
+                    0f, 0f, vScale, 8, 8, 8, entId);
+        } else if (mob instanceof Creeper || path.contains("creeper")) {
+            // 4 short legs + tall torso + head
+            addLocalBox(x, y, z, -0.12f, 0.19f, 0.22f + swing * 0.15f, cosY, sinY, 0.12f, 0.19f, 0.12f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 6, 4, entId);
+            addLocalBox(x, y, z, 0.12f, 0.19f, 0.22f - swing * 0.15f, cosY, sinY, 0.12f, 0.19f, 0.12f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 6, 4, entId);
+            addLocalBox(x, y, z, -0.12f, 0.19f, -0.22f - swing * 0.15f, cosY, sinY, 0.12f, 0.19f, 0.12f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 6, 4, entId);
+            addLocalBox(x, y, z, 0.12f, 0.19f, -0.22f + swing * 0.15f, cosY, sinY, 0.12f, 0.19f, 0.12f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 6, 4, entId);
+            addTexturedBox((float) x, (float) y + 0.75f, (float) z, 0.25f, 0.37f, 0.125f, bodyYaw, r, g, b, skin, 16f, 16f, vScale, 8, 12, 4, entId);
+            addTexturedBox((float) x, (float) y + 1.37f, (float) z, 0.25f, 0.25f, 0.25f, headYaw, r, g, b, skin, 0f, 0f, vScale, 8, 8, 8, entId);
+        } else if (mob instanceof Spider || path.contains("spider")) {
+            addLocalBox(x, y, z, 0f, 0.42f, 0.56f, cosY, sinY, 0.25f, 0.25f, 0.25f, bodyYaw, r, g, b, skin, 32f, 4f, vScale, 8, 8, 8, entId);
+            addLocalBox(x, y, z, 0f, 0.42f, 0f, cosY, sinY, 0.19f, 0.19f, 0.19f, bodyYaw, r, g, b, skin, 0f, 0f, vScale, 6, 6, 6, entId);
+            addLocalBox(x, y, z, 0f, 0.44f, -0.56f, cosY, sinY, 0.32f, 0.25f, 0.38f, bodyYaw, r, g, b, skin, 0f, 12f, vScale, 10, 8, 12, entId);
+        } else if (path.contains("cow") || path.contains("pig") || path.contains("sheep") || path.contains("wolf")
+                || path.contains("fox") || path.contains("horse") || path.contains("goat") || path.contains("deer")) {
             AABB bb = mob.getBoundingBox();
-            float hx = (float) Math.max(0.18, (bb.maxX - bb.minX) * 0.44);
-            float hy = (float) Math.max(0.18, (bb.maxY - bb.minY) * 0.42);
-            float hz = (float) Math.max(0.18, (bb.maxZ - bb.minZ) * 0.48);
-            addBox((float) x, (float) y + hy * 1.15f, (float) z, hx, hy * 0.75f, hz, bodyYaw, r, g, b, -1f, entId);
-            float fwdX = (float) -Math.sin(bodyYaw) * (hz * 0.85f);
-            float fwdZ = (float) Math.cos(bodyYaw) * (hz * 0.85f);
-            addBox((float) x + fwdX, (float) y + hy * 1.55f, (float) z + fwdZ,
-                    hx * 0.65f, hy * 0.55f, hx * 0.65f, bodyYaw, r * 1.08f, g * 1.08f, b * 1.08f, -1f, entId);
+            float bw = (float) Math.max(0.35, Math.min(1.6, bb.maxX - bb.minX));
+            float bh = (float) Math.max(0.45, Math.min(2.0, bb.maxY - bb.minY));
+            float legH = bh * 0.38f;
+            float bodyY = legH + bh * 0.26f;
+            // 4 walking legs
+            addLocalBox(x, y, z, -bw * 0.28f, legH * 0.5f, bw * 0.36f + swing * 0.2f, cosY, sinY, bw * 0.14f, legH * 0.5f, bw * 0.14f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
+            addLocalBox(x, y, z, bw * 0.28f, legH * 0.5f, bw * 0.36f - swing * 0.2f, cosY, sinY, bw * 0.14f, legH * 0.5f, bw * 0.14f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
+            addLocalBox(x, y, z, -bw * 0.28f, legH * 0.5f, -bw * 0.36f - swing * 0.2f, cosY, sinY, bw * 0.14f, legH * 0.5f, bw * 0.14f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
+            addLocalBox(x, y, z, bw * 0.28f, legH * 0.5f, -bw * 0.36f + swing * 0.2f, cosY, sinY, bw * 0.14f, legH * 0.5f, bw * 0.14f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
+            // Body + Head
+            addLocalBox(x, y, z, 0f, bodyY, 0f, cosY, sinY, bw * 0.38f, bh * 0.24f, bw * 0.52f, bodyYaw, r, g, b, skin, 28f, 8f, vScale, 10, 8, 16, entId);
+            addLocalBox(x, y, z, 0f, bodyY + bh * 0.14f, bw * 0.58f, cosY, sinY, bw * 0.26f, bw * 0.26f, bw * 0.26f, headYaw, r, g, b, skin, 0f, 0f, vScale, 8, 8, 8, entId);
+        } else {
+            // Fish, squids, slimes, birds, and custom modded creatures using real AABB + real skin texture
+            AABB bb = mob.getBoundingBox();
+            float hx = (float) Math.max(0.12, Math.min(2.0, (bb.maxX - bb.minX) * 0.42));
+            float hy = (float) Math.max(0.12, Math.min(2.0, (bb.maxY - bb.minY) * 0.42));
+            float hz = (float) Math.max(0.12, Math.min(2.0, (bb.maxZ - bb.minZ) * 0.46));
+            addTexturedBox((float) x, (float) y + hy, (float) z, hx, hy, hz, bodyYaw, r, g, b, skin,
+                    0f, 0f, vScale, 12, 12, 12, entId);
         }
 
         // Hurt red flash overlay (MobMesher layer = -2)
-        if (mob.hurtTime > 0) {
-            addBox((float) x, (float) y + 1.08f * scale, (float) z,
-                    0.24f * scale, 0.36f * scale, 0.13f * scale, bodyYaw, 1.0f, 0.15f, 0.15f, -2f, entId);
+        if (mob.hurtTime > 0 && boxCount > 0) {
+            int prev = (boxCount - 1) * 24;
+            addBox(boxes[prev] + originBx, boxes[prev + 1] + originBy, boxes[prev + 2] + originBz,
+                    boxes[prev + 3], boxes[prev + 7], boxes[prev + 11], bodyYaw, 1.0f, 0.15f, 0.15f, -2f, entId);
         }
 
-        // Emissive mobs (Blazes, Magma Cubes, Glow Squids, On-Fire mobs, Players holding torches)
+        // Emissive mobs
         if (mob.isOnFire() || path.contains("blaze") || path.contains("magma") || path.contains("glow")) {
             addLight((float) x, (float) y + 1.0f, (float) z, 14.0f);
-        } else if (mob instanceof Player p) {
-            int lum = Math.max(itemEmission(p.getMainHandItem()), itemEmission(p.getOffhandItem()));
-            if (lum > 0) addLight((float) x, (float) y + 1.2f, (float) z, lum);
         }
     }
 
-    private void captureDroppedItem(ItemEntity itemEnt, double x, double y, double z, double timeSec, int entId) {
+    private void captureDroppedItem(ClientLevel level, ItemEntity itemEnt, double x, double y, double z, double timeSec, int entId) {
         ItemStack stack = itemEnt.getItem();
-        int rgb = itemColorRgb(stack);
-        float bob = (float) Math.sin(timeSec * 3.0 + itemEnt.getId()) * 0.08f;
+        if (stack.isEmpty()) return;
+        float bob = (float) Math.sin(timeSec * 3.0 + itemEnt.getId()) * 0.06f;
         float spin = (float) (timeSec * 1.8 + itemEnt.getId());
-        addBox((float) x, (float) y + 0.25f + bob, (float) z, 0.14f, 0.14f, 0.14f, spin,
-                ((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, -1f, entId);
+        int skin = resolveItemSkin(level, stack);
+
+        if (skin >= 0) {
+            if (stack.getItem() instanceof BlockItem) {
+                addTexturedBox((float) x, (float) y + 0.22f + bob, (float) z,
+                        0.125f, 0.125f, 0.125f, spin, 1f, 1f, 1f, skin, 0f, 0f, 1f, 64, 64, 0, entId);
+            } else {
+                // Crisp spinning textured 2D item sprite with alpha cutout (MobMesher skin quad mode!)
+                addTexturedSpriteQuad((float) x, (float) y + 0.24f + bob, (float) z,
+                        0.18f, 0.18f, spin, skin, entId);
+            }
+        } else {
+            int rgb = itemColorRgb(stack);
+            addBox((float) x, (float) y + 0.22f + bob, (float) z, 0.12f, 0.12f, 0.12f, spin,
+                    ((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, -1f, entId);
+        }
+
         int lum = itemEmission(stack);
         if (lum > 0) {
             addLight((float) x, (float) y + 0.25f + bob, (float) z, lum);
         }
     }
 
-    private void captureMachines(ClientLevel level, Vec3 camPos, int yOrigin, double timeSec) {
+    private void captureMachineLights(ClientLevel level, Vec3 camPos, int yOrigin) {
         int ccx = ((int) Math.floor(camPos.x)) >> 4;
         int ccz = ((int) Math.floor(camPos.z)) >> 4;
         for (int dx = -2; dx <= 2; dx++) {
@@ -208,37 +440,76 @@ public final class EntityAndItemCapture121 {
                     BlockPos bp = be.getBlockPos();
                     if (bp.distToCenterSqr(camPos.x, camPos.y, camPos.z) > 48.0 * 48.0) continue;
                     BlockState st = be.getBlockState();
-                    String id = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString();
+                    int lum = st.getLightEmission();
                     float mx = bp.getX() + 0.5f;
                     float my = (bp.getY() - yOrigin) + 0.5f;
                     float mz = bp.getZ() + 0.5f;
-
-                    int lum = st.getLightEmission();
                     if (lum > 0) {
                         addLight(mx, my, mz, lum);
-                    }
-
-                    // Animated / glowing machine cores so Create, Mekanism, AE2, Powah, & chests read vividly in RT
-                    if (id.startsWith("create:") && (id.contains("cog") || id.contains("wheel") || id.contains("shaft") || id.contains("mixer") || id.contains("press"))) {
-                        addBox(mx, my, mz, 0.42f, 0.16f, 0.42f, (float) (timeSec * 2.4), 0.85f, 0.66f, 0.31f, -1f, 0);
-                    } else if (id.startsWith("mekanism") || id.startsWith("powah:") || id.startsWith("ae2:") || id.startsWith("modern_industrialization:") || id.startsWith("industrialforegoing:")) {
-                        float r = id.startsWith("powah:") ? 0.95f : (id.startsWith("ae2:") ? 0.52f : 0.28f);
-                        float g = id.startsWith("powah:") ? 0.42f : (id.startsWith("ae2:") ? 0.38f : 0.88f);
-                        float b = id.startsWith("powah:") ? 0.18f : (id.startsWith("ae2:") ? 1.0f : 0.82f);
-                        addBox(mx, my, mz, 0.34f, 0.34f, 0.34f, 0f, r, g, b, -1f, 0);
-                        if (lum == 0) addLight(mx, my + 0.35f, mz, 8.0f);
-                    } else if (id.contains("chest") || id.contains("barrel")) {
-                        addBox(mx, my - 0.04f, mz, 0.44f, 0.44f, 0.44f, 0f, 0.68f, 0.48f, 0.24f, -1f, 0);
-                    } else if (id.contains("beacon")) {
-                        addBox(mx, my, mz, 0.36f, 0.36f, 0.36f, (float) timeSec, 0.50f, 0.95f, 1.0f, -1f, 0);
-                        addLight(mx, my + 0.5f, mz, 15.0f);
+                    } else {
+                        String id = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString();
+                        if (id.contains("beacon")) {
+                            addLight(mx, my + 0.5f, mz, 15.0f);
+                        } else if (id.startsWith("powah:") || id.startsWith("mekanismgenerators:") || id.contains("reactor")) {
+                            addLight(mx, my + 0.35f, mz, 10.0f);
+                        }
                     }
                 }
             }
         }
     }
 
-    /** Public helper also used by `VkLiveHarness` to build clean articulated mob/machine/item boxes (auto-shifted relative to uCamBlock). */
+    private void addLocalBox(double bx, double by, double bz, float lx, float ly, float lz,
+                             float cosY, float sinY, float hx, float hy, float hz, float yawRad,
+                             float r, float g, float b, int skinLayer,
+                             float u0, float v0, float vScale, int dx, int dy, int dz, int entId) {
+        float wx = (float) (bx + lx * cosY - lz * sinY);
+        float wy = (float) (by + ly);
+        float wz = (float) (bz + lx * sinY + lz * cosY);
+        addTexturedBox(wx, wy, wz, hx, hy, hz, yawRad, r, g, b, skinLayer, u0, v0, vScale, dx, dy, dz, entId);
+    }
+
+    /** Public helper for UV-mapped skinned boxes (used live and by headless VkLiveHarness tests). */
+    public void addTexturedBox(float cx, float cy, float cz, float hx, float hy, float hz,
+                               float yawRad, float r, float g, float b, int skinLayer,
+                               float u0, float v0, float vScale, int dx, int dy, int dz, int entId) {
+        if (boxCount >= MAX_BOXES) return;
+        int o = boxCount * 24;
+        float cos = (float) Math.cos(yawRad);
+        float sin = (float) Math.sin(yawRad);
+        boxes[o] = cx - originBx; boxes[o + 1] = cy - originBy; boxes[o + 2] = cz - originBz; boxes[o + 3] = hx;
+        boxes[o + 4] = cos;  boxes[o + 5] = 0f;  boxes[o + 6] = sin;  boxes[o + 7] = hy;
+        boxes[o + 8] = 0f;   boxes[o + 9] = 1f;  boxes[o + 10] = 0f;  boxes[o + 11] = hz;
+        boxes[o + 12] = -sin; boxes[o + 13] = 0f; boxes[o + 14] = cos; boxes[o + 15] = 0.55f;
+        boxes[o + 16] = r;   boxes[o + 17] = g;  boxes[o + 18] = b;   boxes[o + 19] = skinLayer >= 0 ? (float) skinLayer : -1f;
+        boxes[o + 20] = u0;  boxes[o + 21] = v0; boxes[o + 22] = vScale;
+        boxes[o + 23] = (dx & 255) | ((dy & 255) << 8) | ((dz & 255) << 16);
+        boxEntity[boxCount] = entId;
+        boxCount++;
+    }
+
+    /** Emits a crisp alpha-cutout 2D textured quad sampled directly from `uSkins` layer (for dropped items!). */
+    public void addTexturedSpriteQuad(float cx, float cy, float cz, float hx, float hy,
+                                      float yawRad, int skinLayer, int entId) {
+        if (boxCount >= MAX_BOXES || skinLayer < 0) return;
+        int o = boxCount * 24;
+        float cos = (float) Math.cos(yawRad);
+        float sin = (float) Math.sin(yawRad);
+        boxes[o] = cx - originBx; boxes[o + 1] = cy - originBy; boxes[o + 2] = cz - originBz; boxes[o + 3] = hx;
+        boxes[o + 4] = cos;  boxes[o + 5] = 0f;  boxes[o + 6] = sin;  boxes[o + 7] = hy;
+        boxes[o + 8] = 0f;   boxes[o + 9] = 1f;  boxes[o + 10] = 0f;  boxes[o + 11] = 0.015f;
+        boxes[o + 12] = -sin; boxes[o + 13] = 0f; boxes[o + 14] = cos; boxes[o + 15] = 1.0f;
+        boxes[o + 16] = 1f;  boxes[o + 17] = 1f; boxes[o + 18] = 1f;  boxes[o + 19] = -(70000f + skinLayer);
+        // Packed quad corner UVs in [0..1024]: bottom-left(0,1024), bottom-right(1024,1024), top-right(1024,0), top-left(0,0)
+        boxes[o + 20] = (0) | (1024 << 11);
+        boxes[o + 21] = (1024) | (1024 << 11);
+        boxes[o + 22] = (1024) | (0 << 11);
+        boxes[o + 23] = (0) | (0 << 11);
+        boxEntity[boxCount] = entId;
+        boxCount++;
+    }
+
+    /** Legacy solid-color / flash-overlay box helper (used by overlays & headless tests). */
     public void addBox(float cx, float cy, float cz, float hx, float hy, float hz,
                        float yawRad, float r, float g, float b, float layer, int entId) {
         if (boxCount >= MAX_BOXES) return;
@@ -246,7 +517,6 @@ public final class EntityAndItemCapture121 {
         float cos = (float) Math.cos(yawRad);
         float sin = (float) Math.sin(yawRad);
         boxes[o] = cx - originBx; boxes[o + 1] = cy - originBy; boxes[o + 2] = cz - originBz; boxes[o + 3] = hx;
-        // Inverse rotation rows around Y
         boxes[o + 4] = cos;  boxes[o + 5] = 0f;  boxes[o + 6] = sin;  boxes[o + 7] = hy;
         boxes[o + 8] = 0f;   boxes[o + 9] = 1f;  boxes[o + 10] = 0f;  boxes[o + 11] = hz;
         boxes[o + 12] = -sin; boxes[o + 13] = 0f; boxes[o + 14] = cos; boxes[o + 15] = 0.55f;
@@ -256,14 +526,12 @@ public final class EntityAndItemCapture121 {
         boxCount++;
     }
 
-    /** Adds a dynamic point light into `lights[]`. Note: `pt_light.glsl` indexes `blockLum[uint(L.w)]`, so pass a glowing block ID (e.g. 89=glowstone, 11=lava). */
     public void addLight(float x, float y, float z, float blockIdOrStrength) {
         if (lightCount >= MAX_LIGHTS) return;
         int o = lightCount * 4;
         lights[o] = x;
         lights[o + 1] = y;
         lights[o + 2] = z;
-        // Map legacy 1..15 light strengths to canonical glowstone ID 89 so pt_light.glsl emits full radiance
         lights[o + 3] = (blockIdOrStrength > 0f && blockIdOrStrength <= 15.5f) ? BlockAtlas121.ID_GLOWSTONE : blockIdOrStrength;
         lightCount++;
     }
@@ -292,8 +560,7 @@ public final class EntityAndItemCapture121 {
         if (p.contains("emerald") || p.contains("uranium")) return 0x4CE66A;
         if (p.contains("redstone") || p.contains("nitro")) return 0xE63946;
         if (p.contains("iron") || p.contains("steel")) return 0xC8D0D8;
-        if (p.contains("copper")) return 0xD97848;
-        return 0xC0A880;
+        return 0xC8A878;
     }
 
     public float[] boxes() { return boxes; }

@@ -65,14 +65,16 @@ public final class PackOptionsScreen extends Screen {
                 .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
         y += 28;
 
-        // Row 3: World Amounts Presets (4 buttons)
-        String[] presets = {"normal", "abundant", "scarce", "hardcore"};
-        String[] labels = {"World: Normal", "World: 2x", "World: 0.5x", "World: Hard"};
-        for (int i = 0; i < 4; i++) {
-            final String preset = presets[i];
-            addAction(Button.builder(Component.literal(labels[i]), b -> send("world_preset", preset))
-                    .bounds(left + i * (w4 + 4), y, w4, 20).build());
-        }
+        // Row 3: World Amounts Presets + Full 5-Category World Amounts GUI
+        addAction(Button.builder(Component.literal("World: Normal"), b -> send("world_preset", "normal"))
+                .bounds(left, y, w4, 20).build());
+        addAction(Button.builder(Component.literal("World: Plenty"), b -> send("world_preset", "plenty"))
+                .bounds(left + (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("World: Hard"), b -> send("world_preset", "hardcore"))
+                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Amounts..."),
+                b -> Minecraft.getInstance().setScreen(new WorldAmountsScreen(this, false)))
+                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
         y += 28;
 
         // Row 4: AI Companions (Rust FFM + Ollama)

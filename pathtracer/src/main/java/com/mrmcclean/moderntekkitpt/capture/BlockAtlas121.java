@@ -11,6 +11,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.FoliageColor;
@@ -58,6 +59,7 @@ public final class BlockAtlas121 {
     public static final int SHAPE_LIQUID = 4;
     public static final int FLAG_TRANSLUCENT = 1;
     public static final int FLAG_CUTOUT = 4;
+    public static final int FLAG_WATERLOGGED = 8;
 
     public static final int ID_STONE = 1;
     public static final int ID_GRASS = 2;
@@ -82,10 +84,11 @@ public final class BlockAtlas121 {
 
     private int[] stateCache = new int[32768];
     private final Map<Block, Integer> blockToPalette = new HashMap<>(2048);
+    private final Map<Block, Map<BlockState, Integer>> blockStateToMeta = new HashMap<>(512);
 
     private final int[] blockInfo = new int[(MAX_PALETTE_IDS + 1) * 16 * 9];
     private final int[] blockLum = new int[MAX_PALETTE_IDS + 1];
-    private static final int MAX_BOX_SLOTS = 2048;
+    private static final int MAX_BOX_SLOTS = 4096;
     private final float[] blockBoxes = new float[MAX_BOX_SLOTS * 20];
     private int nextBoxSlot = 1;
     private final int[] atlas = new int[ATLAS_W * ATLAS_H];
@@ -149,6 +152,7 @@ public final class BlockAtlas121 {
     public synchronized void invalidateForReload() {
         Arrays.fill(stateCache, -1);
         blockToPalette.clear();
+        blockStateToMeta.clear();
         pendingTiles.clear();
         nextPaletteId = 100;
         nextTile = 100;
@@ -238,6 +242,19 @@ public final class BlockAtlas121 {
         blockInfo[o + 7] = (boxSlot << 4) | (count & 15);
     }
 
+    private void defineShapeSingleMeta(int id, int meta, int shape, int flags, int tintType, int tintMask,
+                                       int bot, int top, int north, int south, int west, int east) {
+        int word = (shape & 15) | ((tintType & 15) << 4) | ((tintMask & 63) << 8) | (flags << 16);
+        int o = (id * 16 + (meta & 15)) * 9;
+        blockInfo[o] = word;
+        blockInfo[o + 1] = bot;
+        blockInfo[o + 2] = top;
+        blockInfo[o + 3] = north;
+        blockInfo[o + 4] = south;
+        blockInfo[o + 5] = west;
+        blockInfo[o + 6] = east;
+    }
+
     private void defineShapeAllMeta(int id, int shape, int flags, int tintType, int tintMask, int bot, int top, int side) {
         int word = (shape & 15) | ((tintType & 15) << 4) | ((tintMask & 63) << 8) | (flags << 16);
         for (int m = 0; m < 16; m++) {
@@ -287,28 +304,60 @@ public final class BlockAtlas121 {
                 blockLum[id] = emission;
                 tableDirty = true;
             }
+            if (isMultiStateShapeBlock(st, block)) {
+                meta4 = allocateStateMeta(id, st, block, emission, mat);
+            }
         } else {
             id = allocateBlock(st, block, emission, mat);
+            if (isMultiStateShapeBlock(st, block)) {
+                Map<BlockState, Integer> m = blockStateToMeta.computeIfAbsent(block, k -> new HashMap<>(8));
+                m.put(st, 0);
+                meta4 = 0;
+            }
         }
 
         if (st.getBlock() instanceof SlabBlock && st.hasProperty(SlabBlock.TYPE)) {
             SlabType t = st.getValue(SlabBlock.TYPE);
             meta4 = (t == SlabType.TOP) ? 1 : (t == SlabType.DOUBLE ? 2 : 0);
-        } else if (!st.getFluidState().isEmpty()) {
+        } else if (block instanceof LiquidBlock && !st.getFluidState().isEmpty()) {
             meta4 = Math.min(7, st.getFluidState().getAmount() & 7);
         }
 
         return (id & 0xFFF) | ((meta4 & 0xF) << 12) | ((mat & 0xFF) << 16) | ((emission & 0xF) << 24);
     }
 
+    private static boolean isMultiStateShapeBlock(BlockState st, Block block) {
+        if (block instanceof LiquidBlock || block instanceof SlabBlock) return false;
+        if (block instanceof DoorBlock || block instanceof TrapDoorBlock || block instanceof StairBlock
+                || block instanceof CrossCollisionBlock || block instanceof TorchBlock) {
+            return true;
+        }
+        return st.getFluidState().is(FluidTags.WATER);
+    }
+
+    private int allocateStateMeta(int id, BlockState st, Block block, int emission, int mat) {
+        Map<BlockState, Integer> map = blockStateToMeta.computeIfAbsent(block, k -> new HashMap<>(8));
+        Integer existingMeta = map.get(st);
+        if (existingMeta != null) return existingMeta;
+        if (map.size() >= 16) return 0;
+        int m = map.size();
+        map.put(st, m);
+        populateStateSlot(id, m, false, st, block, emission, mat);
+        return m;
+    }
+
     private int allocateBlock(BlockState st, Block block, int emission, int mat) {
-        if (nextPaletteId >= MAX_PALETTE_IDS || nextTile + 3 >= GRID_COLS * GRID_COLS) {
+        if (nextPaletteId >= MAX_PALETTE_IDS || nextTile + 6 >= GRID_COLS * GRID_COLS) {
             return ID_STONE;
         }
         int id = nextPaletteId++;
         blockToPalette.put(block, id);
         blockLum[id] = emission;
+        populateStateSlot(id, 0, true, st, block, emission, mat);
+        return id;
+    }
 
+    private void populateStateSlot(int id, int meta, boolean fillAllMeta, BlockState st, Block block, int emission, int mat) {
         ResourceLocation key = BuiltInRegistries.BLOCK.getKey(block);
         String ns = key.getNamespace();
         String path = key.getPath();
@@ -359,6 +408,11 @@ public final class BlockAtlas121 {
             flags = FLAG_CUTOUT;
         }
 
+        // Mark submerged aquatic plants (kelp/seagrass/coral) & waterlogged blocks so ChunkMesher treats them as contiguous water (zero vertical ocean wall seams!)
+        if (!(block instanceof LiquidBlock) && st.getFluidState().is(FluidTags.WATER)) {
+            flags |= FLAG_WATERLOGGED;
+        }
+
         // Wire live per-column biome tinting via ChunkMesher (zero double-tinting on grayscale sprites!)
         int tintType = TINT_NONE;
         int tintMask = 0;
@@ -383,6 +437,8 @@ public final class BlockAtlas121 {
         int sideTile = nextTile++;
         boolean translucent = (flags & FLAG_TRANSLUCENT) != 0;
         TextureAtlasSprite sSide = findFaceSprite(st, Direction.NORTH);
+        if (sSide == null) sSide = findFaceSprite(st, Direction.SOUTH);
+        if (sSide == null) sSide = findFaceSprite(st, Direction.EAST);
         boolean sideOk = sSide != null && writeSpriteToTile(sSide, sideTile, tintRgb, translucent);
         if (!sideOk) {
             int rgb = deriveBlockColorRgb(st, ns, path, emission, mat);
@@ -402,7 +458,11 @@ public final class BlockAtlas121 {
             }
         }
 
-        defineShapeAllMeta(id, shape, flags, tintType, tintMask, topTile, topTile, sideTile);
+        if (fillAllMeta) {
+            defineShapeAllMeta(id, shape, flags, tintType, tintMask, topTile, topTile, sideTile);
+        } else {
+            defineShapeSingleMeta(id, meta, shape, flags, tintType, tintMask, topTile, topTile, sideTile, sideTile, sideTile, sideTile);
+        }
 
         if (shape == SHAPE_LIQUID) {
             for (int m = 0; m < 16; m++) setBoxRef(id, m, 1, 1);
@@ -414,16 +474,23 @@ public final class BlockAtlas121 {
             int[] exact = allocVoxelShapeBoxes(st);
             int slot = exact != null ? exact[0] : 4;
             int cnt = exact != null ? exact[1] : 1;
-            for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
+            if (fillAllMeta) {
+                for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
+            } else {
+                setBoxRef(id, meta, slot, cnt);
+            }
         } else if (shape == SHAPE_BOX) {
             int[] exact = allocVoxelShapeBoxes(st);
             int slot = exact != null ? exact[0] : 5;
             int cnt = exact != null ? exact[1] : 1;
-            for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
+            if (fillAllMeta) {
+                for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
+            } else {
+                setBoxRef(id, meta, slot, cnt);
+            }
         }
 
         tableDirty = true;
-        return id;
     }
 
     private boolean refreshRealSprite(BlockState st, Direction dir, int tile, int tintRgb, boolean translucent) {

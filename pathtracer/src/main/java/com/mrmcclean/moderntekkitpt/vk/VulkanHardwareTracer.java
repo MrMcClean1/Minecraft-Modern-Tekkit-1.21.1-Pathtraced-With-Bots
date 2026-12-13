@@ -187,8 +187,9 @@ public final class VulkanHardwareTracer {
         int yOrigin = worldCapture.currentYOrigin();
         int rtRadiusBlocks = worldCapture.activeRadiusBlocks();
 
-        // 2. Capture live mobs, players, AI companions, dropped items, dynamic held light, & modded machines
+        // 2. Capture live skinned mobs, players, AI companions, textured dropped items, dynamic held light, & machine lights
         entityCapture.captureAll(mc.level, camera, mc.player, yOrigin, partialTick);
+        entityCapture.flushSkins(vk);
         vk.setMobs(entityCapture.boxes(), entityCapture.boxCount(), entityCapture.boxEntity());
 
         // 3. Fill dimension-accurate camera, exact projection FOV, sky, fog, waves, godrays, & weather uniforms
@@ -253,6 +254,7 @@ public final class VulkanHardwareTracer {
             vkOpenedSer = useSer;
             frameCounter = 0;
             worldCapture.reset(null);
+            entityCapture.markSkinsNeedUpload();
             composite.invalidateHistory();
             LOG.info("Opened live Vulkan RT surface {}x{} (SER={})", w, h, useSer);
             return true;
@@ -276,8 +278,9 @@ public final class VulkanHardwareTracer {
 
     public void onResourceReload() {
         atlas.invalidateForReload();
+        entityCapture.invalidateSkins();
         worldCapture.reset(vk);
-        LOG.info("ModernTekkitPT reloaded Vulkan block atlas & colormaps for active resource packs.");
+        LOG.info("ModernTekkitPT reloaded Vulkan block atlas, entity skins & colormaps for active resource packs.");
     }
 
     public void onWorldUnload() {
