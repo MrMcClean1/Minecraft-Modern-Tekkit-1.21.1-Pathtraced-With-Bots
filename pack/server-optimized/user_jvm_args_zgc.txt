@@ -1,12 +1,13 @@
-# ATM10 Path-Traced + Bots - Java 21 Generational ZGC Server JVM Args
+# ATM10 Path-Traced + Bots - Java 21 Generational ZGC Server JVM Args (12 GB Max)
 # Tuned for 16 GB DDR3 dedicated servers (e.g. i7-3820 + GTX 1060 6GB).
-# SoftMaxHeapSize=6G keeps steady-state RAM lean while allowing 8 GB burst
-# headroom during chunk generation, leaving ~8 GB for OS + cache + optional Ollama.
+# SoftMaxHeapSize=8G keeps steady-state RAM lean while allowing up to 12 GB burst
+# headroom during chunk/LOD generation.
 -Xms4G
--Xmx8G
+-Xmx12G
 -XX:+UseZGC
 -XX:+ZGenerational
--XX:SoftMaxHeapSize=6G
+-XX:SoftMaxHeapSize=8G
+-XX:ActiveProcessorCount=6
 -XX:+DisableExplicitGC
 -XX:+PerfDisableSharedMem
 -Dterminal.jline=false
