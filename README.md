@@ -1,45 +1,81 @@
 # All the Mods 10 Path-Traced + Rust FFM AI Bots (Fork of AllTheMods/ATM-10)
 
-A public fork of **[AllTheMods/ATM-10](https://github.com/AllTheMods/ATM-10)** (ATM10 **v8.7**, Minecraft **1.21.1**, NeoForge **21.1.268**, **498 mods**) extended with:
+A public fork of **[AllTheMods/ATM-10](https://github.com/AllTheMods/ATM-10)** (ATM10 **v8.7**, Minecraft **1.21.1**, NeoForge **21.1.268**, **498 mods**) extended with real-time Vulkan Hardware Ray Tracing, native Rust FFM autonomous AI companions, live Simple Voice Chat + Whisper voice commands, Distant Horizons, Beta 1.7.3 survival toggles, and Alpha/Beta nostalgia texture packs.
 
-1. **Real-Time Vulkan Hardware Ray Tracing + SER (`pathtracer/` -> `moderntekkitpt-1.0.0.jar`):**
-   - Client-only (`Dist.CLIENT`) Vulkan Hardware-RT pipeline (`VK_KHR_ray_tracing_pipeline` + NVIDIA Shader Execution Reordering) with OpenGL fallback, live `BakedModel` sprite atlas capture, entity/item RT capture, 5x5 bilateral denoiser + ACES tonemapper, and live resource-pack reload.
-   - Zero fragile internal Minecraft mixins (`RenderLevelStageEvent.Stage.AFTER_LEVEL`), coexisting cleanly with ATM10's Sodium, Iris (`shaderPack=` off by default), Flywheel/Create 6, ModernFix, and FerriteCore.
-   - Toggle in-game anytime with **`F6`**.
-2. **Rust FFM Autonomous AI Companions & Pack Options (`bots/` + `rust-core/` -> `moderntekkitbots-1.0.0.jar` + `rust_core.dll`):**
-   - Native Rust off-heap core via Java 21 Foreign Function & Memory (FFM) API: 3D A* pathfinding, 50,000+ recipe ATM10 crafting DAG solver, episodic spatial memory, and voice VAD/DSP.
-   - **Hybrid Client/Server LLM Offload (`/bot offload <http://client-ip:11434>`):** Offloads 100% of bot LLM inference onto an RTX client gaming PC's Ollama server to save server RAM/VRAM, with seamless failover to server-local Ollama (`tools/Modelfile.atm10-qwen4b`) and deterministic Rust fallback.
-   - **ATM10 Progression & Through-the-Ages Museum:** Tracks 25 ATM10 milestones (Create 6, Mekanism, AE2, Modern Industrialization, Mystical Agriculture, Productive Bees, Powah!, Industrial Foregoing, Forbidden & Arcanus, Ars Nouveau, Iron's Spells, Allthemodium, Vibranium, Unobtainium, Twilight Forest, The Aether, ATM Star, and the 6-Era History Museum).
-   - **Controls & UI:** Hold **`H`** for the 8-wedge Radial Wheel, tap **`H`** (or click **`ATM10 PT...`** in Pause/Options) for Pack Options including independent Beta Survival toggles (`betaNoHunger`, `betaNoSprint`, `betaCombat`), Timber, Death Chest, World Amounts presets, and Essentials.
-3. **16 GB Dedicated Server Optimization & Client Offloading (`pack/server-optimized/`, `tools/optimize_atm10_server.py`):**
-   - Automatically strips 9 remaining client-only jars accidentally shipped in ATM10 `ServerFiles-8.7.zip` (468 -> 459 active server jars + `moderntekkitbots`), configures Java 21 Generational ZGC (`-Xms6G -Xmx9G -XX:SoftMaxHeapSize=7G`) or low-pause G1GC, enables ModernFix low-RAM mixins, and tunes `server.properties` for 4C/8T 16 GB DDR3 servers.
-   - See [docs/ATM10_SERVER_OPTIMIZATION_AND_OFFLOAD.md](docs/ATM10_SERVER_OPTIMIZATION_AND_OFFLOAD.md).
-4. **Alpha `1.1.2_01` & Beta `1.6.6` Nostalgia Texture Packs (`tools/build_nostalgia_packs.py`):**
-   - Path-tracer-compatible nostalgia resource packs with automatic live texture reload into Vulkan RT.
+## 1-Click Easy Install (Zero Build Tools Required)
 
-## Quick Start
+Run this single line in Windows PowerShell (no Rust, Gradle, Python, or Git needed):
 
-### Dedicated Server (Optimized ATM10 v8.7 + Bots)
 ```powershell
-.\pack\install-pack.ps1 -ServerDir "C:\MinecraftServer\ATM10-PT" -GcProfile zgc
-# Optional: offload bot LLM to your RTX client PC:
-.\pack\install-pack.ps1 -ServerDir "C:\MinecraftServer\ATM10-PT" -GcProfile zgc -ClientOffloadUrl "http://<CLIENT_PC_IP>:11434"
+irm https://raw.githubusercontent.com/MrMcClean1/Minecraft-Modern-Tekkit-1.21.1-Pathtraced-With-Bots/main/install.ps1 | iex
 ```
 
-### Client (MultiMC / Prism Launcher)
-1. Import official ATM10 v8.7 using `pack/manifest.json` (CurseForge Project `925200`, File `10130060`, NeoForge `21.1.268`).
-2. Run the client overlay installer to add `moderntekkitpt-1.0.0.jar`, `moderntekkitbots-1.0.0.jar`, `rust_core.dll`, and the Alpha/Beta nostalgia texture packs:
+Or clone/download this repository and double-click **`install.bat`**.
+
+The interactive installer sets up any combination of:
+1. **Client (MultiMC / Prism Launcher):** Builds a ready-to-launch 472-mod `ATM10 PT + Bots (1.21.1)` instance with official ATM10 v8.7 + Sodium `0.8.15` + Distant Horizons `3.4.1` + Simple Voice Chat `2.6.22` + `moderntekkitpt-1.0.0.jar` + `moderntekkitbots-1.0.0.jar` + `rust_core.dll` + Alpha `1.1.2_01` and Beta `1.6.6` nostalgia texture packs.
+2. **Dedicated Server (Optimized for 16 GB RAM):** Downloads ATM10 v8.7 `ServerFiles-8.7.zip`, quarantines client-only jars, installs `moderntekkitbots-1.0.0.jar` + `rust_core.dll` + Simple Voice Chat (`UDP 25566`) + Distant Horizons (`3.4.1`) + local `whisper-cli.exe` (`ggml-base.en.bin`), enables Beta No-Hunger + Sprinting + 3 persistent bots (`Ada`, `Steve`, `Brock`), tunes Generational ZGC (`-Xms4G -Xmx12G`), and installs the `mcs` CLI.
+3. **Pre-Trained AI Model (`atm10-qwen:4b` v2):** Downloads the Qwen3.5-4B Q4_K_M + `mmproj-f16` model (`3.41 GB`, `num_ctx=4096`, `98.3%` held-out accuracy vs `49.2%` base, fits GTX 1060 6 GB+) from GitHub Releases, verifies SHA256, and registers `atm10-qwen:4b` in Ollama.
+
+### Non-Interactive CLI Examples
+
 ```powershell
-.\pack\install-pack.ps1 -ClientInstanceDir "C:\Path\To\MultiMC\instances\ATM10-PT"
+# Client MultiMC / Prism install
+.\install.ps1 -Mode Client -ClientDir "C:\MultiMC\instances\ATM10-PT"
+
+# Optimized 12 GB RAM Dedicated Server + Voice Chat + Whisper
+.\install.ps1 -Mode Server -ServerDir "C:\MinecraftServer\ATM10-PT" -MaxRamGB 12 -AcceptEula
+
+# Pre-trained atm10-qwen:4b v2 model into Ollama
+.\install.ps1 -Mode Model
+
+# Full stack (Client + Server + Model)
+.\install.ps1 -Mode All -ClientDir "C:\MultiMC\instances\ATM10-PT" -ServerDir "C:\MinecraftServer\ATM10-PT" -AcceptEula
+```
+
+## Key Features
+
+1. **Real-Time Vulkan Hardware Ray Tracing + SER (`pathtracer/` -> `moderntekkitpt-1.0.0.jar`):**
+   - Client-only (`Dist.CLIENT`) Vulkan Hardware-RT pipeline (`VK_KHR_ray_tracing_pipeline` + NVIDIA Shader Execution Reordering) with real `VoxelShape.toAabbs()` non-cube modded block geometry (`2,048` box slots), live `BakedModel` sprite atlas capture, entity/item RT capture, dynamic held-item lighting, 5x5 bilateral denoiser + ACES tonemapper, and live resource-pack reload.
+   - Coexists cleanly with Sodium `0.8.15`, Distant Horizons `3.4.1` (sky-miss pass-through reveals far LOD terrain behind foreground RT chunks), Flywheel/Create 6, ModernFix, and FerriteCore.
+   - Includes a dedicated 512 KB Vulkan `MemoryStack` (`VkBase.runWithBigLwjglStack`) so RTX 50-series GPUs work out of the box with zero special launcher JVM flags.
+   - Toggle in-game anytime with **`F6`**.
+
+2. **Rust FFM Autonomous AI Companions (`bots/` + `rust-core/` -> `moderntekkitbots-1.0.0.jar` + `rust_core.dll`):**
+   - Native Rust off-heap core via Java 21 Foreign Function & Memory (FFM) API: 3D A* pathfinding, 85,500+ recipe streaming ATM10 crafting DAG solver (`<0.05 ms` queries), episodic spatial memory, and 48 kHz -> 16 kHz voice VAD/FIR DSP.
+   - **11-Tool Autonomy + Machine Doctor 2.0:** Universal NeoForge Capabilities (`feed_machine`, `collect_machine`, `inspect_machine`, `/bot feed [item]`, `/bot collect`) with 100% item conservation and 5x5x5 multiblock diagnostics (Mekanism Fission/Turbine/SPS, MI Blast Furnace, Hephaestus Forge, Powah Energizing Orb, Create Mixer/Press, AE2 Inscriber).
+   - **Live Simple Voice Chat -> Rust VAD -> Whisper:** `@ForgeVoicechatPlugin` (`UDP 25566`) decodes 48 kHz Opus mic packets into Rust VAD and local `whisper-cli.exe` to issue natural voice orders straight to `Ada`, `Steve`, and `Brock`.
+   - **Hybrid Client/Server LLM Offload (`/bot offload <http://client-ip:11434>`):** Offloads bot LLM inference onto an RTX client PC's Ollama server with automatic failover to server-local Ollama (`atm10-qwen:4b`) and deterministic Rust fallback.
+   - **Controls & UI:** Hold **`H`** for the 8-wedge Radial Wheel, tap **`H`** (or click **`ATM10 PT...`** in Pause/Options) for Pack Options including independent Beta 1.7.3 Survival toggles (`betaNoHunger`, `betaNoSprint`, `betaCombat`), Timber, Death Chest, World Amounts presets, Essentials, Factions, and the 6-Era History Museum.
+
+3. **Alpha `1.1.2_01` & Beta `1.6.6` Nostalgia Texture Packs:**
+   - Path-tracer-compatible nostalgia resource packs included in the GitHub Release and rebuildable via [tools/build_nostalgia_packs.py](tools/build_nostalgia_packs.py).
+
+## Building From Source (Developers)
+
+```powershell
+# 1. Build native Rust FFM core
+cd rust-core
+cargo build --release -p rust-core
+cd ..
+
+# 2. Build NeoForge 21.1.268 jars
+.\gradlew.bat :bots:jar :pathtracer:jar --no-daemon
+
+# 3. Run formal invariants (8/8) + PBT & Rust FFI regression suite (18/18) + live Vulkan test
+python tools/verify_invariants.py
+python tools/pbt_suite.py
+.\gradlew.bat :pathtracer:runPtLiveTest --no-daemon
 ```
 
 ## Syncing Upstream ATM10 Updates
+
 ```bash
 git fetch upstream
 git merge upstream/main
 ```
 
 ## Credits & Upstream License
-- All upstream ATM10 configs, KubeJS scripts, datapacks, quests, and modpack curation belong to the **[All The Mods Team (AllTheMods/ATM-10)](https://github.com/AllTheMods/ATM-10)**. Third-party mod jars are never bundled in this repository and are downloaded directly from CurseForge by your launcher or server installer.
-- Custom modules (`pathtracer/`, `bots/`, `rust-core/`, `tools/`, `pack/server-optimized/`) are MIT licensed (see `LICENSE`).
+- All upstream ATM10 configs, KubeJS scripts, datapacks, quests, and modpack curation belong to the **[All The Mods Team (AllTheMods/ATM-10)](https://github.com/AllTheMods/ATM-10)**. Third-party mod jars are never bundled in this repository and are downloaded directly from CurseForge/Modrinth by the installer.
+- Custom modules (`pathtracer/`, `bots/`, `rust-core/`, `tools/`, `pack/server-optimized/`, `install.ps1`, `install.bat`) are MIT licensed (see `LICENSE`).
 - Contributions to `main` are accepted via pull request from forks only (see `CONTRIBUTING.md`).
