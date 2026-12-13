@@ -1,0 +1,145 @@
+package com.mrmcclean.moderntekkitpt.capture;
+
+import net.minecraft.client.Camera;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
+
+/**
+ * Computes dimension-accurate sky, fog, sun/moon direction, wetness, cloud altitude,
+ * and negative-Y section windowing (`yOrigin`) for ALL Minecraft 1.21.1 dimensions:
+ * Overworld (Y=-64..319), Nether, End, The Aether, The Twilight Forest, and custom modded worlds.
+ */
+public final class DimensionProfile121 {
+    private DimensionProfile121() {}
+
+    /**
+     * Computes a section-aligned vertical origin `yOrigin` so `worldY - yOrigin` stays inside `[0, 255]`
+     * even in 1.21.1 Overworld (`-64..319`, 384 blocks tall) without thrashing on every Y step.
+     */
+    public static int computeYOrigin(int cameraY, int minBuildY, int maxBuildY) {
+        int height = maxBuildY - minBuildY;
+        if (height <= 256) {
+            return minBuildY;
+        }
+        int desired = (cameraY - 128) & ~15; // snap to 16-block section boundary
+        int maxOrigin = (maxBuildY - 256) & ~15;
+        return Math.max(minBuildY, Math.min(maxOrigin, desired));
+    }
+
+    /**
+     * Populates the 52-float `paramsF` uniform block consumed by `vkpath.spv` / `vkpath_ser.spv`.
+     */
+    public static void fillCameraAndWorldParams(
+            ClientLevel level,
+            Camera camera,
+            float partialTick,
+            float fovDeg,
+            int yOrigin,
+            float[] f,
+            int[] iv,
+            int width,
+            int height,
+            int frame,
+            int lightCount
+    ) {
+        Vec3 pos = camera.getPosition();
+        double wy = pos.y - yOrigin;
+        int bx = (int) Math.floor(pos.x);
+        int by = (int) Math.floor(wy);
+        int bz = (int) Math.floor(pos.z);
+
+        Vector3f look = camera.getLookVector();
+        Vector3f left = camera.getLeftVector();
+        Vector3f up = camera.getUpVector();
+        // Right = -left
+        float rx = -left.x, ry = -left.y, rz = -left.z;
+
+        float tanHalfFov = (float) Math.tan(Math.toRadians(Math.max(30f, Math.min(120f, fovDeg)) * 0.5));
+
+        f[0] = (float) (pos.x - bx);
+        f[1] = (float) (wy - by);
+        f[2] = (float) (pos.z - bz);
+        f[3] = tanHalfFov;
+
+        f[4] = look.x; f[5] = look.y; f[6] = look.z; f[7] = 256.0f;
+        f[8] = rx;     f[9] = ry;     f[10] = rz;    f[11] = 112.0f;
+        f[12] = up.x;  f[13] = up.y;  f[14] = up.z;  f[15] = 256.0f;
+
+        String dim = level.dimension().location().toString();
+        float timeOfDay = level.getTimeOfDay(partialTick); // 0=noon, 0.25=sunset, 0.5=midnight, 0.75=sunrise
+        float sunAngle = (float) (timeOfDay * Math.PI * 2.0);
+        float sunY = (float) Math.cos(sunAngle);
+        float sunX = (float) Math.sin(sunAngle);
+        float sunZ = 0.25f;
+        float slen = (float) Math.sqrt(sunX * sunX + sunY * sunY + sunZ * sunZ) + 1e-6f;
+        sunX /= slen; sunY /= slen; sunZ /= slen;
+
+        float rain = level.getRainLevel(partialTick);
+        float daylight = Math.max(0f, Math.min(1f, sunY * 1.6f + 0.35f));
+        Vec3 sky = level.getSkyColor(pos, partialTick);
+        float sr = (float) sky.x, sg = (float) sky.y, sb = (float) sky.z;
+        float fr = sr * 0.85f + 0.12f, fg = sg * 0.85f + 0.12f, fb = sb * 0.85f + 0.14f;
+        float ambient = 0.05f;
+        float skyFill = 0.35f;
+        float cloudY = 192f - yOrigin;
+        float cloudStrength = 1.0f;
+        float lavaGlow = 1.0f;
+
+        if ("minecraft:the_nether".equals(dim) || level.dimensionType().hasCeiling()) {
+            sr = 0.28f; sg = 0.06f; sb = 0.05f;
+            fr = 0.32f; fg = 0.07f; fb = 0.05f;
+            daylight = 0.02f;
+            ambient = 0.18f;
+            skyFill = 0.05f;
+            cloudStrength = 0.0f;
+            lavaGlow = 1.85f;
+            sunX = 0f; sunY = -1f; sunZ = 0f;
+        } else if ("minecraft:the_end".equals(dim)) {
+            sr = 0.07f; sg = 0.04f; sb = 0.12f;
+            fr = 0.09f; fg = 0.05f; fb = 0.15f;
+            daylight = 0.08f;
+            ambient = 0.16f;
+            skyFill = 0.18f;
+            cloudStrength = 0.0f;
+            sunX = 0.3f; sunY = 0.9f; sunZ = 0.3f;
+        } else if (dim.contains("aether")) {
+            sr = 0.48f; sg = 0.74f; sb = 1.0f;
+            fr = 0.70f; fg = 0.86f; fb = 1.0f;
+            daylight = 1.0f;
+            ambient = 0.12f;
+            skyFill = 0.55f;
+            cloudY = 160f - yOrigin;
+            sunX = 0.45f; sunY = 0.82f; sunZ = 0.35f;
+        } else if (dim.contains("twilight")) {
+            sr = 0.12f; sg = 0.28f; sb = 0.34f;
+            fr = 0.16f; fg = 0.32f; fb = 0.36f;
+            daylight = 0.38f;
+            ambient = 0.14f;
+            skyFill = 0.40f;
+            sunX = 0.75f; sunY = 0.45f; sunZ = 0.48f;
+        }
+
+        f[16] = sr; f[17] = sg; f[18] = sb; f[19] = daylight;
+        f[20] = fr; f[21] = fg; f[22] = fb; f[23] = rain;
+        f[24] = 0f; f[25] = 0f; f[26] = 0f; f[27] = 0f;
+        f[28] = sunX; f[29] = sunY; f[30] = sunZ; f[31] = ambient;
+        f[32] = daylight < 0.15f ? 0.35f : 0f; f[33] = 0.12f; f[34] = 1.0f; f[35] = skyFill;
+        f[36] = 0f; f[37] = 0f; f[38] = 0.25f; f[39] = lavaGlow;
+        f[40] = (level.getGameTime() * 0.02f) % 256f; f[41] = cloudY; f[42] = cloudStrength; f[43] = 0f;
+        f[44] = (level.getGameTime() % 24000L) / 20.0f; f[45] = 0.25f; f[46] = rain; f[47] = 0f;
+
+        iv[0] = width;
+        iv[1] = height;
+        iv[2] = frame;
+        iv[3] = lightCount;
+        iv[4] = bx;
+        iv[5] = by;
+        iv[6] = bz;
+        iv[7] = 0;
+        iv[8] = frame & 1;
+        iv[9] = 1;  // water/metal reflections
+        iv[10] = 0;
+        iv[11] = 2; // bounces
+    }
+}

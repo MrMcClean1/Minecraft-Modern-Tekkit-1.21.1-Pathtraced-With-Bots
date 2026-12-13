@@ -1,0 +1,152 @@
+package com.mrmcclean.moderntekkitbots.client;
+
+import com.mrmcclean.moderntekkitbots.betasurvival.BetaSurvival;
+import com.mrmcclean.moderntekkitbots.net.PackActionPayload;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/**
+ * Full clickable Modern Tekkit Options GUI (accessible from Pause Menu, Options Menu, or tapping H).
+ * Exposes independent Beta Survival toggles, Timber, World Amounts presets, Bots, Museum, and Essentials.
+ */
+public final class PackOptionsScreen extends Screen {
+    private final Screen parent;
+    private Button btnNoHunger, btnNoSprint, btnCombat;
+    private boolean inWorld;
+
+    public PackOptionsScreen(Screen parent) {
+        super(Component.literal("ATM10 Path-Traced + Bots - Pack Options"));
+        this.parent = parent;
+    }
+
+    @Override
+    protected void init() {
+        this.inWorld = this.minecraft != null && this.minecraft.getConnection() != null;
+        int cx = this.width / 2;
+        int y = 34;
+        int w2 = 152;
+        int w4 = 74;
+        int gap = 6;
+        int left = cx - w2 - gap / 2;
+        int right = cx + gap / 2;
+
+        // Row 1: Independent Beta Survival Hunger & Sprint toggles
+        btnNoHunger = addAction(Button.builder(labelNoHunger(), b -> {
+            send("toggle_nohunger", "");
+            BetaSurvival.clientNoHunger = !BetaSurvival.clientNoHunger;
+            b.setMessage(labelNoHunger());
+        }).bounds(left, y, w2, 20).build());
+
+        btnNoSprint = addAction(Button.builder(labelNoSprint(), b -> {
+            send("toggle_nosprint", "");
+            BetaSurvival.clientNoSprint = !BetaSurvival.clientNoSprint;
+            b.setMessage(labelNoSprint());
+        }).bounds(right, y, w2, 20).build());
+        y += 24;
+
+        // Row 2: Beta Combat + Timber Mode cycle
+        btnCombat = addAction(Button.builder(labelCombat(), b -> {
+            send("toggle_betacombat", "");
+            BetaSurvival.clientBetaCombat = !BetaSurvival.clientBetaCombat;
+            b.setMessage(labelCombat());
+        }).bounds(left, y, w2, 20).build());
+
+        addAction(Button.builder(Component.literal("Cycle Timber Mode"), b -> send("cycle_timber", ""))
+                .bounds(right, y, w2, 20).build());
+        y += 28;
+
+        // Row 3: World Amounts Presets (4 buttons)
+        String[] presets = {"normal", "abundant", "scarce", "hardcore"};
+        String[] labels = {"World: Normal", "World: 2x", "World: 0.5x", "World: Hard"};
+        for (int i = 0; i < 4; i++) {
+            final String preset = presets[i];
+            addAction(Button.builder(Component.literal(labels[i]), b -> send("world_preset", preset))
+                    .bounds(left + i * (w4 + 4), y, w4, 20).build());
+        }
+        y += 28;
+
+        // Row 4: AI Companions (Rust FFM + Ollama)
+        addAction(Button.builder(Component.literal("Spawn Ada"), b -> { send("bot_spawn", "Ada"); onClose(); })
+                .bounds(left, y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Follow Me"), b -> { send("bot_follow", ""); onClose(); })
+                .bounds(left + (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Doctor"), b -> { send("bot_doctor", ""); onClose(); })
+                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Bot Status"), b -> { send("bot_status", ""); onClose(); })
+                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
+        y += 24;
+
+        // Row 5: Essentials
+        addAction(Button.builder(Component.literal("Set Home"), b -> { send("sethome", ""); onClose(); })
+                .bounds(left, y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Go Home"), b -> { send("home", ""); onClose(); })
+                .bounds(left + (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Go Spawn"), b -> { send("spawn", ""); onClose(); })
+                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Go Back"), b -> { send("back", ""); onClose(); })
+                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
+        y += 28;
+
+        // Row 6: Chapter 6 Goals & 6-Era History Museum
+        addAction(Button.builder(Component.literal("Chapter 6 Goals"), b -> { send("goals", ""); onClose(); })
+                .bounds(left, y, w2, 20).build());
+        addAction(Button.builder(Component.literal("Build 6-Era Museum"), b -> { send("museum_build", ""); onClose(); })
+                .bounds(right, y, w2, 20).build());
+        y += 30;
+
+        // Done
+        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
+                .bounds(cx - 75, Math.min(y, this.height - 28), 150, 20).build());
+    }
+
+    private Button addAction(Button btn) {
+        btn.active = this.inWorld;
+        return addRenderableWidget(btn);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (btnNoHunger != null) btnNoHunger.setMessage(labelNoHunger());
+        if (btnNoSprint != null) btnNoSprint.setMessage(labelNoSprint());
+        if (btnCombat != null) btnCombat.setMessage(labelCombat());
+    }
+
+    private static Component labelNoHunger() {
+        return Component.literal("Beta No-Hunger: " + (BetaSurvival.clientNoHunger ? "ON" : "OFF"));
+    }
+
+    private static Component labelNoSprint() {
+        return Component.literal("Beta No-Sprint: " + (BetaSurvival.clientNoSprint ? "ON" : "OFF"));
+    }
+
+    private static Component labelCombat() {
+        return Component.literal("Beta Combat: " + (BetaSurvival.clientBetaCombat ? "ON" : "OFF"));
+    }
+
+    private static void send(String action, String arg) {
+        if (Minecraft.getInstance().getConnection() == null) return;
+        PacketDistributor.sendToServer(new PackActionPayload(action, arg));
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        super.render(g, mouseX, mouseY, partialTick);
+        g.drawCenteredString(this.font, this.title, this.width / 2, 12, 0xFFFFFF);
+        String sub = this.inWorld
+                ? "Hold [H] in-game for Radial Wheel  |  Tap [H] for this menu  |  [F6] Path Tracer"
+                : "Join a world or server to use in-game pack controls  |  [H] Radial Wheel  |  [F6] Path Tracer";
+        g.drawCenteredString(this.font, Component.literal(sub), this.width / 2, 22, this.inWorld ? 0xA8D8FF : 0xFFCC66);
+    }
+
+    @Override
+    public void onClose() {
+        if (this.minecraft != null) {
+            this.minecraft.setScreen(parent);
+        }
+    }
+}

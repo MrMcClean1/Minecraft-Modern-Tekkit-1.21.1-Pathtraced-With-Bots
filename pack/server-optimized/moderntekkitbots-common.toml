@@ -1,0 +1,42 @@
+# ATM10 Path-Traced + Bots - Optimized Server Bot Configuration
+# To offload 100% of bot LLM RAM/VRAM to your RTX client PC:
+#   1. On your RTX client PC, start Ollama with OLLAMA_HOST=0.0.0.0:11434
+#   2. Set clientOffloadEnabled = true and clientOffloadUrl = "http://<CLIENT_PC_IP>:11434"
+#      (or run in-game: /bot offload http://<CLIENT_PC_IP>:11434 atm10-qwen:4b)
+
+[rust_core]
+useRustFfm = true
+
+[ollama]
+url = "http://127.0.0.1:11434"
+model = "atm10-qwen:4b"
+clientOffloadEnabled = false
+clientOffloadUrl = ""
+clientOffloadModel = "atm10-qwen:4b"
+clientOffloadTimeoutSeconds = 8
+useJsonSchema = true
+numCtx = 4096
+planIntervalSeconds = 45
+quietLogCooldownTicks = 1200
+
+[voice]
+voiceBridgeEnabled = false
+whisperCliPath = "moderntekkit-voice/whisper-cli.exe"
+whisperModelPath = "moderntekkit-voice/ggml-base.en.bin"
+
+[beta_survival]
+betaNoHungerDefault = false
+betaNoSprintDefault = false
+betaCombatDefault = false
+
+[pack_options]
+timberEnabled = true
+timberDefaultMode = "sneak"
+timberNeedsAxe = true
+deathChestEnabled = true
+heldLightEnabled = true
+worldOreMultiplier = 1.0
+worldMobMultiplier = 1.0
+worldLootMultiplier = 1.0
+essentialsEnabled = true
+factionsEnabled = false

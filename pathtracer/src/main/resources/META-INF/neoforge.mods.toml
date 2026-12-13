@@ -1,0 +1,28 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="moderntekkitpt"
+version="1.0.0"
+displayName="Modern Tekkit Path Tracer (Vulkan RT + FSR3)"
+authors="MrMcClean"
+description='''
+Path B Vulkan Hardware Ray Tracing + FSR3 renderer for Minecraft 1.21.1 NeoForge,
+backed by Rust FFM parallel greedy AABB/BVH chunk meshing (`pt-engine`), native LWJGL 3.3.3,
+and automatic Iris/Path A coexistence.
+'''
+
+[[dependencies.moderntekkitpt]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.moderntekkitpt]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="CLIENT"
