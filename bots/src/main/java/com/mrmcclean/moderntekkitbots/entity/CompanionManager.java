@@ -234,6 +234,26 @@ public final class CompanionManager {
                     broadcast(server, "<" + bot.name + "> " + diag);
                 }
             }
+            case "feed_machine" -> {
+                ServerPlayer player = server.getPlayerList().getPlayers().stream()
+                        .filter(p -> !(p instanceof FakePlayer))
+                        .findFirst().orElse(null);
+                if (player != null) {
+                    String res = feedLookedAtMachine(player, action.target());
+                    remember(bot.name, "machine", res, pos, 1.4f);
+                    broadcast(server, "<" + bot.name + "> " + res);
+                }
+            }
+            case "collect_machine" -> {
+                ServerPlayer player = server.getPlayerList().getPlayers().stream()
+                        .filter(p -> !(p instanceof FakePlayer))
+                        .findFirst().orElse(null);
+                if (player != null) {
+                    String res = collectLookedAtMachine(player);
+                    remember(bot.name, "machine", res, pos, 1.4f);
+                    broadcast(server, "<" + bot.name + "> " + res);
+                }
+            }
             case "mine" -> {
                 BlockPos targetPos = findNearbyMatchingBlock(level, pos, action.target(), 10);
                 if (targetPos != null) {
@@ -301,6 +321,48 @@ public final class CompanionManager {
             return MachineDoctor.inspect(player.serverLevel(), bhr.getBlockPos()).toChatLine();
         }
         return "Look directly at a modded machine within 8 blocks.";
+    }
+
+    public String feedLookedAtMachine(ServerPlayer player, String itemHint) {
+        HitResult hit = player.pick(8.0, 0.0f, false);
+        if (hit instanceof BlockHitResult bhr) {
+            return MachineDoctor.feedMachine(player.serverLevel(), bhr.getBlockPos(), player, itemHint);
+        }
+        return "Look directly at a modded machine within 8 blocks to feed it.";
+    }
+
+    public String collectLookedAtMachine(ServerPlayer player) {
+        HitResult hit = player.pick(8.0, 0.0f, false);
+        if (hit instanceof BlockHitResult bhr) {
+            return MachineDoctor.collectMachine(player.serverLevel(), bhr.getBlockPos(), player);
+        }
+        return "Look directly at a modded machine within 8 blocks to collect outputs.";
+    }
+
+    /** Routes a live Simple Voice Chat + Rust VAD + Whisper transcript directly into bot orders. */
+    public void handleVoiceTranscript(MinecraftServer server, UUID speakerId, String transcript) {
+        if (server == null || transcript == null || transcript.isBlank()) return;
+        server.execute(() -> {
+            ServerPlayer speaker = server.getPlayerList().getPlayer(speakerId);
+            if (speaker == null) return;
+            String clean = transcript.trim();
+            LOG.info("[VoiceChat -> Bots] <{}> {}", speaker.getName().getString(), clean);
+            broadcast(server, "[Voice] <" + speaker.getName().getString() + "> " + clean);
+            String low = clean.toLowerCase(Locale.ROOT);
+            for (BotState bot : bots.values()) {
+                if (low.contains(bot.name.toLowerCase(Locale.ROOT))) {
+                    runAutonomousPlan(server, bot, clean);
+                    return;
+                }
+            }
+            // If no specific bot name was spoken, route to the nearest active bot within 24 blocks
+            BotState nearest = bots.values().stream()
+                    .min(Comparator.comparingDouble(b -> b.player.distanceToSqr(speaker)))
+                    .orElse(null);
+            if (nearest != null && nearest.player.distanceToSqr(speaker) <= 24.0 * 24.0) {
+                runAutonomousPlan(server, nearest, clean);
+            }
+        });
     }
 
     public String solveRecipeRust(ServerPlayer holder, long emc, String targetItem, int count) {

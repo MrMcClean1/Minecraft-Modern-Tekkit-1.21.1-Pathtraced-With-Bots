@@ -56,7 +56,7 @@ public final class ModernTekkitPT {
     );
 
     private final VulkanHardwareTracer tracer = new VulkanHardwareTracer();
-    private final String autotestOut = System.getProperty("moderntekkitpt.autotest", "");
+    private final String autotestOut;
     private boolean autotestStartedWorld = false;
     private boolean autotestCaptured = false;
     private int autotestFrames = 0;
@@ -64,7 +64,9 @@ public final class ModernTekkitPT {
     public ModernTekkitPT(IEventBus modBus, ModContainer container) {
         org.lwjgl.system.Configuration.STACK_SIZE.set(512);
         container.registerConfig(ModConfig.Type.CLIENT, PtConfig.SPEC);
-        PtRustBridge.init(FMLPaths.GAMEDIR.get());
+        java.nio.file.Path gameDir = FMLPaths.GAMEDIR.get();
+        this.autotestOut = resolveAutotestOut(gameDir);
+        PtRustBridge.init(gameDir);
 
         modBus.addListener(this::onClientSetup);
         modBus.addListener(this::onRegisterKeys);
@@ -72,6 +74,20 @@ public final class ModernTekkitPT {
         NeoForge.EVENT_BUS.addListener(this::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
         NeoForge.EVENT_BUS.addListener(this::onLevelUnload);
+    }
+
+    private static String resolveAutotestOut(java.nio.file.Path gameDir) {
+        String prop = System.getProperty("moderntekkitpt.autotest", "");
+        if (!prop.isEmpty()) return prop;
+        try {
+            java.nio.file.Path trigger = gameDir.resolve("moderntekkitpt_autotest.txt");
+            if (java.nio.file.Files.isRegularFile(trigger)) {
+                String out = java.nio.file.Files.readString(trigger).trim();
+                java.nio.file.Files.deleteIfExists(trigger);
+                return out;
+            }
+        } catch (Throwable ignored) {}
+        return "";
     }
 
     private void onClientSetup(FMLClientSetupEvent event) {
@@ -94,8 +110,10 @@ public final class ModernTekkitPT {
                 mc.player.displayClientMessage(Component.literal("[ModernTekkitPT] " + tracer.summary()), true);
             }
         }
-        if (!autotestOut.isEmpty() && !autotestStartedWorld
-                && (mc.screen instanceof TitleScreen || mc.screen instanceof AccessibilityOnboardingScreen)) {
+        if (!autotestOut.isEmpty() && !autotestStartedWorld && mc.level == null && mc.screen != null
+                && (mc.screen instanceof TitleScreen
+                    || mc.screen instanceof AccessibilityOnboardingScreen
+                    || mc.screen.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT).contains("title"))) {
             autotestStartedWorld = true;
             String worldName = "pt_autotest_" + (System.currentTimeMillis() % 100000);
             LOG.info("[ModernTekkitPT-Autotest] Launching real 1.21.1 world '{}' for live in-game RT verification...", worldName);

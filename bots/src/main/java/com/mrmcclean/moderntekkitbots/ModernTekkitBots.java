@@ -44,8 +44,18 @@ public final class ModernTekkitBots {
     public static final String MOD_ID = "moderntekkitbots";
     private static final Logger LOG = LoggerFactory.getLogger("ModernTekkitBots");
 
+    private static volatile net.minecraft.server.MinecraftServer activeServer;
+    private static volatile com.mrmcclean.moderntekkitbots.voice.VoiceChatBridge activeVoiceBridge;
+
     private final CompanionManager manager;
     private int goalCheckTick = 0;
+
+    public static void onVoicePcm48k(java.util.UUID playerId, short[] pcm48k) {
+        var vb = activeVoiceBridge;
+        if (vb != null) {
+            vb.onPlayerPcm48k(playerId, pcm48k);
+        }
+    }
 
     public ModernTekkitBots(IEventBus modBus, ModContainer container) {
         container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC);
@@ -170,12 +180,24 @@ public final class ModernTekkitBots {
     }
 
     private void onServerStarted(ServerStartedEvent event) {
+        activeServer = event.getServer();
         BetaSurvival.applyConfigDefaults(event.getServer());
         WorldAmounts.loadFromConfig();
         manager.onServerStarted(event.getServer());
+        activeVoiceBridge = new com.mrmcclean.moderntekkitbots.voice.VoiceChatBridge(
+                FMLPaths.GAMEDIR.get(),
+                (uuid, transcript) -> manager.handleVoiceTranscript(activeServer, uuid, transcript)
+        );
+        LOG.info("VoiceChatBridge initialized (voicechatLoaded={}, enabled={})",
+                activeVoiceBridge.isSimpleVoiceChatPresent(), BotConfig.VOICE_BRIDGE_ENABLED.get());
     }
 
     private void onServerStopping(ServerStoppingEvent event) {
+        if (activeVoiceBridge != null) {
+            activeVoiceBridge.shutdown();
+            activeVoiceBridge = null;
+        }
+        activeServer = null;
         manager.onServerStopping();
     }
 
@@ -236,6 +258,23 @@ public final class ModernTekkitBots {
                 .then(Commands.literal("doctor").executes(ctx -> {
                     ServerPlayer p = ctx.getSource().getPlayerOrException();
                     ctx.getSource().sendSuccess(() -> Component.literal("[MachineDoctor] " + manager.diagnoseLookedAtMachine(p)), false);
+                    return 1;
+                }))
+                .then(Commands.literal("feed")
+                        .executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            ctx.getSource().sendSuccess(() -> Component.literal("[MachineFeed] " + manager.feedLookedAtMachine(p, "")), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("item", StringArgumentType.string()).executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            String item = StringArgumentType.getString(ctx, "item");
+                            ctx.getSource().sendSuccess(() -> Component.literal("[MachineFeed] " + manager.feedLookedAtMachine(p, item)), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("collect").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal("[MachineCollect] " + manager.collectLookedAtMachine(p)), false);
                     return 1;
                 }))
                 .then(Commands.literal("plan")

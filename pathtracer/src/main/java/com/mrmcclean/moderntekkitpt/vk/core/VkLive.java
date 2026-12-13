@@ -151,7 +151,7 @@ public final class VkLive extends VkBase {
         if (!caps.GL_EXT_memory_object || !(windows ? caps.GL_EXT_memory_object_win32 : caps.GL_EXT_memory_object_fd))
             throw new IllegalStateException("OpenGL can't share memory with Vulkan (GL_EXT_memory_object missing)");
         byte[] uuid = null;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             if (GL11C.glGetInteger(EXTMemoryObject.GL_NUM_DEVICE_UUIDS_EXT) > 0) {
                 ByteBuffer u = stack.malloc(EXTMemoryObject.GL_UUID_SIZE_EXT);
                 EXTMemoryObject.glGetUnsignedBytei_vEXT(EXTMemoryObject.GL_DEVICE_UUID_EXT, 0, u);
@@ -174,7 +174,7 @@ public final class VkLive extends VkBase {
         if (keepDevice()) opt.add(EXT_SWAPCHAIN); // VkPresent (Frame Generation)
         optionalExtensions = opt.toArray(new String[0]);
         createDevice(uuid, windows ? KHRExternalMemoryWin32.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME : KHRExternalMemoryFd.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkPhysicalDeviceAccelerationStructurePropertiesKHR props = VkPhysicalDeviceAccelerationStructurePropertiesKHR.calloc(stack).sType$Default();
             vkGetPhysicalDeviceProperties2(physical, VkPhysicalDeviceProperties2.calloc(stack).sType$Default().pNext(props.address()));
             scratchAlignment = Math.max(1, props.minAccelerationStructureScratchOffsetAlignment());
@@ -210,7 +210,7 @@ public final class VkLive extends VkBase {
         for (int i = 0; i < OUTPUTS; i++) {
             outImage[i] = image(width, height, FORMATS[i], VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, handleType);
             outView[i] = imageView(outImage[i], FORMATS[i]);
-            try (MemoryStack stack = MemoryStack.stackPush()) {
+            try (MemoryStack stack = vkStackPush()) {
                 glMem[i] = EXTMemoryObject.glCreateMemoryObjectsEXT();
                 EXTMemoryObject.glMemoryObjectParameterivEXT(glMem[i], EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, stack.ints(GL11C.GL_TRUE));
                 if (windows) {
@@ -254,7 +254,7 @@ public final class VkLive extends VkBase {
         pbrNImage = pn.length == aw * ah ? sampledImage(aw, ah, pn) : sampledImage(1, 1, pn);
         pbrNView = imageView(pbrNImage);
 
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateSampler(device, VkSamplerCreateInfo.calloc(stack).sType$Default().magFilter(VK_FILTER_NEAREST).minFilter(VK_FILTER_NEAREST)
                     .addressModeU(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).addressModeV(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
@@ -289,7 +289,7 @@ public final class VkLive extends VkBase {
         mobGeo = fastHostBuffer(vBytes + iBytes + nBytes + 16, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
                 | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         mobGeoAddr = address(mobGeo[0]);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkAccelerationStructureBuildGeometryInfoKHR info = mobInfo(stack, (int) quads * 2);
             VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
             vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, stack.ints((int) quads * 2), sizes);
@@ -330,7 +330,7 @@ public final class VkLive extends VkBase {
     }
 
     private void skinBarrier(VkCommandBuffer cb, int from, int to) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkImageMemoryBarrier.Buffer b = VkImageMemoryBarrier.calloc(1, stack);
             b.get(0).sType$Default().oldLayout(from).newLayout(to).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT)
                     .dstAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT)
@@ -396,7 +396,7 @@ public final class VkLive extends VkBase {
         }
         unmap(staging);
         int n = layers;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkCommandBuffer cb = beginOneShot();
             skinBarrier(cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
@@ -469,7 +469,7 @@ public final class VkLive extends VkBase {
         ByteBuffer px = MemoryUtil.memByteBuffer(map(staging), w * h * 4);
         for (int c : argb) px.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) (c >>> 24));
         unmap(staging);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkCommandBuffer cb = beginOneShot();
             imageBarrier(cb, img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -485,7 +485,7 @@ public final class VkLive extends VkBase {
     }
 
     private void createTlas() {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkAccelerationStructureBuildGeometryInfoKHR info = tlasInfo(stack);
             VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
             vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, stack.ints(INSTANCES + 1), sizes);
@@ -512,7 +512,7 @@ public final class VkLive extends VkBase {
     }
 
     private void createPipeline() throws Exception {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             int[] types = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -774,7 +774,7 @@ public final class VkLive extends VkBase {
         int[] groupQuads = new int[groups.length];
         for (int k = 0; k < groups.length; k++) { groupQuads[k] = groups[k].quads; quads += groups[k].quads; }
         if (quads == 0) return null;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             long vBytes = quads * 48L, iBytes = quads * 24L, nBytes = (long) quads * 2 * ChunkMesher.INTS_PER_TRI * 4;
             long iOff = vBytes, nOff = (vBytes + iBytes + 15) / 16 * 16;
             long[] geo = chunkMem().buffer(nOff + nBytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
@@ -825,7 +825,7 @@ public final class VkLive extends VkBase {
     /** Game thread: records the part's tree build into this frame's commands. Returns the slot entry, or null. */
     private long[] recordPart(Part p) {
         if (p == null) return null;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             int nGeo = 0;
             for (int gq : p.groupQuads) if (gq > 0) nGeo++;
             VkAccelerationStructureGeometryKHR.Buffer gb = VkAccelerationStructureGeometryKHR.calloc(nGeo, stack);
@@ -963,7 +963,7 @@ public final class VkLive extends VkBase {
         long w1 = System.nanoTime();
         out.put("waitMs", (w1 - w0) / 1e6);
         step(0, w0, w1);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             // new and changed chunks: their trees are built at the start of this frame's own commands (no CPU wait)
             VkCommandBuffer cb = beginOneShot();
             vkCmdResetQueryPool(cb, queries, 0, 4);
@@ -1113,7 +1113,7 @@ public final class VkLive extends VkBase {
 
     private void createSemaphores() {
         int ht = windows ? VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT : VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             long[] vk = new long[2];
             int[] gl = new int[2];
             for (int k = 0; k < 2; k++) {
@@ -1147,7 +1147,7 @@ public final class VkLive extends VkBase {
     /** Waits for the frame in flight (if any), reads its GPU time and frees its command buffer. */
     private void waitFrame() {
         if (frameCb == null) return;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             check(vkWaitForFences(device, stack.longs(frameFence), true, 60_000_000_000L), "frame wait");
             vkResetFences(device, stack.longs(frameFence));
         }
@@ -1157,7 +1157,7 @@ public final class VkLive extends VkBase {
     }
 
     private void readTimes() {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             LongBuffer ts = stack.mallocLong(3);
             check(vkGetQueryPoolResults(device, queries, 0, 3, ts, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "timestamps");
             out.put("tlasMs", (ts.get(1) - ts.get(0)) * nsPerTick / 1e6);
@@ -1207,7 +1207,7 @@ public final class VkLive extends VkBase {
     }
 
     private void createSerPipeline() throws Exception {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             ByteBuffer spv = loadSpv("/assets/moderntekkitpt/shaders/vk/vkpath_ser.spv");
             try {
@@ -1378,7 +1378,7 @@ public final class VkLive extends VkBase {
         MemoryUtil.memIntBuffer(ptr + idxOff, tris).put(index);
         p.ommDataAddr = base; p.ommTriAddr = base + triOff; p.ommIndexAddr = base + idxOff;
         p.ommEntries = entries; p.ommUsed = used;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkMicromapBuildInfoEXT info = ommInfo(stack, p);
             VkMicromapBuildSizesInfoEXT sizes = VkMicromapBuildSizesInfoEXT.calloc(stack).sType$Default();
             EXTOpacityMicromap.vkGetMicromapBuildSizesEXT(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, sizes);
@@ -1413,7 +1413,7 @@ public final class VkLive extends VkBase {
     private long scratchAlignment;
 
     private void recordOmm(VkCommandBuffer cb, Part p) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             VkMicromapBuildInfoEXT.Buffer info = VkMicromapBuildInfoEXT.calloc(1, stack);
             info.put(0, ommInfo(stack, p));
             info.get(0).dstMicromap(p.micromap)
@@ -1446,7 +1446,7 @@ public final class VkLive extends VkBase {
 
     private void waitDlss() {
         if (dlssCb == null) return;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             check(vkWaitForFences(device, stack.longs(dlssFence), true, 10_000_000_000L), "DLSS wait");
             vkResetFences(device, stack.longs(dlssFence));
         }
@@ -1463,7 +1463,7 @@ public final class VkLive extends VkBase {
         long view = imageView(img, vkFormat);
         int tex, glm;
         int prevTex = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try (MemoryStack stack = vkStackPush()) {
             glm = EXTMemoryObject.glCreateMemoryObjectsEXT();
             EXTMemoryObject.glMemoryObjectParameterivEXT(glm, EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, stack.ints(GL11C.GL_TRUE));
             if (windows) {
@@ -1567,7 +1567,7 @@ public final class VkLive extends VkBase {
                 reset = true;
             }
             if (dlssFence == 0) {
-                try (MemoryStack stack = MemoryStack.stackPush()) {
+                try (MemoryStack stack = vkStackPush()) {
                     LongBuffer lp = stack.mallocLong(1);
                     check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, lp), "DLSS fence");
                     dlssFence = lp.get(0);
@@ -1576,7 +1576,7 @@ public final class VkLive extends VkBase {
             for (int i = 0; i < src.length; i++)
                 GL43C.glCopyImageSubData(src[i], GL11C.GL_TEXTURE_2D, 0, 0, 0, 0, (int) imgs[i][7], GL11C.GL_TEXTURE_2D, 0, 0, 0, 0, rw, rh, 1);
             VkCommandBuffer cb = beginOneShot();
-            try (MemoryStack stack = MemoryStack.stackPush()) {
+            try (MemoryStack stack = vkStackPush()) {
                 VkMemoryBarrier.Buffer all = VkMemoryBarrier.calloc(1, stack);
                 all.get(0).sType$Default().srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT).dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
                 vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, all, null, null);

@@ -35,6 +35,7 @@ public final class GlCompositePass {
             uniform sampler2D uExtra;
             uniform sampler2D uDepth;
             uniform vec2 uTexel;
+            uniform float uDhPassthrough;
             out vec4 fragColor;
 
             vec3 aces(vec3 x) {
@@ -46,6 +47,10 @@ public final class GlCompositePass {
                 float d0 = texture(uDepth, vUv).r;
                 vec3 sky = texture(uSky, vUv).rgb;
                 if (d0 < 0.0 || d0 >= 500.0) {
+                    if (uDhPassthrough > 0.5) {
+                        // Let Distant Horizons LOD terrain rendered underneath show cleanly beyond RT chunk range!
+                        discard;
+                    }
                     vec3 mappedSky = pow(aces(max(vec3(0.0), sky) * 1.15), vec3(1.0 / 2.2));
                     fragColor = vec4(mappedSky, 1.0);
                     return;
@@ -79,8 +84,22 @@ public final class GlCompositePass {
 
     private int program = 0;
     private int vao = 0;
-    private int uLight, uSky, uAlbedo, uExtra, uDepth, uTexel;
+    private int uLight, uSky, uAlbedo, uExtra, uDepth, uTexel, uDhPassthrough;
     private final int[] prevTex = new int[5];
+    private final int[] prevViewport = new int[4];
+    private Boolean dhLoaded = null;
+
+    private boolean isDistantHorizonsLoaded() {
+        if (dhLoaded == null) {
+            try {
+                dhLoaded = net.neoforged.fml.ModList.get() != null
+                        && net.neoforged.fml.ModList.get().isLoaded("distanthorizons");
+            } catch (Throwable ignored) {
+                dhLoaded = false;
+            }
+        }
+        return dhLoaded;
+    }
 
     public boolean init() {
         if (program != 0) return true;
@@ -105,6 +124,7 @@ public final class GlCompositePass {
         uExtra = GL20C.glGetUniformLocation(program, "uExtra");
         uDepth = GL20C.glGetUniformLocation(program, "uDepth");
         uTexel = GL20C.glGetUniformLocation(program, "uTexel");
+        uDhPassthrough = GL20C.glGetUniformLocation(program, "uDhPassthrough");
         return true;
     }
 
@@ -118,7 +138,9 @@ public final class GlCompositePass {
         boolean depthWas = GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST);
         boolean blendWas = GL11C.glIsEnabled(GL11C.GL_BLEND);
         boolean cullWas = GL11C.glIsEnabled(GL11C.GL_CULL_FACE);
+        boolean scissorWas = GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST);
         boolean depthMaskWas = GL11C.glGetBoolean(GL11C.GL_DEPTH_WRITEMASK);
+        GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, prevViewport);
 
         for (int i = 0; i < 5; i++) {
             GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + i);
@@ -128,7 +150,9 @@ public final class GlCompositePass {
         GL11C.glDisable(GL11C.GL_DEPTH_TEST);
         GL11C.glDisable(GL11C.GL_BLEND);
         GL11C.glDisable(GL11C.GL_CULL_FACE);
+        GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
         GL11C.glDepthMask(false);
+        GL11C.glColorMask(true, true, true, true);
         GL11C.glViewport(0, 0, viewportW, viewportH);
 
         GL20C.glUseProgram(program);
@@ -138,6 +162,7 @@ public final class GlCompositePass {
         bindTex(3, glTex[3], uExtra, GL11C.GL_LINEAR);
         bindTex(4, glTex[5], uDepth, GL11C.GL_NEAREST);
         GL20C.glUniform2f(uTexel, 1.0f / Math.max(1, viewportW), 1.0f / Math.max(1, viewportH));
+        GL20C.glUniform1f(uDhPassthrough, isDistantHorizonsLoaded() ? 1.0f : 0.0f);
 
         GL30C.glBindVertexArray(vao);
         GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
@@ -149,7 +174,9 @@ public final class GlCompositePass {
         GL30C.glBindVertexArray(prevVao);
         GL20C.glUseProgram(prevProg);
         GL13C.glActiveTexture(prevActive);
+        GL11C.glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
         GL11C.glDepthMask(depthMaskWas);
+        if (scissorWas) GL11C.glEnable(GL11C.GL_SCISSOR_TEST);
         if (cullWas) GL11C.glEnable(GL11C.GL_CULL_FACE);
         if (depthWas) GL11C.glEnable(GL11C.GL_DEPTH_TEST);
         if (blendWas) GL11C.glEnable(GL11C.GL_BLEND);

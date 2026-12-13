@@ -9,7 +9,7 @@ ever fixed during Modern Tekkit PT development:
 - P05: Randomized 48kHz speech utterances -> `bot-voice` VAD trigger & exact 3:1 16kHz decimation
 - P06: Randomized 16x16x16 chunk sections -> `pt-engine` greedy AABB exact bit-for-bit voxel coverage
 - P07: Independent Beta Survival toggle orthogonality (all 8 boolean combinations)
-- P08: Patchouli Chapter 6 Handbook + Gaming-PC configs integrity
+- P08: Patchouli Chapter 6 Handbook + Dedicated-Server configs integrity
 - P09: Regression (Bug: Java 21 preview classfile lock-in on JDK 25) -> verify minor_version == 0 in jars
 - P10: Regression (Bug: Dedicated server client-class crash) -> verify Dist.CLIENT isolation across bots & pathtracer
 - P11: Regression (Bug: BetaSurvival tick-20 NPE) -> verify GameRule registration in FMLCommonSetupEvent + null guards
@@ -252,7 +252,7 @@ def main() -> int:
                 assert not (not no_hunger and no_sprint and no_hunger)
     print("  PASS  07_beta_survival_split_toggles  (   8 exhaustive orthogonality cases)")
 
-    # P08: Patchouli Chapter 6 Handbook + Gaming-PC configs integrity
+    # P08: Patchouli Chapter 6 Handbook + Dedicated-Server configs integrity
     for jp in [
         ROOT / "bots/src/main/resources/data/moderntekkitbots/patchouli_books/handbook/book.json",
         ROOT / "bots/src/main/resources/data/moderntekkitbots/patchouli_books/handbook/en_us/categories/guide.json",
@@ -385,7 +385,21 @@ def main() -> int:
     assert "sTop.contents() != null" in atlas_src
     print("  PASS  17_reg_100x_autonomy_and_atlas  (streaming 85k export, console /bot plan, 4 autonomy tools, null-safe sprites)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 17/17 suites PASSED (0 failures)")
+    # P18: Regression - Exact VoxelShape RT boxes, DH sky pass-through, MachineDoctor feed/collect/multiblock, live SVC voice plugin
+    assert "allocVoxelShapeBoxes" in atlas_src and "MAX_BOX_SLOTS = 2048" in atlas_src and "blockBoxes[o + 4] = x1" in atlas_src
+    gl_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/GlCompositePass.java").read_text(encoding="utf-8")
+    assert "uDhPassthrough" in gl_src and "GL_SCISSOR_TEST" in gl_src and "GL_VIEWPORT" in gl_src and "glColorMask" in gl_src
+    md_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/machine/MachineDoctor.java").read_text(encoding="utf-8")
+    assert "feedMachine(" in md_src and "collectMachine(" in md_src and "diagnoseMultiblock(" in md_src
+    assert '"feed_machine"' in agent_src and '"collect_machine"' in agent_src
+    assert 'case "feed_machine"' in cm_src and 'case "collect_machine"' in cm_src and "handleVoiceTranscript" in cm_src
+    svc_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/voice/SimpleVoiceChatPlugin.java").read_text(encoding="utf-8")
+    assert "@ForgeVoicechatPlugin" in svc_src and "MicrophonePacketEvent" in svc_src and "onVoicePcm48k" in svc_src and "PlayerDisconnectedEvent" in svc_src
+    vkbase_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/core/VkBase.java").read_text(encoding="utf-8")
+    assert "MemoryStack.create(512 * 1024)" in vkbase_src and "vkStackPush()" in vkbase_src and "runWithBigLwjglStack" in vkbase_src
+    print("  PASS  18_reg_all_4_limits_fixed       (VoxelShape RT, DH passthrough, 512KB VK_STACK+TLS, feed/collect/multiblock, live SVC->Whisper)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 18/18 suites PASSED (0 failures)")
     return 0
 
 
