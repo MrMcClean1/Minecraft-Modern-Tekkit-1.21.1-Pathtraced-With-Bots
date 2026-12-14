@@ -1,7 +1,6 @@
 package com.mrmcclean.moderntekkitpt;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import com.mrmcclean.moderntekkitpt.ffi.PtRustBridge;
 import com.mrmcclean.moderntekkitpt.gui.PathTracerOptionsScreen121;
 import com.mrmcclean.moderntekkitpt.vk.VulkanHardwareTracer;
 import net.minecraft.client.KeyMapping;
@@ -91,7 +90,6 @@ public final class ModernTekkitPT {
         container.registerConfig(ModConfig.Type.CLIENT, PtConfig.SPEC);
         java.nio.file.Path gameDir = FMLPaths.GAMEDIR.get();
         this.autotestOut = resolveAutotestOut(gameDir);
-        PtRustBridge.init(gameDir);
 
         modBus.addListener(this::onClientSetup);
         modBus.addListener(this::onRegisterKeys);

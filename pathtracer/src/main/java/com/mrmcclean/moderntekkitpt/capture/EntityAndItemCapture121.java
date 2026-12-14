@@ -16,6 +16,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.entity.LivingEntity;
@@ -30,6 +31,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -39,6 +41,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.io.InputStream;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -67,6 +70,41 @@ public final class EntityAndItemCapture121 {
     private final float[] skinVScale = new float[MAX_SKIN_LAYERS];
     private final Map<ResourceLocation, Integer> entitySkinMap = new HashMap<>(128);
     private final Map<Item, Integer> itemSkinMap = new HashMap<>(128);
+    private static final int ENT_SKIP = 1, ENT_HUMANOID = 2, ENT_CREEPER = 4, ENT_SPIDER = 8,
+            ENT_QUADRUPED = 16, ENT_SHEEP = 32, ENT_COW = 64, ENT_EMISSIVE = 128, ENT_PROJ_LIT = 256;
+    private record EntityMeta(int flags, float r, float g, float b) {}
+    private static final Map<EntityType<?>, EntityMeta> ENTITY_META_CACHE = new IdentityHashMap<>(256);
+    private static final Map<Block, Integer> MACHINE_LIGHT_CACHE = new IdentityHashMap<>(256);
+    private static final Map<Item, Integer> ITEM_EMISSION_CACHE = new IdentityHashMap<>(256);
+
+    private static EntityMeta metaFor(EntityType<?> type) {
+        EntityMeta m = ENTITY_META_CACHE.get(type);
+        if (m != null) return m;
+        String p = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath().toLowerCase(Locale.ROOT);
+        int f = 0;
+        if (p.contains("vengeance_spirit") || p.contains("dummy") || p.contains("seat") || p.contains("marker")) f |= ENT_SKIP;
+        if (p.contains("player") || p.contains("zombie") || p.contains("skeleton") || p.contains("villager")
+                || p.contains("piglin") || p.contains("pillager") || p.contains("enderman") || p.contains("witch")
+                || p.contains("drowned") || p.contains("husk") || p.contains("stray") || p.contains("bot")) f |= ENT_HUMANOID;
+        if (p.contains("creeper")) f |= ENT_CREEPER;
+        if (p.contains("spider")) f |= ENT_SPIDER;
+        if (p.contains("sheep")) f |= ENT_QUADRUPED | ENT_SHEEP;
+        else if (p.contains("cow")) f |= ENT_QUADRUPED | ENT_COW;
+        else if (p.contains("pig") || p.contains("wolf") || p.contains("fox") || p.contains("horse") || p.contains("goat") || p.contains("deer")) f |= ENT_QUADRUPED;
+        if (p.contains("blaze") || p.contains("magma") || p.contains("glow")) f |= ENT_EMISSIVE;
+        if (p.contains("fire") || p.contains("spell") || p.contains("bolt")) f |= ENT_PROJ_LIT;
+        float r = 0.72f, g = 0.62f, b = 0.48f;
+        if (p.contains("creeper")) { r = 0.24f; g = 0.72f; b = 0.24f; }
+        else if (p.contains("zombie")) { r = 0.28f; g = 0.52f; b = 0.26f; }
+        else if (p.contains("skeleton")) { r = 0.82f; g = 0.82f; b = 0.78f; }
+        else if (p.contains("pig")) { r = 0.94f; g = 0.64f; b = 0.68f; }
+        else if (p.contains("cow")) { r = 0.42f; g = 0.30f; b = 0.22f; }
+        else if (p.contains("sheep")) { r = 0.93f; g = 0.93f; b = 0.90f; }
+        m = new EntityMeta(f, r, g, b);
+        ENTITY_META_CACHE.put(type, m);
+        return m;
+    }
+
     private int skinCount = 0;
     private boolean skinsDirty = false;
 
@@ -144,8 +182,7 @@ public final class EntityAndItemCapture121 {
                     float r = 0.85f, g = 0.72f, b = 0.48f;
                     addBox((float) ex, (float) ey + 0.12f, (float) ez, 0.08f, 0.08f, 0.24f,
                             (float) Math.toRadians(e.getYRot()), r, g, b, -1f, entIndex++);
-                    String ep = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
-                    if (e.isOnFire() || ep.contains("fire") || ep.contains("spell") || ep.contains("bolt")) {
+                    if (e.isOnFire() || (metaFor(e.getType()).flags & ENT_PROJ_LIT) != 0) {
                         addLight((float) ex, (float) ey + 0.18f, (float) ez, 13.0f);
                     }
                 } else {
@@ -185,11 +222,7 @@ public final class EntityAndItemCapture121 {
     public static boolean shouldSkipEntity(Entity e) {
         if (e == null || !e.isAlive() || e.isRemoved() || e.isInvisible() || e.isSpectator()) return true;
         if (e instanceof Display || e instanceof Marker || e instanceof AreaEffectCloud || e instanceof Interaction) return true;
-        String path = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().toLowerCase(Locale.ROOT);
-        if (path.contains("vengeance_spirit") || path.contains("dummy") || path.contains("seat") || path.contains("marker")) {
-            return true;
-        }
-        return false;
+        return (metaFor(e.getType()).flags & ENT_SKIP) != 0;
     }
 
     private int resolveEntitySkin(Entity e) {
@@ -311,27 +344,19 @@ public final class EntityAndItemCapture121 {
         float headYaw = (float) Math.toRadians(mob.yHeadRotO + (mob.yHeadRot - mob.yHeadRotO) * partialTick);
         float swing = (float) Math.sin(mob.walkAnimation.position(partialTick) * 0.6662f) * mob.walkAnimation.speed(partialTick) * 0.35f;
 
-        String path = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath().toLowerCase(Locale.ROOT);
+        EntityMeta meta = metaFor(mob.getType());
+        int flags = meta.flags;
         int skin = resolveEntitySkin(mob);
         float vScale = skin >= 0 ? skinVScale[skin] : 1.0f;
 
         float r = 1f, g = 1f, b = 1f;
         if (skin < 0) {
             if (mob instanceof Player) { r = 0.25f; g = 0.55f; b = 0.88f; }
-            else if (path.contains("creeper")) { r = 0.24f; g = 0.72f; b = 0.24f; }
-            else if (path.contains("zombie")) { r = 0.28f; g = 0.52f; b = 0.26f; }
-            else if (path.contains("skeleton")) { r = 0.82f; g = 0.82f; b = 0.78f; }
-            else if (path.contains("pig")) { r = 0.94f; g = 0.64f; b = 0.68f; }
-            else if (path.contains("cow")) { r = 0.42f; g = 0.30f; b = 0.22f; }
-            else if (path.contains("sheep")) { r = 0.93f; g = 0.93f; b = 0.90f; }
-            else if (mob instanceof Enemy) { r = 0.68f; g = 0.20f; b = 0.22f; }
-            else { r = 0.72f; g = 0.62f; b = 0.48f; }
+            else if (mob instanceof Enemy && (flags & (ENT_CREEPER | ENT_HUMANOID)) == 0) { r = 0.68f; g = 0.20f; b = 0.22f; }
+            else { r = meta.r; g = meta.g; b = meta.b; }
         }
 
-        boolean isHumanoid = mob instanceof Player || path.contains("zombie") || path.contains("skeleton")
-                || path.contains("villager") || path.contains("piglin") || path.contains("pillager")
-                || path.contains("enderman") || path.contains("witch") || path.contains("drowned")
-                || path.contains("husk") || path.contains("stray") || path.contains("bot");
+        boolean isHumanoid = mob instanceof Player || (flags & ENT_HUMANOID) != 0;
 
         float cosY = (float) Math.cos(bodyYaw);
         float sinY = (float) Math.sin(bodyYaw);
@@ -360,7 +385,7 @@ public final class EntityAndItemCapture121 {
             addTexturedBox((float) x, (float) y + 1.74f * scale, (float) z,
                     0.25f * scale, 0.25f * scale, 0.25f * scale, headYaw, r, g, b, skin,
                     0f, 0f, vScale, 8, 8, 8, entId);
-        } else if (mob instanceof Creeper || path.contains("creeper")) {
+        } else if (mob instanceof Creeper || (flags & ENT_CREEPER) != 0) {
             // 4 short legs + tall torso + head
             addLocalBox(x, y, z, -0.12f, 0.19f, 0.22f + swing * 0.15f, cosY, sinY, 0.12f, 0.19f, 0.12f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 6, 4, entId);
             addLocalBox(x, y, z, 0.12f, 0.19f, 0.22f - swing * 0.15f, cosY, sinY, 0.12f, 0.19f, 0.12f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 6, 4, entId);
@@ -368,12 +393,11 @@ public final class EntityAndItemCapture121 {
             addLocalBox(x, y, z, 0.12f, 0.19f, -0.22f + swing * 0.15f, cosY, sinY, 0.12f, 0.19f, 0.12f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 6, 4, entId);
             addTexturedBox((float) x, (float) y + 0.75f, (float) z, 0.25f, 0.37f, 0.125f, bodyYaw, r, g, b, skin, 16f, 16f, vScale, 8, 12, 4, entId);
             addTexturedBox((float) x, (float) y + 1.37f, (float) z, 0.25f, 0.25f, 0.25f, headYaw, r, g, b, skin, 0f, 0f, vScale, 8, 8, 8, entId);
-        } else if (mob instanceof Spider || path.contains("spider")) {
+        } else if (mob instanceof Spider || (flags & ENT_SPIDER) != 0) {
             addLocalBox(x, y, z, 0f, 0.42f, 0.56f, cosY, sinY, 0.25f, 0.25f, 0.25f, bodyYaw, r, g, b, skin, 32f, 4f, vScale, 8, 8, 8, entId);
             addLocalBox(x, y, z, 0f, 0.42f, 0f, cosY, sinY, 0.19f, 0.19f, 0.19f, bodyYaw, r, g, b, skin, 0f, 0f, vScale, 6, 6, 6, entId);
             addLocalBox(x, y, z, 0f, 0.44f, -0.56f, cosY, sinY, 0.32f, 0.25f, 0.38f, bodyYaw, r, g, b, skin, 0f, 12f, vScale, 10, 8, 12, entId);
-        } else if (path.contains("cow") || path.contains("pig") || path.contains("sheep") || path.contains("wolf")
-                || path.contains("fox") || path.contains("horse") || path.contains("goat") || path.contains("deer")) {
+        } else if ((flags & ENT_QUADRUPED) != 0) {
             AABB bb = mob.getBoundingBox();
             float bw = (float) Math.max(0.45, Math.min(1.6, bb.maxX - bb.minX));
             float bh = (float) Math.max(0.55, Math.min(2.0, bb.maxY - bb.minY));
@@ -381,7 +405,7 @@ public final class EntityAndItemCapture121 {
             float bodyHalfY = bh * 0.24f;
             // Overlap legs slightly into belly (no floating gap between legs and torso!)
             float bodyY = legH + bodyHalfY - 0.04f;
-            boolean isSheep = path.contains("sheep");
+            boolean isSheep = (flags & ENT_SHEEP) != 0;
             int bodySkin = skin;
             if (isSheep) {
                 int fur = loadTextureIntoSkinAtlasCached(ResourceLocation.withDefaultNamespace("textures/entity/sheep/sheep_fur.png"));
@@ -396,7 +420,7 @@ public final class EntityAndItemCapture121 {
             // Body + Head (contiguous, UVs kept strictly inside 64x32 skin bounds so fur/hide never wraps or clips transparent pixels)
             if (isSheep) {
                 addLocalBox(x, y, z, 0f, bodyY, 0f, cosY, sinY, bw * 0.40f, bodyHalfY * 1.08f, bw * 0.52f, bodyYaw, r, g, b, bodySkin, 28f, 12f, bodyVScale, 8, 8, 6, entId);
-            } else if (path.contains("cow")) {
+            } else if ((flags & ENT_COW) != 0) {
                 addLocalBox(x, y, z, 0f, bodyY, 0f, cosY, sinY, bw * 0.38f, bodyHalfY, bw * 0.50f, bodyYaw, r, g, b, bodySkin, 24f, 10f, bodyVScale, 10, 10, 8, entId);
             } else {
                 addLocalBox(x, y, z, 0f, bodyY, 0f, cosY, sinY, bw * 0.38f, bodyHalfY, bw * 0.50f, bodyYaw, r, g, b, bodySkin, 28f, 8f, bodyVScale, 8, 10, 8, entId);
@@ -420,7 +444,7 @@ public final class EntityAndItemCapture121 {
         }
 
         // Emissive mobs
-        if (mob.isOnFire() || path.contains("blaze") || path.contains("magma") || path.contains("glow")) {
+        if (mob.isOnFire() || (flags & ENT_EMISSIVE) != 0) {
             addLight((float) x, (float) y + 1.0f, (float) z, 14.0f);
         }
     }
@@ -471,12 +495,13 @@ public final class EntityAndItemCapture121 {
                     if (lum > 0) {
                         addLight(mx, my, mz, lum);
                     } else {
-                        String id = BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString();
-                        if (id.contains("beacon")) {
-                            addLight(mx, my + 0.5f, mz, 15.0f);
-                        } else if (id.startsWith("powah:") || id.startsWith("mekanismgenerators:") || id.contains("reactor")) {
-                            addLight(mx, my + 0.35f, mz, 10.0f);
-                        }
+                        int bonus = MACHINE_LIGHT_CACHE.computeIfAbsent(st.getBlock(), blk -> {
+                            String id = BuiltInRegistries.BLOCK.getKey(blk).toString();
+                            if (id.contains("beacon")) return 15;
+                            if (id.startsWith("powah:") || id.startsWith("mekanismgenerators:") || id.contains("reactor")) return 10;
+                            return 0;
+                        });
+                        if (bonus > 0) addLight(mx, my + (bonus == 15 ? 0.5f : 0.35f), mz, bonus);
                     }
                 }
             }
@@ -562,14 +587,18 @@ public final class EntityAndItemCapture121 {
 
     public static int itemEmission(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return 0;
-        if (stack.getItem() instanceof BlockItem bi) {
-            int lum = bi.getBlock().defaultBlockState().getLightEmission();
-            if (lum > 0) return lum;
+        Item item = stack.getItem();
+        Integer cached = ITEM_EMISSION_CACHE.get(item);
+        if (cached != null) return cached;
+        int lum = 0;
+        if (item instanceof BlockItem bi) lum = bi.getBlock().defaultBlockState().getLightEmission();
+        if (lum == 0 && (stack.is(Items.LAVA_BUCKET) || stack.is(Items.BLAZE_ROD) || stack.is(Items.GLOWSTONE_DUST))) lum = 14;
+        if (lum == 0) {
+            String p = BuiltInRegistries.ITEM.getKey(item).getPath();
+            if (p.contains("torch") || p.contains("lantern") || p.contains("glow") || p.contains("nitro") || p.contains("blaze")) lum = 13;
         }
-        if (stack.is(Items.LAVA_BUCKET) || stack.is(Items.BLAZE_ROD) || stack.is(Items.GLOWSTONE_DUST)) return 14;
-        String p = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
-        if (p.contains("torch") || p.contains("lantern") || p.contains("glow") || p.contains("nitro") || p.contains("blaze")) return 13;
-        return 0;
+        ITEM_EMISSION_CACHE.put(item, lum);
+        return lum;
     }
 
     private static int itemColorRgb(ItemStack stack) {

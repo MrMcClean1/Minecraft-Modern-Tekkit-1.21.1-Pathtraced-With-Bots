@@ -1,14 +1,11 @@
 package com.mrmcclean.moderntekkitpt.vk;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.mrmcclean.moderntekkitpt.PtConfig;
 import com.mrmcclean.moderntekkitpt.PtSettings121;
 import com.mrmcclean.moderntekkitpt.capture.BlockAtlas121;
 import com.mrmcclean.moderntekkitpt.capture.DimensionProfile121;
 import com.mrmcclean.moderntekkitpt.capture.EntityAndItemCapture121;
 import com.mrmcclean.moderntekkitpt.capture.WorldCapture121;
-import com.mrmcclean.moderntekkitpt.ffi.PtRustBridge;
 import com.mrmcclean.moderntekkitpt.vk.core.VkLive;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -54,7 +51,6 @@ public final class VulkanHardwareTracer {
     private int frameCounter = 0;
     private double lastTraceMs = 0.0;
 
-    private long rustMesherHandle = 0;
     private boolean vulkanAvailable = false;
     private boolean hwRtSupported = false;
     private boolean serSupported = false;
@@ -65,20 +61,7 @@ public final class VulkanHardwareTracer {
 
     public void init() {
         PtSettings121.INSTANCE.load();
-        if (PtRustBridge.isAvailable()) {
-            String probeJson = PtRustBridge.probeVulkanJson();
-            try {
-                JsonObject obj = JsonParser.parseString(probeJson).getAsJsonObject();
-                vulkanAvailable = obj.has("vulkan_available") && obj.get("vulkan_available").getAsBoolean();
-                hwRtSupported = obj.has("supports_hw_rt") && obj.get("supports_hw_rt").getAsBoolean();
-                serSupported = obj.has("supports_ser") && obj.get("supports_ser").getAsBoolean();
-                deviceName = obj.has("device_name") ? obj.get("device_name").getAsString() : "unknown";
-            } catch (Exception ignored) {}
-        }
-        // Fallback: probe directly via LWJGL Vulkan so Path B works natively on Java 21 without --enable-preview!
-        if (!vulkanAvailable) {
-            probeVulkanLwjgl();
-        }
+        probeVulkanLwjgl();
 
         String shaderRes = (serSupported && PtConfig.USE_NVIDIA_SER.get() && PtSettings121.INSTANCE.useNvidiaSer)
                 ? "/assets/moderntekkitpt/shaders/vk/vkpath_ser.spv"
@@ -87,14 +70,11 @@ public final class VulkanHardwareTracer {
 
         boolean irisLoaded = ModList.get().isLoaded("iris");
         if (PtConfig.ENABLED.get() && vulkanAvailable && hwRtSupported && !(irisLoaded && PtConfig.AUTO_YIELD_TO_IRIS.get())) {
-            if (PtRustBridge.isAvailable()) {
-                rustMesherHandle = PtRustBridge.createMesher();
-            }
             activePathB = spirvBytes > 0;
         }
 
-        LOG.info("Vulkan Hardware-RT init: device='{}', vulkan={}, hwRT={}, SER={}, shader='{}' ({} bytes), rustFFM={}, irisLoaded={}, pathBActive={}",
-                deviceName, vulkanAvailable, hwRtSupported, serSupported, shaderRes, spirvBytes, rustMesherHandle != 0, irisLoaded, activePathB);
+        LOG.info("Vulkan Hardware-RT init: device='{}', vulkan={}, hwRT={}, SER={}, shader='{}' ({} bytes), irisLoaded={}, pathBActive={}",
+                deviceName, vulkanAvailable, hwRtSupported, serSupported, shaderRes, spirvBytes, irisLoaded, activePathB);
     }
 
     private void probeVulkanLwjgl() {
@@ -156,14 +136,9 @@ public final class VulkanHardwareTracer {
             LOG.info("Path B Vulkan Hardware-RT unavailable on '{}' (recommended: Path A Iris + Rethinking Voxels)", deviceName);
             return;
         }
-        if (enable && rustMesherHandle == 0) {
-            rustMesherHandle = PtRustBridge.createMesher();
-        }
         activePathB = enable;
         liveInitFailed = false;
-        if (!activePathB) {
-            closeVk();
-        }
+        if (!activePathB) closeVk();
         LOG.info("ModernTekkitPT Path B Vulkan RT set: {}", activePathB ? "ON" : "OFF");
     }
 
@@ -186,8 +161,8 @@ public final class VulkanHardwareTracer {
             if (!openVk(rtW, rtH, wantSer)) return;
         }
 
-        // 1. Capture dirty/new 1.21.1 chunks (vanilla + modded blocks, negative-Y window, biome tints)
-        worldCapture.captureAroundCamera(mc.level, mc.player.blockPosition(), vk, rustMesherHandle);
+        // 1. Capture dirty/new 1.21.1 chunks (BitStorage fast hash, negative-Y window, 4-corner biome fast path)
+        worldCapture.captureAroundCamera(mc.level, mc.player.blockPosition(), vk);
         int yOrigin = worldCapture.currentYOrigin();
         int rtRadiusBlocks = worldCapture.activeRadiusBlocks();
 
@@ -247,10 +222,6 @@ public final class VulkanHardwareTracer {
             in.put("atlasS", new int[]{0});
             in.put("atlasN", new int[]{0});
             in.put("ser", useSer);
-            in.put("omm", Boolean.FALSE);
-            in.put("dlss", Boolean.FALSE);
-            in.put("reflex", Boolean.FALSE);
-            in.put("dvc", Boolean.FALSE);
 
             vk = (VkLive) VkLive.open(in);
             vkWidth = w;
@@ -295,8 +266,6 @@ public final class VulkanHardwareTracer {
     public void shutdown() {
         closeVk();
         composite.close();
-        PtRustBridge.destroyMesher(rustMesherHandle);
-        rustMesherHandle = 0;
         activePathB = false;
     }
 
