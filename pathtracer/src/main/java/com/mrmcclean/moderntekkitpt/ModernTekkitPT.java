@@ -180,7 +180,9 @@ public final class ModernTekkitPT {
             autotestStartedWorld = true;
             String worldName = "pt_autotest_" + (System.currentTimeMillis() % 100000);
             LOG.info("[ModernTekkitPT-Autotest] Launching real 1.21.1 ATM10 world '{}' for headless player-view RT+DH verification...", worldName);
-            LevelSettings ls = new LevelSettings(worldName, GameType.CREATIVE, false, Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT);
+            GameRules rules = new GameRules();
+            rules.getRule(GameRules.RULE_DOMOBSPAWNING).set(false, null);
+            LevelSettings ls = new LevelSettings(worldName, GameType.CREATIVE, false, Difficulty.NORMAL, true, rules, WorldDataConfiguration.DEFAULT);
             WorldOptions wo = new WorldOptions(123456789L, true, false);
             mc.createWorldOpenFlows().createFreshLevel(worldName, ls, wo, WorldPresets::createNormalWorldDimensions, null);
         }
@@ -343,21 +345,29 @@ public final class ModernTekkitPT {
                 sl.setBlockAndUpdate(base.offset(-3, -1, 5), Blocks.KELP_PLANT.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(-4, -1, 6), Blocks.SEAGRASS.defaultBlockState());
 
-                // Chest + Glowstone + Oak Tree on right (+3..+5)
+                // Chest + Modded ATM10 Machine + Glowstone + Slab/Stairs + Oak Tree on right (+2..+5)
                 sl.setBlockAndUpdate(base.offset(2, 0, 6), Blocks.CHEST.defaultBlockState());
+                Block moddedMachine = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("mekanism:metallurgic_infuser"))
+                        .or(() -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("ae2:controller")))
+                        .orElse(Blocks.BLAST_FURNACE);
+                sl.setBlockAndUpdate(base.offset(-1, 0, 7), moddedMachine.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(-2, 0, 7), Blocks.GLOWSTONE.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(1, 0, 7), Blocks.OAK_SLAB.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(2, 0, 7), Blocks.OAK_STAIRS.defaultBlockState());
                 for (int dy = 0; dy <= 3; dy++) sl.setBlockAndUpdate(base.offset(4, dy, 7), Blocks.OAK_LOG.defaultBlockState());
                 for (int lx = 3; lx <= 5; lx++) for (int lz = 6; lz <= 8; lz++) sl.setBlockAndUpdate(base.offset(lx, 4, lz), Blocks.OAK_LEAVES.defaultBlockState());
 
-                // Spawn real skinned mobs (NoAI so they pose cleanly) + dropped Sword & Torch!
-                spawnPoseMob(sl, EntityType.COW, base.getX() - 1.5, base.getY(), base.getZ() + 5.2, 160f);
-                spawnPoseMob(sl, EntityType.CREEPER, base.getX() + 0.2, base.getY(), base.getZ() + 5.6, 180f);
-                spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() + 1.8, base.getY(), base.getZ() + 5.2, 200f);
-                spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 3.0, base.getY(), base.getZ() + 5.8, 210f);
-                ItemEntity sword = new ItemEntity(sl, base.getX() - 0.5, base.getY() + 0.3, base.getZ() + 4.3, new ItemStack(Items.DIAMOND_SWORD));
+                // Spawn real skinned mobs (NoAI + Normal difficulty so Creeper & Zombie stay posed!) + 2D sprite & 3D BlockItem drops!
+                spawnPoseMob(sl, EntityType.COW, base.getX() - 1.7, base.getY(), base.getZ() + 5.2, 160f);
+                spawnPoseMob(sl, EntityType.CREEPER, base.getX() - 0.1, base.getY(), base.getZ() + 5.6, 180f);
+                spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() + 1.3, base.getY(), base.getZ() + 5.3, 195f);
+                spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 2.9, base.getY(), base.getZ() + 5.8, 210f);
+                ItemEntity sword = new ItemEntity(sl, base.getX() - 0.8, base.getY() + 0.3, base.getZ() + 4.2, new ItemStack(Items.DIAMOND_SWORD));
                 sword.setDeltaMovement(0, 0, 0); sword.setNeverPickUp(); sl.addFreshEntity(sword);
-                ItemEntity torch = new ItemEntity(sl, base.getX() + 0.9, base.getY() + 0.3, base.getZ() + 4.3, new ItemStack(Items.TORCH));
+                ItemEntity torch = new ItemEntity(sl, base.getX() + 0.4, base.getY() + 0.3, base.getZ() + 4.2, new ItemStack(Items.TORCH));
                 torch.setDeltaMovement(0, 0, 0); torch.setNeverPickUp(); sl.addFreshEntity(torch);
+                ItemEntity blockDrop = new ItemEntity(sl, base.getX() + 1.6, base.getY() + 0.3, base.getZ() + 4.2, new ItemStack(Items.DIAMOND_BLOCK));
+                blockDrop.setDeltaMovement(0, 0, 0); blockDrop.setNeverPickUp(); sl.addFreshEntity(blockDrop);
 
                 var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
                 if (p != null) p.teleportTo(base.getX() + 0.5, base.getY() + 1.8, base.getZ() + 0.5);
