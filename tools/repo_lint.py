@@ -69,7 +69,6 @@ def main() -> int:
     java_refs = set()
     for jf in [
         ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/ffi/RustCore.java",
-        ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/ffi/PtRustBridge.java",
     ]:
         java_refs.update(re.findall(r'"(mt_[a-z0-9_]+)"', jf.read_text(encoding="utf-8")))
     missing_in_rust = sorted(java_refs - rust_exports)

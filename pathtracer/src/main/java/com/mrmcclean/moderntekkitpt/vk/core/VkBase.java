@@ -5,10 +5,6 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.*;
 
-import javax.imageio.ImageIO;
-import java.awt.image.BufferedImage;
-import java.io.File;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
@@ -93,76 +89,17 @@ abstract class VkBase {
 
     protected void createDevice() { createDevice(null); }
 
-    /** Device extensions turned on only if the chosen GPU has them (set before createDevice); optionalEnabled = the ones it had. */
     protected String[] optionalExtensions = {};
     protected final java.util.Set<String> optionalEnabled = new java.util.LinkedHashSet<>();
-    protected static final String EXT_RT_PIPELINE = "VK_KHR_ray_tracing_pipeline", EXT_SER = "VK_NV_ray_tracing_invocation_reorder",
-            EXT_OMM = "VK_EXT_opacity_micromap", EXT_SYNC2 = "VK_KHR_synchronization2";
-    /** Newer features the device was made with (each only when asked for through optionalExtensions and the GPU has it). */
-    protected boolean timelineOn, rtPipelineOn, serOn, ommOn;
-    /** The instance has the window-surface extensions (VkPresent). */
-    protected boolean surfaceOn;
-    protected static final String EXT_SWAPCHAIN = "VK_KHR_swapchain";
-
-    /**
-     * @param uuid  if not null, only the Vulkan device with this UUID (the one OpenGL is running on,
-     *              so the two can share memory); extra device extensions follow
-     */
-    /**
-     * NVIDIA Streamline (DLSS, NvFeatures) works with one Vulkan device per process ("Applications can create multiple
-     * devices but SL only works with one"): a second one made it throw on every frame and the game died. So once it has
-     * started, the first device made through it is kept for the whole game, and every later tracer (a new render size,
-     * DLSS mode or setting) uses that one, with a command pool of its own. Only the tracer's own resources come and go.
-     */
-    private static Kept kept;
-    private boolean usesKept;
-    /** The kept device's handles and features, apart from the tracer that made it (which clears its own when it closes). */
-    private static final class Kept {
-        VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; int queueFamily;
-        VkPhysicalDeviceMemoryProperties memProps;
-        java.util.Set<String> optionalEnabled;
-        boolean timelineOn, rtPipelineOn, serOn, ommOn, surfaceOn;
-        Map<String, Object> out;
-    }
-    /** Only the live tracer keeps or reuses it (the probe makes its device without the memory sharing the tracer needs). */
-    protected boolean keepsDevice() { return false; }
-    protected final boolean keepDevice() { return keepsDevice() && NvFeatures.streamlineStarted(); }
-
-    private void keep() {
-        Kept k = new Kept();
-        k.instance = instance; k.physical = physical; k.device = device; k.queue = queue; k.queueFamily = queueFamily;
-        k.memProps = memProps; k.optionalEnabled = new java.util.LinkedHashSet<>(optionalEnabled);
-        k.timelineOn = timelineOn; k.rtPipelineOn = rtPipelineOn; k.serOn = serOn; k.ommOn = ommOn; k.surfaceOn = surfaceOn;
-        k.out = new HashMap<>(out);
-        kept = k; usesKept = true;
-    }
-
-    private void adopt(Kept k, MemoryStack stack) {
-        instance = k.instance; physical = k.physical; device = k.device; queue = k.queue; queueFamily = k.queueFamily;
-        memProps = k.memProps;
-        optionalEnabled.clear(); optionalEnabled.addAll(k.optionalEnabled);
-        timelineOn = k.timelineOn; rtPipelineOn = k.rtPipelineOn; serOn = k.serOn; ommOn = k.ommOn; surfaceOn = k.surfaceOn;
-        for (String key : new String[]{"devices", "device", "vram", "rtExtras"}) out.put(key, k.out.get(key));
-        usesKept = true;
-        LongBuffer lp = stack.mallocLong(1);
-        check(vkCreateCommandPool(device, VkCommandPoolCreateInfo.calloc(stack).sType$Default()
-                .queueFamilyIndex(queueFamily).flags(VK_COMMAND_POOL_CREATE_TRANSIENT_BIT), null, lp), "command pool");
-        commandPool = lp.get(0);
-    }
+    protected static final String EXT_RT_PIPELINE = "VK_KHR_ray_tracing_pipeline", EXT_SER = "VK_NV_ray_tracing_invocation_reorder";
+    protected boolean timelineOn, rtPipelineOn, serOn;
 
     protected void createDevice(byte[] uuid, String... extraExtensions) {
-        if (keepDevice() && kept != null) {
-            try (MemoryStack stack = vkStackPush()) { adopt(kept, stack); }
-            return;
-        }
         try (MemoryStack stack = vkStackPush()) {
             VkApplicationInfo app = VkApplicationInfo.calloc(stack).sType$Default()
-                    .pApplicationName(stack.UTF8("BetaPT RT probe")).apiVersion(VK_API_VERSION_1_2);
+                    .pApplicationName(stack.UTF8("ModernTekkitPT")).apiVersion(VK_API_VERSION_1_2);
             PointerBuffer pp = stack.mallocPointer(1);
             VkInstanceCreateInfo ici = VkInstanceCreateInfo.calloc(stack).sType$Default().pApplicationInfo(app);
-            // the kept device (Streamline) can also show frames in a window (VkPresent, for Frame Generation)
-            surfaceOn = keepDevice() && org.lwjgl.system.Platform.get() == org.lwjgl.system.Platform.WINDOWS;
-            if (surfaceOn) ici.ppEnabledExtensionNames(stack.pointers(stack.UTF8("VK_KHR_surface"), stack.UTF8("VK_KHR_win32_surface")));
             check(vkCreateInstance(ici, null, pp), "vkCreateInstance");
             final long instHandle = pp.get(0);
             instance = runWithBigLwjglStack(() -> new VkInstance(instHandle, ici));
@@ -224,32 +161,21 @@ abstract class VkBase {
 
             optionalEnabled.clear();
             for (String e : optionalExtensions) if (hasExtensions(physical, e)) optionalEnabled.add(e);
-            // extensions that need another one: SER needs ray tracing pipelines, micromaps need synchronization2
             if (!optionalEnabled.contains(EXT_RT_PIPELINE)) optionalEnabled.remove(EXT_SER);
-            if (!optionalEnabled.contains(EXT_SYNC2)) optionalEnabled.remove(EXT_OMM);
-            // which of the newer features the GPU really has (asked only for extensions it lists)
             VkPhysicalDeviceVulkan12Features q12 = VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default();
             VkPhysicalDeviceRayTracingPipelineFeaturesKHR qrt = VkPhysicalDeviceRayTracingPipelineFeaturesKHR.calloc(stack).sType$Default();
             VkPhysicalDeviceRayTracingInvocationReorderFeaturesNV qser = VkPhysicalDeviceRayTracingInvocationReorderFeaturesNV.calloc(stack).sType$Default();
-            VkPhysicalDeviceOpacityMicromapFeaturesEXT qomm = VkPhysicalDeviceOpacityMicromapFeaturesEXT.calloc(stack).sType$Default();
-            VkPhysicalDeviceSynchronization2Features qs2 = VkPhysicalDeviceSynchronization2Features.calloc(stack).sType$Default();
             long qc = 0;
             if (optionalEnabled.contains(EXT_RT_PIPELINE)) { qrt.pNext(qc); qc = qrt.address(); }
             if (optionalEnabled.contains(EXT_SER)) { qser.pNext(qc); qc = qser.address(); }
-            if (optionalEnabled.contains(EXT_OMM)) { qomm.pNext(qc); qc = qomm.address(); qs2.pNext(qc); qc = qs2.address(); }
             q12.pNext(qc);
             vkGetPhysicalDeviceFeatures2(physical, VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(q12.address()));
             timelineOn = q12.timelineSemaphore();
             rtPipelineOn = optionalEnabled.contains(EXT_RT_PIPELINE) && qrt.rayTracingPipeline();
             serOn = rtPipelineOn && optionalEnabled.contains(EXT_SER) && qser.rayTracingInvocationReorder();
-            ommOn = optionalEnabled.contains(EXT_OMM) && qomm.micromap() && qs2.synchronization2();
-            long ec = 0; // the same features, turned on
+            long ec = 0;
             if (rtPipelineOn) ec = VkPhysicalDeviceRayTracingPipelineFeaturesKHR.calloc(stack).sType$Default().rayTracingPipeline(true).pNext(ec).address();
             if (serOn) ec = VkPhysicalDeviceRayTracingInvocationReorderFeaturesNV.calloc(stack).sType$Default().rayTracingInvocationReorder(true).pNext(ec).address();
-            if (ommOn) {
-                ec = VkPhysicalDeviceOpacityMicromapFeaturesEXT.calloc(stack).sType$Default().micromap(true).pNext(ec).address();
-                ec = VkPhysicalDeviceSynchronization2Features.calloc(stack).sType$Default().synchronization2(true).pNext(ec).address();
-            }
             VkPhysicalDeviceRayQueryFeaturesKHR rq = VkPhysicalDeviceRayQueryFeaturesKHR.calloc(stack).sType$Default().rayQuery(true).pNext(ec);
             VkPhysicalDeviceAccelerationStructureFeaturesKHR as = VkPhysicalDeviceAccelerationStructureFeaturesKHR.calloc(stack)
                     .sType$Default().accelerationStructure(true).pNext(rq.address());
@@ -279,7 +205,6 @@ abstract class VkBase {
                     .queueFamilyIndex(queueFamily).flags(VK_COMMAND_POOL_CREATE_TRANSIENT_BIT), null, lp), "command pool");
             commandPool = lp.get(0);
         }
-        if (keepDevice()) keep(); // made through Streamline: kept for the whole game
     }
 
     protected static byte[] deviceUuid(VkPhysicalDevice d) {
@@ -387,43 +312,6 @@ abstract class VkBase {
     // ---------------------------------------------------------------- acceleration structures
 
     /** Builds and waits. Returns {buffer, memory, handle, deviceAddress, sizeBytes}. */
-    protected long[] buildAs(int type, VkAccelerationStructureGeometryKHR.Buffer geo, int primitives) {
-        try (MemoryStack stack = vkStackPush()) {
-            VkAccelerationStructureBuildGeometryInfoKHR.Buffer info = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
-            info.get(0).sType$Default().type(type).flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR)
-                    .mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR).geometryCount(geo.remaining()).pGeometries(geo); // pGeometries doesn't set the count
-            VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
-            vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info.get(0), stack.ints(primitives), sizes);
-
-            long[] storage = buffer(sizes.accelerationStructureSize(),
-                    VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            LongBuffer lp = stack.mallocLong(1);
-            check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack).sType$Default()
-                    .buffer(storage[0]).size(sizes.accelerationStructureSize()).type(type), null, lp), "vkCreateAccelerationStructureKHR");
-            long handle = lp.get(0);
-
-            VkPhysicalDeviceAccelerationStructurePropertiesKHR asProps = VkPhysicalDeviceAccelerationStructurePropertiesKHR.calloc(stack).sType$Default();
-            VkPhysicalDeviceProperties2 p2 = VkPhysicalDeviceProperties2.calloc(stack).sType$Default().pNext(asProps.address());
-            vkGetPhysicalDeviceProperties2(physical, p2);
-            long align = Math.max(1, asProps.minAccelerationStructureScratchOffsetAlignment());
-            long[] scratch = buffer(sizes.buildScratchSize() + align,
-                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            long scratchAddr = (address(scratch[0]) + align - 1) / align * align;
-
-            info.get(0).dstAccelerationStructure(handle).scratchData(VkDeviceOrHostAddressKHR.calloc(stack).deviceAddress(scratchAddr));
-            VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack);
-            range.get(0).primitiveCount(primitives).primitiveOffset(0).firstVertex(0).transformOffset(0);
-            VkCommandBuffer cb = beginOneShot();
-            vkCmdBuildAccelerationStructuresKHR(cb, info, stack.pointers(range.address()));
-            endOneShot(cb);
-            freeBuffer(scratch); // only needed during the build
-
-            long addr = vkGetAccelerationStructureDeviceAddressKHR(device, VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack)
-                    .sType$Default().accelerationStructure(handle));
-            return new long[]{storage[0], storage[1], handle, addr, sizes.accelerationStructureSize()};
-        }
-    }
-
     // ---------------------------------------------------------------- images and commands
 
     protected long image(int w, int h) { return image(w, h, 0); }
@@ -517,10 +405,8 @@ abstract class VkBase {
                 vkFreeMemory(device, b[1], null);
             }
             if (commandPool != 0) vkDestroyCommandPool(device, commandPool, null);
-            if (usesKept) return; // the kept device (and its instance) outlive every tracer: see kept
             vkDestroyDevice(device, null);
         }
-        if (usesKept) return;
         if (memProps != null) memProps.free();
         if (instance != null) vkDestroyInstance(instance, null);
     }

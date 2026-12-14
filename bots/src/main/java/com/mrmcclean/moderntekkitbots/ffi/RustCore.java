@@ -15,29 +15,28 @@ import java.nio.file.StandardCopyOption;
 import java.util.Optional;
 
 /**
- * Universal Java 21-25 Foreign Function & Memory (FFM) bridge to `rust_core.dll` / `librust_core.so`.
- * Compiled as standard Java 21 bytecode (no preview classfile lock-in) so it runs natively out of the box
- * on JDK 22/23/24/25 without flags, on JDK 21 with `--enable-preview`, and degrades gracefully otherwise.
+ * Universal Java 21-25 FFM bridge to `rust_core.dll` / `librust_core.so` (standard Java 21 bytecode, zero preview lock-in).
  */
 public final class RustCore {
     private static final Logger LOG = LoggerFactory.getLogger("ModernTekkitRustFFM");
     public static final int EXPECTED_ABI_VERSION = 1;
 
-    private static volatile boolean initialized = false;
-    private static volatile boolean available = false;
+    private static volatile boolean initialized = false, available = false;
     private static volatile String statusMessage = "Not initialized";
 
-    private static Class<?> clsArena, clsSegment, clsLayout, clsValueLayout, clsFuncDesc;
-    private static Object layoutInt, layoutLong, layoutByte, layoutShort, layoutFloat, layoutAddress;
-    private static Method mArenaConfined, mArenaClose, mAllocByteArray, mAllocShortArray, mAllocBytes, mAllocAligned, mSegToByteArray, mSegToIntArray, mSegToShortArray;
-    private static Object libraryArena;
+    private static Class<?> clsArena, clsSegment, clsLayout, clsFuncDesc;
+    private static Object layoutInt, layoutLong, layoutByte, layoutShort, layoutFloat, layoutAddress, libraryArena;
+    private static Method mArenaConfined, mArenaClose, mAllocByteArray, mAllocShortArray, mAllocBytes, mAllocAligned;
+    private static Method mSegAsSlice, mSegToByteArray, mSegToIntArray, mSegToShortArray;
 
-    private static MethodHandle mhAbiVersion;
+    private static MethodHandle mhAbiVersion, mhPtProbeVulkan;
     private static MethodHandle mhNavCreate, mhNavDestroy, mhNavUploadSection, mhNavFindPath;
     private static MethodHandle mhPlannerCreate, mhPlannerDestroy, mhPlannerLoadJson, mhPlannerSolve;
     private static MethodHandle mhMemCreate, mhMemDestroy, mhMemAdd, mhMemQuery, mhMemSaveSkill, mhMemFindSkill;
     private static MethodHandle mhVoiceCreate, mhVoiceDestroy, mhVoicePushPcm48k, mhVoiceDrainPcm16k;
-    private static MethodHandle mhPtProbeVulkan;
+
+    @FunctionalInterface
+    private interface ArenaCall<T> { T run(Object arena) throws Throwable; }
 
     private RustCore() {}
 
@@ -51,40 +50,37 @@ public final class RustCore {
                 LOG.warn(statusMessage);
                 return false;
             }
-
             clsArena = Class.forName("java.lang.foreign.Arena");
             clsSegment = Class.forName("java.lang.foreign.MemorySegment");
             clsLayout = Class.forName("java.lang.foreign.MemoryLayout");
-            clsValueLayout = Class.forName("java.lang.foreign.ValueLayout");
+            Class<?> clsVal = Class.forName("java.lang.foreign.ValueLayout");
             clsFuncDesc = Class.forName("java.lang.foreign.FunctionDescriptor");
             Class<?> clsLookup = Class.forName("java.lang.foreign.SymbolLookup");
             Class<?> clsLinker = Class.forName("java.lang.foreign.Linker");
 
-            layoutInt = clsValueLayout.getField("JAVA_INT").get(null);
-            layoutLong = clsValueLayout.getField("JAVA_LONG").get(null);
-            layoutByte = clsValueLayout.getField("JAVA_BYTE").get(null);
-            layoutShort = clsValueLayout.getField("JAVA_SHORT").get(null);
-            layoutFloat = clsValueLayout.getField("JAVA_FLOAT").get(null);
-            layoutAddress = clsValueLayout.getField("ADDRESS").get(null);
+            layoutInt = clsVal.getField("JAVA_INT").get(null);
+            layoutLong = clsVal.getField("JAVA_LONG").get(null);
+            layoutByte = clsVal.getField("JAVA_BYTE").get(null);
+            layoutShort = clsVal.getField("JAVA_SHORT").get(null);
+            layoutFloat = clsVal.getField("JAVA_FLOAT").get(null);
+            layoutAddress = clsVal.getField("ADDRESS").get(null);
 
             mArenaConfined = clsArena.getMethod("ofConfined");
             mArenaClose = clsArena.getMethod("close");
+            Class<?> cByte = Class.forName("java.lang.foreign.ValueLayout$OfByte");
+            Class<?> cShort = Class.forName("java.lang.foreign.ValueLayout$OfShort");
+            Class<?> cInt = Class.forName("java.lang.foreign.ValueLayout$OfInt");
 
-            Class<?> clsOfByte = Class.forName("java.lang.foreign.ValueLayout$OfByte");
-            Class<?> clsOfShort = Class.forName("java.lang.foreign.ValueLayout$OfShort");
-            Class<?> clsOfInt = Class.forName("java.lang.foreign.ValueLayout$OfInt");
-
-            // Java 22+ uses allocateFrom; Java 21 preview used allocateArray
-            mAllocByteArray = findMethod(clsArena, "allocateFrom", clsOfByte, byte[].class);
-            if (mAllocByteArray == null) mAllocByteArray = clsArena.getMethod("allocateArray", clsOfByte, byte[].class);
-            mAllocShortArray = findMethod(clsArena, "allocateFrom", clsOfShort, short[].class);
-            if (mAllocShortArray == null) mAllocShortArray = clsArena.getMethod("allocateArray", clsOfShort, short[].class);
+            mAllocByteArray = findMethod(clsArena, "allocateFrom", cByte, byte[].class);
+            if (mAllocByteArray == null) mAllocByteArray = clsArena.getMethod("allocateArray", cByte, byte[].class);
+            mAllocShortArray = findMethod(clsArena, "allocateFrom", cShort, short[].class);
+            if (mAllocShortArray == null) mAllocShortArray = clsArena.getMethod("allocateArray", cShort, short[].class);
             mAllocBytes = clsArena.getMethod("allocate", long.class);
             mAllocAligned = clsArena.getMethod("allocate", long.class, long.class);
-
-            mSegToByteArray = clsSegment.getMethod("toArray", clsOfByte);
-            mSegToIntArray = clsSegment.getMethod("toArray", clsOfInt);
-            mSegToShortArray = clsSegment.getMethod("toArray", clsOfShort);
+            mSegAsSlice = clsSegment.getMethod("asSlice", long.class, long.class);
+            mSegToByteArray = clsSegment.getMethod("toArray", cByte);
+            mSegToIntArray = clsSegment.getMethod("toArray", cInt);
+            mSegToShortArray = clsSegment.getMethod("toArray", cShort);
 
             libraryArena = clsArena.getMethod("ofShared").invoke(null);
             Object lookup = clsLookup.getMethod("libraryLookup", Path.class, clsArena).invoke(null, libPath, libraryArena);
@@ -98,43 +94,26 @@ public final class RustCore {
                 return false;
             }
 
-            mhNavCreate = downcall(clsLinker, linker, clsLookup, lookup, "mt_nav_create", descOf(layoutLong));
-            mhNavDestroy = downcall(clsLinker, linker, clsLookup, lookup, "mt_nav_destroy", descVoid(layoutLong));
-            mhNavUploadSection = downcall(clsLinker, linker, clsLookup, lookup, "mt_nav_upload_section",
-                    descOf(layoutInt, layoutLong, layoutInt, layoutInt, layoutInt, layoutAddress, layoutLong));
-            mhNavFindPath = downcall(clsLinker, linker, clsLookup, lookup, "mt_nav_find_path",
-                    descOf(layoutInt, layoutLong, layoutInt, layoutInt, layoutInt, layoutInt, layoutInt, layoutInt,
-                            layoutInt, layoutByte, layoutByte, layoutAddress, layoutLong));
-
-            mhPlannerCreate = downcall(clsLinker, linker, clsLookup, lookup, "mt_planner_create", descOf(layoutLong));
-            mhPlannerDestroy = downcall(clsLinker, linker, clsLookup, lookup, "mt_planner_destroy", descVoid(layoutLong));
-            mhPlannerLoadJson = downcall(clsLinker, linker, clsLookup, lookup, "mt_planner_load_json",
-                    descOf(layoutInt, layoutLong, layoutAddress, layoutLong));
-            mhPlannerSolve = downcall(clsLinker, linker, clsLookup, lookup, "mt_planner_solve",
-                    descOf(layoutInt, layoutLong, layoutAddress, layoutLong, layoutLong, layoutAddress, layoutLong, layoutInt, layoutAddress, layoutLong));
-
-            mhMemCreate = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_create", descOf(layoutLong));
-            mhMemDestroy = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_destroy", descVoid(layoutLong));
-            mhMemAdd = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_add",
-                    descOf(layoutLong, layoutLong, layoutAddress, layoutLong, layoutAddress, layoutLong,
-                            layoutAddress, layoutLong, layoutInt, layoutInt, layoutInt, layoutFloat));
-            mhMemQuery = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_query",
-                    descOf(layoutInt, layoutLong, layoutAddress, layoutLong, layoutAddress, layoutLong,
-                            layoutInt, layoutAddress, layoutLong));
-            mhMemSaveSkill = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_save_skill",
-                    descOf(layoutInt, layoutLong, layoutAddress, layoutLong, layoutAddress, layoutLong, layoutAddress, layoutLong));
-            mhMemFindSkill = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_find_skill",
-                    descOf(layoutInt, layoutLong, layoutAddress, layoutLong, layoutAddress, layoutLong));
-
-            mhVoiceCreate = downcall(clsLinker, linker, clsLookup, lookup, "mt_voice_create", descOf(layoutLong));
-            mhVoiceDestroy = downcall(clsLinker, linker, clsLookup, lookup, "mt_voice_destroy", descVoid(layoutLong));
-            mhVoicePushPcm48k = downcall(clsLinker, linker, clsLookup, lookup, "mt_voice_push_pcm48k",
-                    descOf(layoutInt, layoutLong, layoutAddress, layoutLong));
-            mhVoiceDrainPcm16k = downcall(clsLinker, linker, clsLookup, lookup, "mt_voice_drain_pcm16k",
-                    descOf(layoutInt, layoutLong, layoutAddress, layoutLong));
-
-            mhPtProbeVulkan = downcall(clsLinker, linker, clsLookup, lookup, "mt_pt_probe_vulkan",
-                    descOf(layoutInt, layoutAddress, layoutLong));
+            Object L = layoutLong, I = layoutInt, B = layoutByte, F = layoutFloat, A = layoutAddress;
+            mhNavCreate = downcall(clsLinker, linker, clsLookup, lookup, "mt_nav_create", descOf(L));
+            mhNavDestroy = downcall(clsLinker, linker, clsLookup, lookup, "mt_nav_destroy", descVoid(L));
+            mhNavUploadSection = downcall(clsLinker, linker, clsLookup, lookup, "mt_nav_upload_section", descOf(I, L, I, I, I, A, L));
+            mhNavFindPath = downcall(clsLinker, linker, clsLookup, lookup, "mt_nav_find_path", descOf(I, L, I, I, I, I, I, I, I, B, B, A, L));
+            mhPlannerCreate = downcall(clsLinker, linker, clsLookup, lookup, "mt_planner_create", descOf(L));
+            mhPlannerDestroy = downcall(clsLinker, linker, clsLookup, lookup, "mt_planner_destroy", descVoid(L));
+            mhPlannerLoadJson = downcall(clsLinker, linker, clsLookup, lookup, "mt_planner_load_json", descOf(I, L, A, L));
+            mhPlannerSolve = downcall(clsLinker, linker, clsLookup, lookup, "mt_planner_solve", descOf(I, L, A, L, L, A, L, I, A, L));
+            mhMemCreate = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_create", descOf(L));
+            mhMemDestroy = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_destroy", descVoid(L));
+            mhMemAdd = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_add", descOf(L, L, A, L, A, L, A, L, I, I, I, F));
+            mhMemQuery = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_query", descOf(I, L, A, L, A, L, I, A, L));
+            mhMemSaveSkill = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_save_skill", descOf(I, L, A, L, A, L, A, L));
+            mhMemFindSkill = downcall(clsLinker, linker, clsLookup, lookup, "mt_mem_find_skill", descOf(I, L, A, L, A, L));
+            mhVoiceCreate = downcall(clsLinker, linker, clsLookup, lookup, "mt_voice_create", descOf(L));
+            mhVoiceDestroy = downcall(clsLinker, linker, clsLookup, lookup, "mt_voice_destroy", descVoid(L));
+            mhVoicePushPcm48k = downcall(clsLinker, linker, clsLookup, lookup, "mt_voice_push_pcm48k", descOf(I, L, A, L));
+            mhVoiceDrainPcm16k = downcall(clsLinker, linker, clsLookup, lookup, "mt_voice_drain_pcm16k", descOf(I, L, A, L));
+            mhPtProbeVulkan = downcall(clsLinker, linker, clsLookup, lookup, "mt_pt_probe_vulkan", descOf(I, A, L));
 
             available = true;
             statusMessage = "Loaded rust_core ABI v" + abi + " from " + libPath.getFileName();
@@ -159,34 +138,28 @@ public final class RustCore {
     }
 
     private static Object descOf(Object ret, Object... args) throws Exception {
-        return clsFuncDesc.getMethod("of", clsLayout, Array.newInstance(clsLayout, 0).getClass())
-                .invoke(null, ret, toLayoutArray(args));
+        return clsFuncDesc.getMethod("of", clsLayout, Array.newInstance(clsLayout, 0).getClass()).invoke(null, ret, toLayoutArray(args));
     }
 
     private static Object descVoid(Object... args) throws Exception {
-        return clsFuncDesc.getMethod("ofVoid", Array.newInstance(clsLayout, 0).getClass())
-                .invoke(null, toLayoutArray(args));
+        return clsFuncDesc.getMethod("ofVoid", Array.newInstance(clsLayout, 0).getClass()).invoke(null, toLayoutArray(args));
     }
 
-    private static MethodHandle downcall(Class<?> clsLinker, Object linker, Class<?> clsLookup, Object lookup,
-                                         String name, Object desc) throws Exception {
+    private static MethodHandle downcall(Class<?> clsLinker, Object linker, Class<?> clsLookup, Object lookup, String name, Object desc) throws Exception {
         Optional<?> opt = (Optional<?>) clsLookup.getMethod("find", String.class).invoke(lookup, name);
         Object sym = opt.orElseThrow(() -> new UnsatisfiedLinkError("Missing Rust symbol: " + name));
-        Class<?> clsOptArr = Array.newInstance(Class.forName("java.lang.foreign.Linker$Option"), 0).getClass();
-        Object emptyOpts = Array.newInstance(Class.forName("java.lang.foreign.Linker$Option"), 0);
-        return (MethodHandle) clsLinker.getMethod("downcallHandle", clsSegment, clsFuncDesc, clsOptArr)
-                .invoke(linker, sym, desc, emptyOpts);
+        Class<?> optCls = Class.forName("java.lang.foreign.Linker$Option");
+        return (MethodHandle) clsLinker.getMethod("downcallHandle", clsSegment, clsFuncDesc, Array.newInstance(optCls, 0).getClass())
+                .invoke(linker, sym, desc, Array.newInstance(optCls, 0));
     }
 
     private static Path locateOrExtractLibrary(Path gameDir) throws IOException {
         boolean win = System.getProperty("os.name", "").toLowerCase().contains("win");
         String fileName = win ? "rust_core.dll" : "librust_core.so";
         String resPath = win ? "/natives/windows-x64/rust_core.dll" : "/natives/linux-x64/librust_core.so";
-
         Path nativeDir = gameDir.resolve("moderntekkit-natives");
         Path direct = nativeDir.resolve(fileName);
         if (Files.isRegularFile(direct)) return direct;
-
         try (InputStream in = RustCore.class.getResourceAsStream(resPath)) {
             if (in != null) {
                 Files.createDirectories(nativeDir);
@@ -197,209 +170,126 @@ public final class RustCore {
         return null;
     }
 
-    private static void closeQuiet(Object arena) {
-        if (arena != null) {
-            try { mArenaClose.invoke(arena); } catch (Throwable ignored) {}
+    private static <T> T withArena(T fallback, ArenaCall<T> call) {
+        Object arena = null;
+        try {
+            arena = mArenaConfined.invoke(null);
+            return call.run(arena);
+        } catch (Throwable t) {
+            return fallback;
+        } finally {
+            if (arena != null) try { mArenaClose.invoke(arena); } catch (Throwable ignored) {}
         }
+    }
+
+    private static Object allocUtf8(Object arena, byte[] bytes) throws Exception {
+        return mAllocByteArray.invoke(arena, layoutByte, bytes);
     }
 
     private static String readUtf8(Object seg, int len) throws Exception {
         if (len <= 0) return "";
-        Object sliced = clsSegment.getMethod("asSlice", long.class, long.class).invoke(seg, 0L, (long) len);
-        byte[] bytes = (byte[]) mSegToByteArray.invoke(sliced, layoutByte);
+        byte[] bytes = (byte[]) mSegToByteArray.invoke(mSegAsSlice.invoke(seg, 0L, (long) len), layoutByte);
         return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    private static long createHandle(MethodHandle mh) {
+        if (!available) return 0;
+        try { return (long) mh.invoke(); } catch (Throwable t) { return 0; }
+    }
+
+    private static void destroyHandle(MethodHandle mh, long handle) {
+        if (!available || handle == 0) return;
+        try { mh.invoke(handle); } catch (Throwable ignored) {}
     }
 
     public static boolean isAvailable() { return available; }
     public static String status() { return statusMessage; }
 
-    public static long navCreate() {
-        if (!available) return 0;
-        try { return (long) mhNavCreate.invoke(); } catch (Throwable t) { return 0; }
+    public static long navCreate() { return createHandle(mhNavCreate); }
+    public static void navDestroy(long h) { destroyHandle(mhNavDestroy, h); }
+    public static boolean navUploadSection(long h, int cx, int cy, int cz, byte[] flags4096) {
+        if (!available || h == 0 || flags4096 == null || flags4096.length != 4096) return false;
+        return withArena(false, a -> ((int) mhNavUploadSection.invoke(h, cx, cy, cz, allocUtf8(a, flags4096), 4096L)) == 0);
+    }
+    public static int[] navFindPath(long h, int sx, int sy, int sz, int gx, int gy, int gz, int maxNodes, boolean dig, boolean bridge) {
+        if (!available || h == 0) return new int[0];
+        return withArena(new int[0], a -> {
+            Object out = mAllocAligned.invoke(a, 1024L * 12, 4L);
+            int n = (int) mhNavFindPath.invoke(h, sx, sy, sz, gx, gy, gz, maxNodes, (byte) (dig ? 1 : 0), (byte) (bridge ? 1 : 0), out, 1024L);
+            return n <= 0 ? new int[0] : (int[]) mSegToIntArray.invoke(mSegAsSlice.invoke(out, 0L, (long) n * 12), layoutInt);
+        });
     }
 
-    public static void navDestroy(long handle) {
-        if (!available || handle == 0) return;
-        try { mhNavDestroy.invoke(handle); } catch (Throwable ignored) {}
+    public static long plannerCreate() { return createHandle(mhPlannerCreate); }
+    public static void plannerDestroy(long h) { destroyHandle(mhPlannerDestroy, h); }
+    public static int plannerLoadJson(long h, String json) {
+        if (!available || h == 0 || json == null) return -1;
+        byte[] b = json.getBytes(StandardCharsets.UTF_8);
+        return withArena(-1, a -> (int) mhPlannerLoadJson.invoke(h, allocUtf8(a, b), (long) b.length));
+    }
+    public static String plannerSolve(long h, String invJson, long emc, String target, int count) {
+        if (!available || h == 0) return "";
+        byte[] ib = invJson.getBytes(StandardCharsets.UTF_8), tb = target.getBytes(StandardCharsets.UTF_8);
+        return withArena("", a -> {
+            Object out = mAllocBytes.invoke(a, 65536L);
+            int n = (int) mhPlannerSolve.invoke(h, allocUtf8(a, ib), (long) ib.length, emc, allocUtf8(a, tb), (long) tb.length, count, out, 65536L);
+            return readUtf8(out, n);
+        });
     }
 
-    public static boolean navUploadSection(long handle, int cx, int cy, int cz, byte[] flags4096) {
-        if (!available || handle == 0 || flags4096 == null || flags4096.length != 4096) return false;
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object seg = mAllocByteArray.invoke(arena, layoutByte, flags4096);
-            return ((int) mhNavUploadSection.invoke(handle, cx, cy, cz, seg, 4096L)) == 0;
-        } catch (Throwable t) { return false; } finally { closeQuiet(arena); }
+    public static long memCreate() { return createHandle(mhMemCreate); }
+    public static void memDestroy(long h) { destroyHandle(mhMemDestroy, h); }
+    public static long memAdd(long h, String bot, String kind, String text, int x, int y, int z, float imp) {
+        if (!available || h == 0) return -1;
+        byte[] b = bot.getBytes(StandardCharsets.UTF_8), k = kind.getBytes(StandardCharsets.UTF_8), t = text.getBytes(StandardCharsets.UTF_8);
+        return withArena(-1L, a -> (long) mhMemAdd.invoke(h, allocUtf8(a, b), (long) b.length, allocUtf8(a, k), (long) k.length, allocUtf8(a, t), (long) t.length, x, y, z, imp));
     }
-
-    public static int[] navFindPath(long handle, int sx, int sy, int sz, int gx, int gy, int gz,
-                                    int maxNodes, boolean allowDig, boolean allowBridge) {
-        if (!available || handle == 0) return new int[0];
-        final int maxPts = 1024;
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object out = mAllocAligned.invoke(arena, (long) maxPts * 3 * 4, 4L);
-            int count = (int) mhNavFindPath.invoke(handle, sx, sy, sz, gx, gy, gz,
-                    maxNodes, (byte) (allowDig ? 1 : 0), (byte) (allowBridge ? 1 : 0), out, (long) maxPts);
-            if (count <= 0) return new int[0];
-            Object sliced = clsSegment.getMethod("asSlice", long.class, long.class).invoke(out, 0L, (long) count * 3 * 4);
-            return (int[]) mSegToIntArray.invoke(sliced, layoutInt);
-        } catch (Throwable t) { return new int[0]; } finally { closeQuiet(arena); }
-    }
-
-    public static long plannerCreate() {
-        if (!available) return 0;
-        try { return (long) mhPlannerCreate.invoke(); } catch (Throwable t) { return 0; }
-    }
-
-    public static void plannerDestroy(long handle) {
-        if (!available || handle == 0) return;
-        try { mhPlannerDestroy.invoke(handle); } catch (Throwable ignored) {}
-    }
-
-    public static int plannerLoadJson(long handle, String json) {
-        if (!available || handle == 0 || json == null) return -1;
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object seg = mAllocByteArray.invoke(arena, layoutByte, bytes);
-            return (int) mhPlannerLoadJson.invoke(handle, seg, (long) bytes.length);
-        } catch (Throwable t) { return -1; } finally { closeQuiet(arena); }
-    }
-
-    public static String plannerSolve(long handle, String invJson, long availableEmc, String targetItem, int count) {
-        if (!available || handle == 0) return "";
-        byte[] invBytes = invJson.getBytes(StandardCharsets.UTF_8);
-        byte[] tgtBytes = targetItem.getBytes(StandardCharsets.UTF_8);
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object invSeg = mAllocByteArray.invoke(arena, layoutByte, invBytes);
-            Object tgtSeg = mAllocByteArray.invoke(arena, layoutByte, tgtBytes);
-            Object outSeg = mAllocBytes.invoke(arena, 65536L);
-            int n = (int) mhPlannerSolve.invoke(handle, invSeg, (long) invBytes.length,
-                    availableEmc, tgtSeg, (long) tgtBytes.length, count, outSeg, 65536L);
-            return readUtf8(outSeg, n);
-        } catch (Throwable t) { return ""; } finally { closeQuiet(arena); }
-    }
-
-    public static long memCreate() {
-        if (!available) return 0;
-        try { return (long) mhMemCreate.invoke(); } catch (Throwable t) { return 0; }
-    }
-
-    public static void memDestroy(long handle) {
-        if (!available || handle == 0) return;
-        try { mhMemDestroy.invoke(handle); } catch (Throwable ignored) {}
-    }
-
-    public static long memAdd(long handle, String bot, String kind, String text, int x, int y, int z, float importance) {
-        if (!available || handle == 0) return -1;
-        byte[] b = bot.getBytes(StandardCharsets.UTF_8);
-        byte[] k = kind.getBytes(StandardCharsets.UTF_8);
-        byte[] t = text.getBytes(StandardCharsets.UTF_8);
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            return (long) mhMemAdd.invoke(handle,
-                    mAllocByteArray.invoke(arena, layoutByte, b), (long) b.length,
-                    mAllocByteArray.invoke(arena, layoutByte, k), (long) k.length,
-                    mAllocByteArray.invoke(arena, layoutByte, t), (long) t.length,
-                    x, y, z, importance);
-        } catch (Throwable ex) { return -1; } finally { closeQuiet(arena); }
-    }
-
-    public static String memQuery(long handle, String bot, String query, int topK) {
-        if (!available || handle == 0) return "[]";
-        byte[] b = bot.getBytes(StandardCharsets.UTF_8);
-        byte[] q = query.getBytes(StandardCharsets.UTF_8);
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object out = mAllocBytes.invoke(arena, 32768L);
-            int n = (int) mhMemQuery.invoke(handle,
-                    mAllocByteArray.invoke(arena, layoutByte, b), (long) b.length,
-                    mAllocByteArray.invoke(arena, layoutByte, q), (long) q.length,
-                    topK, out, 32768L);
+    public static String memQuery(long h, String bot, String query, int topK) {
+        if (!available || h == 0) return "[]";
+        byte[] b = bot.getBytes(StandardCharsets.UTF_8), q = query.getBytes(StandardCharsets.UTF_8);
+        return withArena("[]", a -> {
+            Object out = mAllocBytes.invoke(a, 32768L);
+            int n = (int) mhMemQuery.invoke(h, allocUtf8(a, b), (long) b.length, allocUtf8(a, q), (long) q.length, topK, out, 32768L);
             String s = readUtf8(out, n);
             return s.isEmpty() ? "[]" : s;
-        } catch (Throwable t) { return "[]"; } finally { closeQuiet(arena); }
+        });
     }
-
-    public static boolean memSaveSkill(long handle, String name, String desc, String stepsJson) {
-        if (!available || handle == 0) return false;
-        byte[] n = name.getBytes(StandardCharsets.UTF_8);
-        byte[] d = desc.getBytes(StandardCharsets.UTF_8);
-        byte[] s = stepsJson.getBytes(StandardCharsets.UTF_8);
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            return ((int) mhMemSaveSkill.invoke(handle,
-                    mAllocByteArray.invoke(arena, layoutByte, n), (long) n.length,
-                    mAllocByteArray.invoke(arena, layoutByte, d), (long) d.length,
-                    mAllocByteArray.invoke(arena, layoutByte, s), (long) s.length)) == 0;
-        } catch (Throwable t) { return false; } finally { closeQuiet(arena); }
+    public static boolean memSaveSkill(long h, String name, String desc, String steps) {
+        if (!available || h == 0) return false;
+        byte[] n = name.getBytes(StandardCharsets.UTF_8), d = desc.getBytes(StandardCharsets.UTF_8), s = steps.getBytes(StandardCharsets.UTF_8);
+        return withArena(false, a -> ((int) mhMemSaveSkill.invoke(h, allocUtf8(a, n), (long) n.length, allocUtf8(a, d), (long) d.length, allocUtf8(a, s), (long) s.length)) == 0);
     }
-
-    public static String memFindSkill(long handle, String query) {
-        if (!available || handle == 0) return "";
+    public static String memFindSkill(long h, String query) {
+        if (!available || h == 0) return "";
         byte[] q = query.getBytes(StandardCharsets.UTF_8);
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object out = mAllocBytes.invoke(arena, 16384L);
-            int n = (int) mhMemFindSkill.invoke(handle,
-                    mAllocByteArray.invoke(arena, layoutByte, q), (long) q.length, out, 16384L);
+        return withArena("", a -> {
+            Object out = mAllocBytes.invoke(a, 16384L);
+            int n = (int) mhMemFindSkill.invoke(h, allocUtf8(a, q), (long) q.length, out, 16384L);
             return readUtf8(out, n);
-        } catch (Throwable t) { return ""; } finally { closeQuiet(arena); }
+        });
     }
 
-    public static long voiceCreate() {
-        if (!available) return 0;
-        try { return (long) mhVoiceCreate.invoke(); } catch (Throwable t) { return 0; }
+    public static long voiceCreate() { return createHandle(mhVoiceCreate); }
+    public static void voiceDestroy(long h) { destroyHandle(mhVoiceDestroy, h); }
+    public static boolean voicePushPcm48k(long h, short[] pcm48k) {
+        if (!available || h == 0 || pcm48k == null || pcm48k.length == 0) return false;
+        return withArena(false, a -> ((int) mhVoicePushPcm48k.invoke(h, mAllocShortArray.invoke(a, layoutShort, pcm48k), (long) pcm48k.length)) == 1);
     }
-
-    public static void voiceDestroy(long handle) {
-        if (!available || handle == 0) return;
-        try { mhVoiceDestroy.invoke(handle); } catch (Throwable ignored) {}
-    }
-
-    public static boolean voicePushPcm48k(long handle, short[] pcm48k) {
-        if (!available || handle == 0 || pcm48k == null || pcm48k.length == 0) return false;
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object seg = mAllocShortArray.invoke(arena, layoutShort, pcm48k);
-            return ((int) mhVoicePushPcm48k.invoke(handle, seg, (long) pcm48k.length)) == 1;
-        } catch (Throwable t) { return false; } finally { closeQuiet(arena); }
-    }
-
-    public static short[] voiceDrainPcm16k(long handle) {
-        if (!available || handle == 0) return new short[0];
-        final int maxSamples = 16000 * 16;
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object out = mAllocAligned.invoke(arena, (long) maxSamples * 2, 2L);
-            int n = (int) mhVoiceDrainPcm16k.invoke(handle, out, (long) maxSamples);
-            if (n <= 0) return new short[0];
-            Object sliced = clsSegment.getMethod("asSlice", long.class, long.class).invoke(out, 0L, (long) n * 2);
-            return (short[]) mSegToShortArray.invoke(sliced, layoutShort);
-        } catch (Throwable t) { return new short[0]; } finally { closeQuiet(arena); }
+    public static short[] voiceDrainPcm16k(long h) {
+        if (!available || h == 0) return new short[0];
+        return withArena(new short[0], a -> {
+            Object out = mAllocAligned.invoke(a, 16000L * 16 * 2, 2L);
+            int n = (int) mhVoiceDrainPcm16k.invoke(h, out, 16000L * 16);
+            return n <= 0 ? new short[0] : (short[]) mSegToShortArray.invoke(mSegAsSlice.invoke(out, 0L, (long) n * 2), layoutShort);
+        });
     }
 
     public static String probeVulkanJson() {
         if (!available) return "{\"vulkan_available\":false,\"recommended_path\":\"A\"}";
-        Object arena = null;
-        try {
-            arena = mArenaConfined.invoke(null);
-            Object out = mAllocBytes.invoke(arena, 4096L);
-            int n = (int) mhPtProbeVulkan.invoke(out, 4096L);
-            String s = readUtf8(out, n);
+        return withArena("{}", a -> {
+            Object out = mAllocBytes.invoke(a, 4096L);
+            String s = readUtf8(out, (int) mhPtProbeVulkan.invoke(out, 4096L));
             return s.isEmpty() ? "{}" : s;
-        } catch (Throwable t) { return "{}"; } finally { closeQuiet(arena); }
+        });
     }
 }
