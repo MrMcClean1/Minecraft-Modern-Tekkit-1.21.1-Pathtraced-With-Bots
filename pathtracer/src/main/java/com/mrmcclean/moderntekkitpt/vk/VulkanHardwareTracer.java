@@ -148,19 +148,23 @@ public final class VulkanHardwareTracer {
     }
 
     public void toggle() {
-        if (!vulkanAvailable || !hwRtSupported) {
+        setEnabled(!activePathB);
+    }
+
+    public void setEnabled(boolean enable) {
+        if (enable && (!vulkanAvailable || !hwRtSupported)) {
             LOG.info("Path B Vulkan Hardware-RT unavailable on '{}' (recommended: Path A Iris + Rethinking Voxels)", deviceName);
             return;
         }
-        if (rustMesherHandle == 0) {
+        if (enable && rustMesherHandle == 0) {
             rustMesherHandle = PtRustBridge.createMesher();
         }
-        activePathB = !activePathB;
+        activePathB = enable;
         liveInitFailed = false;
         if (!activePathB) {
             closeVk();
         }
-        LOG.info("ModernTekkitPT Path B Vulkan RT toggled: {}", activePathB ? "ON" : "OFF");
+        LOG.info("ModernTekkitPT Path B Vulkan RT set: {}", activePathB ? "ON" : "OFF");
     }
 
     public void onFrameEnd(Camera camera, org.joml.Matrix4f projMatrix, float partialTick) {
@@ -312,9 +316,9 @@ public final class VulkanHardwareTracer {
 
     public String summary() {
         return String.format(java.util.Locale.ROOT,
-                "PathB=%s, GPU=%s, hwRT=%s, SER=%s, Chunks=%d, Palette=%d, Entities=%d, Lights=%d, GPU=%.2fms",
+                "PathB=%s, GPU=%s, hwRT=%s, SER=%s, Chunks=%d, Palette=%d, Skins=%d, Entities=%d, Lights=%d, GPU=%.2fms",
                 activePathB, deviceName, hwRtSupported, serSupported,
                 worldCapture.uploadedSectionCount(), atlas.paletteSize(),
-                entityCapture.boxCount(), entityCapture.lightCount(), lastTraceMs);
+                entityCapture.skinLayerCount(), entityCapture.boxCount(), entityCapture.lightCount(), lastTraceMs);
     }
 }

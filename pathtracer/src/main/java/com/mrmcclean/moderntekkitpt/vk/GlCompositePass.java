@@ -423,8 +423,11 @@ public final class GlCompositePass {
             uniform sampler2D uFinal;
             uniform sampler2D uDepth;
             uniform sampler2D uMcDepth;
+            uniform sampler2D uDhDepth;
             uniform float uDhPassthrough;
             uniform float uHasMcDepth;
+            uniform float uHasDhDepth;
+            uniform float uDhReversed;
             uniform float uRtFadeStart;
             uniform float uRtFadeEnd;
             uniform float uSharpen;
@@ -442,16 +445,18 @@ public final class GlCompositePass {
                     vec3 avg = 0.25 * (n + s + e + w);
                     rgb = clamp(rgb + (rgb - avg) * (uSharpen * 0.65), 0.0, 1.0);
                 }
-                if (uDhPassthrough > 0.5 && uHasMcDepth > 0.5) {
-                    float mcD = texture(uMcDepth, vUv).r;
-                    bool hasDhTerrain = mcD < 0.99995;
+                if (uDhPassthrough > 0.5 && (uHasMcDepth > 0.5 || uHasDhDepth > 0.5)) {
+                    float dhD = (uHasDhDepth > 0.5) ? texture(uDhDepth, vUv).r : (uDhReversed > 0.5 ? 0.0 : 1.0);
+                    bool hasDhLod = (uHasDhDepth > 0.5) && (uDhReversed > 0.5 ? (dhD > 0.00005) : (dhD < 0.99995));
+                    // Prefer DH's dedicated terrain depth buffer when present (never includes vanilla clouds!)
+                    bool hasFarTerrain = (uHasDhDepth > 0.5) ? hasDhLod : ((uHasMcDepth > 0.5) && (texture(uMcDepth, vUv).r < 0.99995));
                     if (d0 < 0.0 || d0 >= 500.0) {
-                        // Far Distant Horizons terrain underneath -> let DH LODs show; open sky -> show Vulkan physical sky + sun + clouds!
-                        if (hasDhTerrain) discard;
+                        // Far Distant Horizons LOD terrain underneath -> reveal it cleanly; open sky -> show Vulkan physical sky + volumetric clouds!
+                        if (hasFarTerrain) discard;
                         fragColor = vec4(rgb, 1.0);
                         return;
                     }
-                    if (hasDhTerrain && uRtFadeEnd > uRtFadeStart && d0 > uRtFadeStart) {
+                    if (hasFarTerrain && uRtFadeEnd > uRtFadeStart && d0 > uRtFadeStart) {
                         float alpha = 1.0 - smoothstep(uRtFadeStart, uRtFadeEnd, d0);
                         if (alpha < 0.01) discard;
                         fragColor = vec4(rgb, alpha);
@@ -486,6 +491,12 @@ public final class GlCompositePass {
     private final int[] prevTex = new int[5];
     private final int[] prevViewport = new int[4];
     private Boolean dhLoaded = null;
+    private boolean dhApiResolved = false;
+    private java.lang.reflect.Field dhRenderProxyField = null;
+    private java.lang.reflect.Method dhGetDepthGlIdMethod = null;
+    private java.lang.reflect.Method dhGetDepthDirMethod = null;
+    private java.lang.reflect.Field dhResSuccessField = null;
+    private java.lang.reflect.Field dhResPayloadField = null;
 
     private boolean isDistantHorizonsLoaded() {
         if (dhLoaded == null) {
@@ -497,6 +508,40 @@ public final class GlCompositePass {
             }
         }
         return dhLoaded;
+    }
+
+    /** Queries Distant Horizons 3.4.1's official renderProxy.getDhDepthTextureGlId() via reflection (zero hard dependency). */
+    private int[] queryDhDepthInfo() {
+        int[] out = {0, 0}; // [glTexId, isReversed]
+        if (!isDistantHorizonsLoaded()) return out;
+        try {
+            if (!dhApiResolved) {
+                dhApiResolved = true;
+                Class<?> delayedCls = Class.forName("com.seibel.distanthorizons.api.DhApi$Delayed");
+                dhRenderProxyField = delayedCls.getField("renderProxy");
+                Class<?> proxyCls = Class.forName("com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderProxy");
+                dhGetDepthGlIdMethod = proxyCls.getMethod("getDhDepthTextureGlId");
+                dhGetDepthDirMethod = proxyCls.getMethod("getDepthDirection");
+                Class<?> resCls = Class.forName("com.seibel.distanthorizons.api.objects.DhApiResult");
+                dhResSuccessField = resCls.getField("success");
+                dhResPayloadField = resCls.getField("payload");
+            }
+            if (dhRenderProxyField == null) return out;
+            Object proxy = dhRenderProxyField.get(null);
+            if (proxy == null) return out;
+            Object res = dhGetDepthGlIdMethod.invoke(proxy);
+            if (res != null && Boolean.TRUE.equals(dhResSuccessField.get(res))) {
+                Object payload = dhResPayloadField.get(res);
+                if (payload instanceof Integer id && id > 0) {
+                    out[0] = id;
+                    Object dir = dhGetDepthDirMethod.invoke(proxy);
+                    if (dir != null && dir.toString().toUpperCase(java.util.Locale.ROOT).contains("REVERSE")) {
+                        out[1] = 1;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
     }
 
     public boolean init() {
@@ -746,8 +791,15 @@ public final class GlCompositePass {
             int locMcD = GL20C.glGetUniformLocation(presentProg, "uMcDepth");
             if (locMcD >= 0) GL20C.glUniform1i(locMcD, 2);
         }
+        int[] dhInfo = useDh ? queryDhDepthInfo() : new int[]{0, 0};
+        boolean hasDhD = dhInfo[0] > 0;
+        if (hasDhD) {
+            bindTex(3, dhInfo[0], GL20C.glGetUniformLocation(presentProg, "uDhDepth"), GL11C.GL_NEAREST);
+        }
         GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uDhPassthrough"), useDh ? 1.0f : 0.0f);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uHasMcDepth"), hasMcD ? 1.0f : 0.0f);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uHasDhDepth"), hasDhD ? 1.0f : 0.0f);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uDhReversed"), dhInfo[1] != 0 ? 1.0f : 0.0f);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uRtFadeStart"), rtFadeStart);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uRtFadeEnd"), rtFadeEnd);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(presentProg, "uSharpen"), s.sharpen);
