@@ -147,13 +147,16 @@ public final class CompanionManager {
         BlockPos worldSpawn = ow.getSharedSpawnPos();
         int spawned = 0;
         List<String> spawnedNames = new ArrayList<>();
+        int idx = 0;
         for (BotRoster.Entry entry : roster.all()) {
             if (spawned >= want) break;
             if (bots.containsKey(entry.name().toLowerCase(Locale.ROOT))) continue;
             BlockPos pos = entry.hasPos()
                     ? new BlockPos(entry.lastX(), entry.lastY(), entry.lastZ())
                     : worldSpawn.offset(2 + spawned * 2, 0, 2);
-            spawn(ow, entry.name(), pos, entry.owner());
+            BotState bs = spawn(ow, entry.name(), pos, entry.owner());
+            // Stagger autonomous planning across bots so they never spike the same server tick!
+            bs.nextPlanTick = serverTick + 200L + (idx++ * 240L);
             spawnedNames.add(entry.name() + "@" + pos.toShortString());
             spawned++;
         }
@@ -265,7 +268,11 @@ public final class CompanionManager {
         if (serverTick % 6000 == 0) {
             persistActiveBotPositions();
         }
-        if (serverTick % 40 == 0 && !bots.isEmpty()) {
+        boolean hasRealPlayers = false;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (!(p instanceof FakePlayer)) { hasRealPlayers = true; break; }
+        }
+        if (hasRealPlayers && serverTick % 40 == 0 && !bots.isEmpty()) {
             syncPositionsToAll(server);
         }
         for (BotState bot : bots.values()) {
@@ -274,7 +281,8 @@ public final class CompanionManager {
                 BlockPos next = bot.currentPath.get(bot.pathIndex++);
                 bot.player.moveTo(next.getX() + 0.5, next.getY(), next.getZ() + 0.5, bot.player.getYRot(), 0f);
             }
-            // Periodic autonomous neuro-symbolic planning
+            // Skip autonomous LLM/scouting ticks when server has 0 real human players online (eliminates idle CPU/chunk hitches!)
+            if (!hasRealPlayers) continue;
             long gapTicks = 20L * BotConfig.PLAN_INTERVAL_SECONDS.get();
             if (serverTick >= bot.nextPlanTick) {
                 bot.nextPlanTick = serverTick + gapTicks;
@@ -288,6 +296,12 @@ public final class CompanionManager {
         String low = message.toLowerCase(Locale.ROOT);
         for (BotState bot : bots.values()) {
             if (low.contains(bot.name.toLowerCase(Locale.ROOT))) {
+                if (low.contains("organize") || low.contains("sort chest") || low.contains("sort my chest")) {
+                    String res = com.mrmcclean.moderntekkitbots.packoptions.ChestOrganizer.organizeNearbyChests(
+                            speaker.serverLevel(), speaker.blockPosition(), 8);
+                    broadcast(speaker.server, "<" + bot.name + "> " + res);
+                    return;
+                }
                 runAutonomousPlan(speaker.server, bot, message);
                 return;
             }
@@ -413,21 +427,27 @@ public final class CompanionManager {
         }
     }
 
-    /** Navigates via Rust `bot-nav` off-heap 3D A* with automatic dirty chunk section sync. */
+    /** Navigates via Rust `bot-nav` off-heap 3D A* off the main server thread (0ms tick hitch + never sync-generates chunks!). */
     public int navigateRust(ServerLevel level, BotState bot, BlockPos goal, boolean allowDig, boolean allowBridge) {
         BlockPos start = bot.player.blockPosition();
-        uploadNearbySections(level, start, 2);
+        uploadNearbySections(level, start, 1);
         uploadNearbySections(level, goal, 1);
-        int[] flat = RustCore.navFindPath(navHandle,
+        final long handle = navHandle;
+        if (handle == 0) return 0;
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> RustCore.navFindPath(handle,
                 start.getX(), start.getY(), start.getZ(),
                 goal.getX(), goal.getY(), goal.getZ(),
-                16384, allowDig, allowBridge);
-        bot.currentPath.clear();
-        bot.pathIndex = 0;
-        for (int i = 0; i + 2 < flat.length; i += 3) {
-            bot.currentPath.add(new BlockPos(flat[i], flat[i + 1], flat[i + 2]));
-        }
-        return bot.currentPath.size();
+                8192, allowDig, allowBridge)).thenAccept(flat -> {
+            if (flat == null || flat.length < 3) return;
+            level.getServer().execute(() -> {
+                bot.currentPath.clear();
+                bot.pathIndex = 0;
+                for (int i = 0; i + 2 < flat.length; i += 3) {
+                    bot.currentPath.add(new BlockPos(flat[i], flat[i + 1], flat[i + 2]));
+                }
+            });
+        });
+        return 1;
     }
 
     public String diagnoseLookedAtMachine(ServerPlayer player) {
@@ -560,16 +580,19 @@ public final class CompanionManager {
             sectionUploadTick.clear();
         }
 
-        for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
-            for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+        int uploaded = 0;
+        for (int dx = -chunkRadius; dx <= chunkRadius && uploaded < 6; dx++) {
+            for (int dz = -chunkRadius; dz <= chunkRadius && uploaded < 6; dz++) {
                 int cx = ccx + dx;
                 int cz = ccz + dz;
-                LevelChunk chunk = level.getChunk(cx, cz);
+                // NEVER call level.getChunk(cx, cz); use non-blocking getChunkNow so bots NEVER trigger sync chunk gen hitches!
+                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) continue;
                 for (int dy = -1; dy <= 1; dy++) {
                     int sy = ccy + dy;
                     long secKey = (((long) cx & 0x3FFFFFL) << 42) | (((long) cz & 0x3FFFFFL) << 20) | ((long) sy & 0xFFFFFL);
                     Long prevTick = sectionUploadTick.get(secKey);
-                    if (prevTick != null && (serverTick - prevTick) < 100L) {
+                    if (prevTick != null && (serverTick - prevTick) < 200L) {
                         continue;
                     }
                     int secIdx = level.getSectionIndexFromSectionY(sy);
@@ -589,6 +612,7 @@ public final class CompanionManager {
                     }
                     RustCore.navUploadSection(navHandle, cx, sy, cz, buf);
                     sectionUploadTick.put(secKey, serverTick);
+                    uploaded++;
                 }
             }
         }

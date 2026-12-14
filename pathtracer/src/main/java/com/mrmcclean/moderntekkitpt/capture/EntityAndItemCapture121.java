@@ -220,6 +220,15 @@ public final class EntityAndItemCapture121 {
         }
     }
 
+    private int loadTextureIntoSkinAtlasCached(ResourceLocation tex) {
+        Integer cached = entitySkinMap.get(tex);
+        if (cached != null) return cached;
+        if (skinCount >= MAX_SKIN_LAYERS) return -1;
+        int loaded = loadTextureIntoSkinAtlas(tex);
+        entitySkinMap.put(tex, loaded);
+        return loaded;
+    }
+
     private int loadTextureIntoSkinAtlas(ResourceLocation tex) {
         try {
             Minecraft mc = Minecraft.getInstance();
@@ -366,18 +375,33 @@ public final class EntityAndItemCapture121 {
         } else if (path.contains("cow") || path.contains("pig") || path.contains("sheep") || path.contains("wolf")
                 || path.contains("fox") || path.contains("horse") || path.contains("goat") || path.contains("deer")) {
             AABB bb = mob.getBoundingBox();
-            float bw = (float) Math.max(0.35, Math.min(1.6, bb.maxX - bb.minX));
-            float bh = (float) Math.max(0.45, Math.min(2.0, bb.maxY - bb.minY));
-            float legH = bh * 0.38f;
-            float bodyY = legH + bh * 0.26f;
+            float bw = (float) Math.max(0.45, Math.min(1.6, bb.maxX - bb.minX));
+            float bh = (float) Math.max(0.55, Math.min(2.0, bb.maxY - bb.minY));
+            float legH = bh * 0.42f;
+            float bodyHalfY = bh * 0.24f;
+            // Overlap legs slightly into belly (no floating gap between legs and torso!)
+            float bodyY = legH + bodyHalfY - 0.04f;
+            boolean isSheep = path.contains("sheep");
+            int bodySkin = skin;
+            if (isSheep) {
+                int fur = loadTextureIntoSkinAtlasCached(ResourceLocation.withDefaultNamespace("textures/entity/sheep/sheep_fur.png"));
+                if (fur >= 0) bodySkin = fur;
+            }
+            float bodyVScale = bodySkin >= 0 ? skinVScale[bodySkin] : vScale;
             // 4 walking legs
-            addLocalBox(x, y, z, -bw * 0.28f, legH * 0.5f, bw * 0.36f + swing * 0.2f, cosY, sinY, bw * 0.14f, legH * 0.5f, bw * 0.14f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
-            addLocalBox(x, y, z, bw * 0.28f, legH * 0.5f, bw * 0.36f - swing * 0.2f, cosY, sinY, bw * 0.14f, legH * 0.5f, bw * 0.14f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
-            addLocalBox(x, y, z, -bw * 0.28f, legH * 0.5f, -bw * 0.36f - swing * 0.2f, cosY, sinY, bw * 0.14f, legH * 0.5f, bw * 0.14f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
-            addLocalBox(x, y, z, bw * 0.28f, legH * 0.5f, -bw * 0.36f + swing * 0.2f, cosY, sinY, bw * 0.14f, legH * 0.5f, bw * 0.14f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
-            // Body + Head
-            addLocalBox(x, y, z, 0f, bodyY, 0f, cosY, sinY, bw * 0.38f, bh * 0.24f, bw * 0.52f, bodyYaw, r, g, b, skin, 28f, 8f, vScale, 10, 8, 16, entId);
-            addLocalBox(x, y, z, 0f, bodyY + bh * 0.14f, bw * 0.58f, cosY, sinY, bw * 0.26f, bw * 0.26f, bw * 0.26f, headYaw, r, g, b, skin, 0f, 0f, vScale, 8, 8, 8, entId);
+            addLocalBox(x, y, z, -bw * 0.26f, legH * 0.5f, bw * 0.34f + swing * 0.18f, cosY, sinY, bw * 0.13f, legH * 0.52f, bw * 0.13f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
+            addLocalBox(x, y, z, bw * 0.26f, legH * 0.5f, bw * 0.34f - swing * 0.18f, cosY, sinY, bw * 0.13f, legH * 0.52f, bw * 0.13f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
+            addLocalBox(x, y, z, -bw * 0.26f, legH * 0.5f, -bw * 0.34f - swing * 0.18f, cosY, sinY, bw * 0.13f, legH * 0.52f, bw * 0.13f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
+            addLocalBox(x, y, z, bw * 0.26f, legH * 0.5f, -bw * 0.34f + swing * 0.18f, cosY, sinY, bw * 0.13f, legH * 0.52f, bw * 0.13f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 12, 4, entId);
+            // Body + Head (contiguous, UVs kept strictly inside 64x32 skin bounds so fur/hide never wraps or clips transparent pixels)
+            if (isSheep) {
+                addLocalBox(x, y, z, 0f, bodyY, 0f, cosY, sinY, bw * 0.40f, bodyHalfY * 1.08f, bw * 0.52f, bodyYaw, r, g, b, bodySkin, 28f, 12f, bodyVScale, 8, 8, 6, entId);
+            } else if (path.contains("cow")) {
+                addLocalBox(x, y, z, 0f, bodyY, 0f, cosY, sinY, bw * 0.38f, bodyHalfY, bw * 0.50f, bodyYaw, r, g, b, bodySkin, 24f, 10f, bodyVScale, 10, 10, 8, entId);
+            } else {
+                addLocalBox(x, y, z, 0f, bodyY, 0f, cosY, sinY, bw * 0.38f, bodyHalfY, bw * 0.50f, bodyYaw, r, g, b, bodySkin, 28f, 8f, bodyVScale, 8, 10, 8, entId);
+            }
+            addLocalBox(x, y, z, 0f, bodyY + bodyHalfY * 0.55f, bw * 0.54f, cosY, sinY, bw * 0.24f, bw * 0.24f, bw * 0.24f, headYaw, r, g, b, skin, 0f, 0f, vScale, 8, 8, 8, entId);
         } else {
             // Fish, squids, slimes, birds, and custom modded creatures using real AABB + real skin texture
             AABB bb = mob.getBoundingBox();

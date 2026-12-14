@@ -287,7 +287,7 @@ def main() -> int:
         "BetaSurvivalClient.java", "ModernTekkitBotsClient.java",
         "PackOptionsScreen.java", "RadialWheelScreen.java",
         "DigitalGuideScreen.java", "JourneyMapBotPlugin.java",
-        "WorldAmountsScreen.java",
+        "WorldAmountsScreen.java", "ChestOrganizerClient.java",
     }
     for java_file in (ROOT / "bots/src/main/java").rglob("*.java"):
         if java_file.name in client_allow:
@@ -431,6 +431,10 @@ def main() -> int:
     assert 'case "toggle_timber_giant"' in bots_main and "toggle_timber_giant" in opt_scr
     dh_toml = (ROOT / "pack/server-optimized/DistantHorizons.toml").read_text(encoding="utf-8")
     assert 'rendererMode = "DEFAULT"' in dh_toml and "enableRealTimeUpdates = true" in dh_toml and "synchronizeOnLoad = true" in dh_toml
+    assert 'generatorPlan = "SURFACE_ONLY"' in dh_toml and "numberOfThreads = 1" in dh_toml
+    assert "getChunkNow(" in cm_src and "hasRealPlayers" in cm_src
+    co_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/packoptions/ChestOrganizer.java").read_text(encoding="utf-8")
+    assert "sortOpenContainer" in co_src and "depositMatching" in co_src and "restockFromContainer" in co_src and "organizeNearbyChests" in co_src
     pt_set = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/PtSettings121.java").read_text(encoding="utf-8")
     pt_opt = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/gui/PathTracerOptionsScreen121.java").read_text(encoding="utf-8")
     pt_fx = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/gui/PathTracerEffectsScreen121.java").read_text(encoding="utf-8")

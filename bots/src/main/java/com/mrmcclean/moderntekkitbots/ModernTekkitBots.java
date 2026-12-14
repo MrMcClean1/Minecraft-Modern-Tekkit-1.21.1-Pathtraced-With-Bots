@@ -224,6 +224,12 @@ public final class ModernTekkitBots {
             case "home" -> sp.sendSystemMessage(Component.literal(Essentials.goHome(sp)));
             case "spawn" -> sp.sendSystemMessage(Component.literal(Essentials.goSpawn(sp)));
             case "back" -> sp.sendSystemMessage(Component.literal(Essentials.goBack(sp)));
+            case "sort_container" -> sp.displayClientMessage(Component.literal(ChestOrganizer.sortOpenContainer(sp)), true);
+            case "sort_player" -> sp.displayClientMessage(Component.literal(ChestOrganizer.sortPlayerInventory(sp)), true);
+            case "deposit_matching" -> sp.displayClientMessage(Component.literal(ChestOrganizer.depositMatching(sp)), true);
+            case "restock_container" -> sp.displayClientMessage(Component.literal(ChestOrganizer.restockFromContainer(sp)), true);
+            case "deposit_all" -> sp.displayClientMessage(Component.literal(ChestOrganizer.depositAll(sp)), true);
+            case "organize_chests" -> sp.sendSystemMessage(Component.literal("[Organizer] " + ChestOrganizer.organizeNearbyChests(sp.serverLevel(), sp.blockPosition(), 8)));
             default -> {}
         }
     }
@@ -331,6 +337,11 @@ public final class ModernTekkitBots {
                 .then(Commands.literal("collect").executes(ctx -> {
                     ServerPlayer p = ctx.getSource().getPlayerOrException();
                     ctx.getSource().sendSuccess(() -> Component.literal("[MachineCollect] " + manager.collectLookedAtMachine(p)), false);
+                    return 1;
+                }))
+                .then(Commands.literal("organize").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal("[Organizer] " + ChestOrganizer.organizeNearbyChests(p.serverLevel(), p.blockPosition(), 8)), false);
                     return 1;
                 }))
                 .then(Commands.literal("plan")
@@ -517,6 +528,28 @@ public final class ModernTekkitBots {
         d.register(Commands.literal("goals").executes(ctx -> {
             ServerPlayer p = ctx.getSource().getPlayerOrException();
             ctx.getSource().sendSuccess(() -> Component.literal(PackGoals.summary(p)), false);
+            return 1;
+        }));
+
+        // Chest & Inventory Organizer commands
+        d.register(Commands.literal("sort").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            ctx.getSource().sendSuccess(() -> Component.literal(ChestOrganizer.sortOpenContainer(p)), false);
+            return 1;
+        }));
+        d.register(Commands.literal("deposit").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            ctx.getSource().sendSuccess(() -> Component.literal(ChestOrganizer.depositMatching(p)), false);
+            return 1;
+        }));
+        d.register(Commands.literal("restock").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            ctx.getSource().sendSuccess(() -> Component.literal(ChestOrganizer.restockFromContainer(p)), false);
+            return 1;
+        }));
+        d.register(Commands.literal("organize").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            ctx.getSource().sendSuccess(() -> Component.literal("[Organizer] " + ChestOrganizer.organizeNearbyChests(p.serverLevel(), p.blockPosition(), 8)), false);
             return 1;
         }));
 

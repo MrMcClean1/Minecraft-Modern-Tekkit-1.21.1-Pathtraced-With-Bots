@@ -2,6 +2,7 @@ package com.mrmcclean.moderntekkitbots.betasurvival;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mrmcclean.moderntekkitbots.ModernTekkitBots;
+import com.mrmcclean.moderntekkitbots.client.ChestOrganizerClient;
 import com.mrmcclean.moderntekkitbots.client.DigitalGuideScreen;
 import com.mrmcclean.moderntekkitbots.client.PackOptionsScreen;
 import com.mrmcclean.moderntekkitbots.client.RadialWheelScreen;
@@ -54,6 +55,8 @@ public final class ModernTekkitBotsClient {
         NeoForge.EVENT_BUS.addListener(this::onClientTickWheel);
         NeoForge.EVENT_BUS.addListener(this::onScreenInit);
         NeoForge.EVENT_BUS.addListener(this::onRightClickDigitalGuide);
+        NeoForge.EVENT_BUS.addListener(ChestOrganizerClient::onScreenInit);
+        NeoForge.EVENT_BUS.addListener(ChestOrganizerClient::onMousePressed);
     }
 
     /** Intercepts right-click on ValkyrieLib's unfinished Digital Guide stub (`valkyrielib:guide`) and opens our working 4-tab ATM10 Digital Guide! */

@@ -157,7 +157,7 @@ _version = 6
 				expandDistantBeacons = true
 				#
 				# If true LOD clouds will be rendered.
-				enableCloudRendering = true
+				enableCloudRendering = false
 				#
 				# False = DH will render a single layer of clouds, like vanilla Minecraft. 
 				# True = DH will render 3 layers of clouds at different heights.
@@ -715,7 +715,7 @@ _version = 6
 		# 
 		# DISABLED 
 		# No distant terrain will be generated.
-		generatorPlan = "SURFACE_THEN_CHUNKS"
+		generatorPlan = "SURFACE_ONLY"
 		#
 		# How detailed should LODs be generated outside the vanilla render distance? 
 		# 
@@ -788,7 +788,7 @@ _version = 6
 		# This should only be set if you have a pre-generated world that has a very limited size. 
 		# Setting this on a normal MC world will prevent the world generator from filling 
 		# out your render distance.
-		generationMaxChunkRadius = 128
+		generationMaxChunkRadius = 64
 
 	[common.lodBuilding]
 		#
@@ -848,7 +848,7 @@ _version = 6
 	[common.multiThreading]
 		#
 		# How many threads should be used by Distant Horizons?
-		numberOfThreads = 2
+		numberOfThreads = 1
 		#
 		# A value between 1.0 and 0.0 that represents the percentage 
 		# of time each thread can run before going idle. 
@@ -856,7 +856,7 @@ _version = 6
 		# This can be used to reduce CPU usage if the thread count 
 		# is already set to 1 for the given option, or more finely 
 		# tune CPU performance.
-		threadRunTimeRatio = "0.5"
+		threadRunTimeRatio = "0.25"
 		#
 		# What Java thread priority should DH's primary thread pools run with? 
 		# 
@@ -975,10 +975,10 @@ _version = 6
 	#
 	# How many LOD generation requests per second should a client send? 
 	# Also limits the number of client requests allowed to stay in the server's queue.
-	generationRequestRateLimit = 8
+	generationRequestRateLimit = 4
 	#
 	# Defines the distance allowed to generate around the player.
-	maxGenerationRequestDistance = 128
+	maxGenerationRequestDistance = 64
 	#
 	# If true, clients will receive real-time LOD updates for chunks outside the client's render distance.
 	enableRealTimeUpdates = true
