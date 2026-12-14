@@ -122,13 +122,13 @@ public final class DimensionProfile121 {
             lavaGlow = 1.85f;
             sunX = 0f; sunY = -1f; sunZ = 0f;
         } else if ("minecraft:the_end".equals(dim)) {
-            sr = 0.07f; sg = 0.04f; sb = 0.12f;
-            fr = 0.09f; fg = 0.05f; fb = 0.15f;
-            daylight = 0.08f;
-            ambient = 0.16f;
-            skyFill = 0.18f;
+            sr = 0.06f; sg = 0.03f; sb = 0.11f;
+            fr = 0.08f; fg = 0.04f; fb = 0.14f;
+            daylight = 0.10f;
+            ambient = 0.24f;
+            skyFill = 0.14f;
             cloudStrength = 0.0f;
-            sunX = 0.3f; sunY = 0.9f; sunZ = 0.3f;
+            sunX = 0.3f; sunY = -0.35f; sunZ = 0.3f;
         } else if (dim.contains("aether")) {
             sr = 0.48f; sg = 0.74f; sb = 1.0f;
             fr = 0.70f; fg = 0.86f; fb = 1.0f;
@@ -158,6 +158,7 @@ public final class DimensionProfile121 {
         f[44] = (level.getGameTime() % 24000L) / 20.0f; f[45] = 0.25f; f[46] = rain; f[47] = 0f;
 
         boolean isNether = "minecraft:the_nether".equals(dim) || level.dimensionType().hasCeiling();
+        boolean isEnd = "minecraft:the_end".equals(dim);
         int effects = 0;
         if (s.fxWet) effects |= FX_WET;
         if (s.fxHaze) effects |= FX_HAZE;
@@ -166,7 +167,7 @@ public final class DimensionProfile121 {
         if (s.fxWaving) effects |= FX_WAVING;
         if (s.fxWaves) effects |= FX_WAVES;
         if (s.fxCinematic) effects |= (FX_CINEMATIC | FX_CINEMATIC_SKY);
-        if (isNether) {
+        if (isNether || isEnd) {
             effects &= ~(FX_WET | FX_GODRAYS | FX_HAZE | FX_CINEMATIC_SKY);
         }
 

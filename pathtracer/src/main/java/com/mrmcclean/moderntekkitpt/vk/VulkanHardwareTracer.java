@@ -281,6 +281,7 @@ public final class VulkanHardwareTracer {
     public boolean isHwRtSupported() { return vulkanAvailable && hwRtSupported; }
     public boolean isSerSupported() { return serSupported; }
     public String deviceName() { return deviceName; }
+    public int uploadedChunkCount() { return worldCapture.uploadedSectionCount(); }
     public void invalidateHistory() { composite.invalidateHistory(); }
 
     public String summary() {

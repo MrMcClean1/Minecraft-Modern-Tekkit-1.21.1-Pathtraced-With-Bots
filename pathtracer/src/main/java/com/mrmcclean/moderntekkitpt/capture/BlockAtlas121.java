@@ -22,10 +22,12 @@ import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.CrossCollisionBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.TorchBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.material.MapColor;
@@ -216,7 +218,7 @@ public final class BlockAtlas121 {
             if (vs == null || vs.isEmpty()) return null;
             List<AABB> aabbs = vs.toAabbs();
             if (aabbs.isEmpty()) return null;
-            int take = Math.min(4, aabbs.size());
+            int take = Math.min(8, aabbs.size());
             if (nextBoxSlot + take >= MAX_BOX_SLOTS - 1) return null;
             int first = nextBoxSlot;
             int written = 0;
@@ -329,7 +331,13 @@ public final class BlockAtlas121 {
     private static boolean isMultiStateShapeBlock(BlockState st, Block block) {
         if (block instanceof LiquidBlock || block instanceof SlabBlock) return false;
         if (block instanceof DoorBlock || block instanceof TrapDoorBlock || block instanceof StairBlock
-                || block instanceof CrossCollisionBlock || block instanceof TorchBlock) {
+                || block instanceof CrossCollisionBlock || block instanceof TorchBlock
+                || block instanceof PipeBlock || block instanceof WallBlock) {
+            return true;
+        }
+        String p = BuiltInRegistries.BLOCK.getKey(block).getPath();
+        if (p.contains("pipe") || p.contains("cable") || p.contains("tube")
+                || p.contains("conduit") || p.contains("transporter") || p.contains("duct")) {
             return true;
         }
         return st.getFluidState().is(FluidTags.WATER);
@@ -386,8 +394,9 @@ public final class BlockAtlas121 {
         } else if (block instanceof SlabBlock) {
             shape = SHAPE_BOX;
         } else if (block instanceof CrossCollisionBlock || block instanceof DoorBlock || block instanceof TrapDoorBlock
-                || block instanceof StairBlock
-                || path.contains("pipe") || path.contains("cable") || path.contains("conduit") || path.contains("shaft")
+                || block instanceof StairBlock || block instanceof PipeBlock || block instanceof WallBlock
+                || path.contains("pipe") || path.contains("cable") || path.contains("tube") || path.contains("conduit")
+                || path.contains("transporter") || path.contains("duct") || path.contains("wire") || path.contains("shaft")
                 || path.contains("cogwheel") || path.contains("chest") || path.contains("hopper") || path.contains("anvil")
                 || path.contains("enchanting") || path.contains("press") || path.contains("mixer") || path.contains("basin")
                 || path.contains("belt") || path.contains("pedestal") || path.contains("carpet") || path.contains("rail")

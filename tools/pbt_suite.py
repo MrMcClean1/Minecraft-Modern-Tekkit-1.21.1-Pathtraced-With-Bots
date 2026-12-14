@@ -557,11 +557,14 @@ def main() -> int:
         assert not (ROOT / dead_rel).exists(), f"Dead code regressed back into repo: {dead_rel}"
     print("  PASS  27_pbt_no_dead_bloat_regression (NvFeatures, VkPresent, PtRustBridge, & legacy gen stay deleted)")
 
-    # P28: PBT - Zero keybind overlap + all 5 dimensions (Overworld/Nether/End/Aether/Twilight) + full PT GUIs
+    # P28: PBT - Zero keybind overlap + all 5 dimensions (Overworld/Nether/End/Aether/Twilight) + End void sky + Pipe VoxelShapes
     assert "GLFW.GLFW_KEY_SEMICOLON" in bots_client and "GLFW.GLFW_KEY_H" not in bots_client
     for dim_key in ("the_nether", "the_end", "aether", "twilight"):
         assert dim_key in dim_src, f"Missing dimension profile for {dim_key}"
-    print("  PASS  28_pbt_keys_dims_and_pt_guis    (zero keybind overlap + 5 dimensions + full PT Options/Effects)")
+    assert "isNether || isEnd" in dim_src, "End dimension must disable daytime FX_CINEMATIC_SKY!"
+    assert "ENT_VILLAGER" in ent_src and "0f, 22f, vScale" in ent_src
+    assert "Math.min(8, aabbs.size())" in atlas_src and "PipeBlock" in atlas_src
+    print("  PASS  28_pbt_keys_dims_and_pt_guis    (zero keybind overlap, 5 dims + End void sky, Villager UVs, 8-box Pipes)")
 
     print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 28/28 suites PASSED (0 failures)")
     return 0

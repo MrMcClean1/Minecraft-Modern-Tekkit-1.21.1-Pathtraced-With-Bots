@@ -1,14 +1,17 @@
 <#
 .SYNOPSIS
-    Launches the REAL 473-mod 1.21.1 NeoForge ATM10 client in headless hidden-window mode
-    to verify real player-view Vulkan Path Tracing + Distant Horizons + Skinned Mobs + Items + Live Chunks.
+    Launches the REAL 473-mod 1.21.1 NeoForge ATM10 client in either hidden headless mode or
+    visible forefront player-view mode (-Visible) to capture all 15 comprehensive PT + DH shots:
+    doors, machines, pipes, blocks, mobs, trees, ground & held items, torch vs empty hand,
+    settings & GUI, structures, underground cave, Nether, End, Twilight Forest, and Aether.
 #>
 param(
     [string]$MultiMcExe = "",
     [string]$InstanceName = "ModernTekkit-PT",
     [string]$InstanceDir = "",
     [string]$OutDir = "",
-    [int]$TimeoutSeconds = 360
+    [int]$TimeoutSeconds = 480,
+    [switch]$Visible
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,28 +38,29 @@ if (-not (Test-Path $mcDir)) {
 }
 
 if (-not $OutDir) {
-    $OutDir = Join-Path $PSScriptRoot "..\build\headless-client-pt"
+    $OutDir = Join-Path $PSScriptRoot "..\build\forefront-client-pt"
 }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 Remove-Item -Recurse -Force $OutDir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-# Write BOM-free UTF-8 trigger file so ModernTekkitPT runs hidden-window 6-shot player-view choreography and exits cleanly
 $trigger = Join-Path $mcDir "moderntekkitpt_autotest.txt"
-[System.IO.File]::WriteAllText($trigger, $OutDir, (New-Object System.Text.UTF8Encoding($false)))
+$payload = if ($Visible) { "VISIBLE|$OutDir" } else { $OutDir }
+[System.IO.File]::WriteAllText($trigger, $payload, (New-Object System.Text.UTF8Encoding($false)))
 
-Write-Host "[HeadlessClientPT] Triggered 6-shot player-view RT+DH run -> $OutDir" -ForegroundColor Cyan
-Write-Host "[HeadlessClientPT] Launching '$InstanceName' via $MultiMcExe ..." -ForegroundColor Cyan
-Start-Process -FilePath $MultiMcExe -ArgumentList @("-l", $InstanceName) -WindowStyle Minimized
+$modeLabel = if ($Visible) { "FOREFRONT VISIBLE" } else { "HEADLESS HIDDEN" }
+Write-Host "[ClientPTTest] Triggered 15-shot comprehensive $modeLabel RT+DH run -> $OutDir" -ForegroundColor Cyan
+Write-Host "[ClientPTTest] Launching '$InstanceName' via $MultiMcExe ..." -ForegroundColor Cyan
+$winStyle = if ($Visible) { "Normal" } else { "Minimized" }
+Start-Process -FilePath $MultiMcExe -ArgumentList @("-l", $InstanceName) -WindowStyle $winStyle
 
 $report = Join-Path $OutDir "autotest_report.txt"
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
     if (Test-Path $report) {
         Start-Sleep -Seconds 3
-        Write-Host "`n[HeadlessClientPT] PASS - Captured all 6 real player-view screenshots!" -ForegroundColor Green
+        Write-Host "`n[ClientPTTest] PASS - Captured all 15 real player-view screenshots!" -ForegroundColor Green
         Get-Content $report
-        # Clean up temporary pt_autotest_* save directories
         Get-ChildItem -Path (Join-Path $mcDir "saves") -Directory -Filter "pt_autotest_*" -ErrorAction SilentlyContinue |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
         exit 0
@@ -65,4 +69,4 @@ while ((Get-Date) -lt $deadline) {
 }
 
 Remove-Item -Force $trigger -ErrorAction SilentlyContinue
-throw "[HeadlessClientPT] Timed out after ${TimeoutSeconds}s waiting for $report"
+throw "[ClientPTTest] Timed out after ${TimeoutSeconds}s waiting for $report"
