@@ -14,9 +14,14 @@ import net.minecraft.client.gui.screens.options.VideoSettingsScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.tags.StructureTags;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
@@ -26,6 +31,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.block.Block;
@@ -33,6 +39,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.neoforged.api.distmarker.Dist;
@@ -42,10 +49,10 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.loading.FMLPaths;
-import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -62,14 +69,17 @@ import java.nio.ByteBuffer;
 
 /**
  * Modern Tekkit Path Tracer (Minecraft 1.21.1 NeoForge client mod).
- * Ports the Vulkan Hardware-RT + SER pipeline onto Java 21 + LWJGL 3.3.3 + Rust FFM.
+ * Path B Vulkan Hardware Ray Tracing + NVIDIA SER + SVGF + Distant Horizons depth composite.
+ * Also includes a comprehensive real-client player-view test harness (headless or forefront visible)
+ * capturing doors, machines, pipes, blocks, mobs, trees, held items, lighting, settings/GUI,
+ * structures, underground caves, and all 5 worlds (Overworld, Nether, End, Twilight Forest, Aether).
  */
 @Mod(value = ModernTekkitPT.MOD_ID, dist = Dist.CLIENT)
 public final class ModernTekkitPT {
     public static final String MOD_ID = "moderntekkitpt";
-    private static final Logger LOG = LoggerFactory.getLogger("ModernTekkitPT");
+    public static final Logger LOG = LoggerFactory.getLogger("ModernTekkitPT");
 
-    private static final KeyMapping KEY_TOGGLE_PT = new KeyMapping(
+    public static final KeyMapping KEY_TOGGLE_PT = new KeyMapping(
             "key.moderntekkitpt.toggle",
             InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_F6,
@@ -78,10 +88,12 @@ public final class ModernTekkitPT {
 
     private final VulkanHardwareTracer tracer = new VulkanHardwareTracer();
     private final String autotestOut;
-    private boolean autotestWindowHidden = false;
+    private final boolean autotestVisible;
     private boolean autotestStartedWorld = false;
+    private boolean autotestWindowConfigured = false;
     private boolean autotestFinished = false;
-    private int autotestFrames = 0;
+    private long autotestStageSinceMs = 0L;
+    private int autotestStage = 0;
     private BlockPos autotestAnchor = null;
     private final StringBuilder autotestReport = new StringBuilder();
 
@@ -89,12 +101,20 @@ public final class ModernTekkitPT {
         org.lwjgl.system.Configuration.STACK_SIZE.set(512);
         container.registerConfig(ModConfig.Type.CLIENT, PtConfig.SPEC);
         java.nio.file.Path gameDir = FMLPaths.GAMEDIR.get();
-        this.autotestOut = resolveAutotestOut(gameDir);
+        String rawTrigger = resolveAutotestOut(gameDir);
+        if (rawTrigger.startsWith("VISIBLE|")) {
+            this.autotestVisible = true;
+            this.autotestOut = rawTrigger.substring("VISIBLE|".length()).trim();
+        } else {
+            this.autotestVisible = false;
+            this.autotestOut = rawTrigger;
+        }
 
         modBus.addListener(this::onClientSetup);
         modBus.addListener(this::onRegisterKeys);
         modBus.addListener(this::onRegisterReloadListeners);
         NeoForge.EVENT_BUS.addListener(this::onRenderLevelStage);
+        NeoForge.EVENT_BUS.addListener(this::onRenderFramePost);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
         NeoForge.EVENT_BUS.addListener(this::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(this::onScreenInit);
@@ -108,12 +128,10 @@ public final class ModernTekkitPT {
                 || cls.contains("SodiumOptions")
                 || "PackOptionsScreen".equals(cls);
         if (isPauseOrOpt || isVideoOrPack) {
-            // Sit cleanly beside the "ATM10 PT..." button (width - 118) on Pause/Options, or top-right on Video/Pack screens
             int x = isPauseOrOpt ? (scr.width - 234) : (scr.width - 118);
-            int y = 8;
             event.addListener(Button.builder(Component.literal("Path Tracer..."),
                     b -> Minecraft.getInstance().setScreen(new PathTracerOptionsScreen121(scr, tracer)))
-                    .bounds(x, y, 110, 20).build());
+                    .bounds(x, 8, 110, 20).build());
         }
     }
 
@@ -134,14 +152,13 @@ public final class ModernTekkitPT {
     private static String stripBom(String s) {
         if (s == null) return "";
         String t = s.trim();
-        while (!t.isEmpty() && (t.charAt(0) == '\uFEFF' || t.charAt(0) == '\u200B')) {
-            t = t.substring(1).trim();
-        }
+        while (!t.isEmpty() && t.charAt(0) == '\uFEFF') t = t.substring(1).trim();
         return t;
     }
 
     private void onClientSetup(FMLClientSetupEvent event) {
         tracer.init();
+        LOG.info("ModernTekkitPT ready: {}", tracer.summary());
     }
 
     private void onRegisterKeys(RegisterKeyMappingsEvent event) {
@@ -160,14 +177,21 @@ public final class ModernTekkitPT {
                 mc.player.displayClientMessage(Component.literal("[ModernTekkitPT] " + tracer.summary()), true);
             }
         }
-        if (!autotestOut.isEmpty() && !autotestWindowHidden && mc.getWindow() != null) {
-            autotestWindowHidden = true;
+        if (!autotestOut.isEmpty() && !autotestWindowConfigured && mc.getWindow() != null) {
+            autotestWindowConfigured = true;
             try {
                 mc.options.pauseOnLostFocus = false;
                 long win = mc.getWindow().getWindow();
                 GLFW.glfwSetWindowSize(win, 1280, 720);
-                GLFW.glfwHideWindow(win);
-                LOG.info("[ModernTekkitPT-Autotest] Running headless player-view client (hidden 1280x720 window) -> {}", autotestOut);
+                if (autotestVisible) {
+                    GLFW.glfwShowWindow(win);
+                    GLFW.glfwRestoreWindow(win);
+                    GLFW.glfwFocusWindow(win);
+                    LOG.info("[ModernTekkitPT-Autotest] Running FOREFRONT visible 1280x720 player-view test -> {}", autotestOut);
+                } else {
+                    GLFW.glfwHideWindow(win);
+                    LOG.info("[ModernTekkitPT-Autotest] Running HEADLESS hidden 1280x720 player-view test -> {}", autotestOut);
+                }
             } catch (Throwable ignored) {}
         }
         if (!autotestOut.isEmpty() && mc.level != null && mc.screen instanceof PauseScreen) {
@@ -179,9 +203,10 @@ public final class ModernTekkitPT {
                     || mc.screen.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT).contains("title"))) {
             autotestStartedWorld = true;
             String worldName = "pt_autotest_" + (System.currentTimeMillis() % 100000);
-            LOG.info("[ModernTekkitPT-Autotest] Launching real 1.21.1 ATM10 world '{}' for headless player-view RT+DH verification...", worldName);
+            LOG.info("[ModernTekkitPT-Autotest] Launching real 1.21.1 ATM10 world '{}'...", worldName);
             GameRules rules = new GameRules();
             rules.getRule(GameRules.RULE_DOMOBSPAWNING).set(false, null);
+            rules.getRule(GameRules.RULE_DOFIRETICK).set(false, null);
             LevelSettings ls = new LevelSettings(worldName, GameType.CREATIVE, false, Difficulty.NORMAL, true, rules, WorldDataConfiguration.DEFAULT);
             WorldOptions wo = new WorldOptions(123456789L, true, false);
             mc.createWorldOpenFlows().createFreshLevel(worldName, ls, wo, WorldPresets::createNormalWorldDimensions, null);
@@ -191,19 +216,21 @@ public final class ModernTekkitPT {
     private void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             tracer.onFrameEnd(event.getCamera(), event.getProjectionMatrix(), event.getPartialTick().getGameTimeDeltaPartialTick(false));
-            if (!autotestOut.isEmpty() && !autotestFinished) {
-                stepHeadlessPlayerViewTest();
-            }
         }
     }
 
-    private long autotestStageSinceMs = 0L;
-    private int autotestStage = 0;
+    /** Captures at RenderFrameEvent.Post so first-person held items, HUD, and open PT Options GUIs are included! */
+    private void onRenderFramePost(RenderFrameEvent.Post event) {
+        if (!autotestOut.isEmpty() && !autotestFinished) {
+            stepComprehensivePlayerViewTest();
+        }
+    }
 
-    private void stepHeadlessPlayerViewTest() {
+    private void stepComprehensivePlayerViewTest() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null || mc.screen != null) return;
-        // Wait until real ATM10 world chunks have arrived on the client so we never capture an empty loading frame!
+        if (mc.level == null || mc.player == null) return;
+        // Allow stage 9 (open PathTracerOptionsScreen121) to run while a GUI screen is open!
+        if (mc.screen != null && autotestStage != 9) return;
         if (autotestStage == 0 && mc.level.getChunkSource().getLoadedChunksCount() < 49) return;
 
         File dir = new File(autotestOut);
@@ -211,7 +238,6 @@ public final class ModernTekkitPT {
         dir.mkdirs();
 
         long now = System.currentTimeMillis();
-        autotestFrames++;
         if (autotestStage == 0) {
             autotestStage = 1;
             autotestStageSinceMs = now;
@@ -223,13 +249,13 @@ public final class ModernTekkitPT {
                 srv.execute(() -> {
                     ServerLevel sl = srv.overworld();
                     sl.setDayTime(2500L);
-                    sl.setWeatherParameters(12000, 0, false, false);
+                    sl.setWeatherParameters(24000, 0, false, false);
                     BlockPos sp = sl.getSharedSpawnPos();
-                    int topY = sl.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sp.getX(), sp.getZ());
+                    int topY = sl.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sp.getX(), sp.getZ());
                     autotestAnchor = new BlockPos(sp.getX(), Math.max(66, topY), sp.getZ());
                     var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
                     if (p != null) {
-                        p.teleportTo(autotestAnchor.getX() + 0.5, autotestAnchor.getY() + 6.0, autotestAnchor.getZ() + 0.5);
+                        p.teleportTo(autotestAnchor.getX() + 0.5, autotestAnchor.getY() + 8.0, autotestAnchor.getZ() + 0.5);
                         p.setYRot(0f);
                         p.setXRot(12f);
                     }
@@ -238,54 +264,126 @@ public final class ModernTekkitPT {
             return;
         }
         long elapsed = now - autotestStageSinceMs;
-        if (autotestStage == 1 && elapsed >= 5500L) {
-            // 5.5s lets Sodium + Distant Horizons finish meshing & rendering far LODs!
+
+        if (autotestStage == 1 && elapsed >= 5000L) {
+            // Shot 01: Vanilla + Distant Horizons reference vista
             lockCamera(mc, 0f, 12f);
-            captureShot(dir, "01_vanilla_dh_ref.png");
+            captureShot(dir, "01_overworld_vanilla_dh.png");
             tracer.setEnabled(true);
             autotestStage = 2;
             autotestStageSinceMs = now;
         } else if (autotestStage == 2 && elapsed >= 4500L) {
-            // 4.5s lets Vulkan upload surrounding chunks + converge 24-frame SVGF + blend DH far LODs!
+            // Shot 02: Path-Traced Overworld + Distant Horizons vista
             lockCamera(mc, 0f, 12f);
-            captureShot(dir, "02_pt_on_overworld_dh.png");
+            captureShot(dir, "02_overworld_pt_dh.png");
+            mc.options.hideGui = false;
             buildShowcaseStageOnServer(mc, false);
+            setPlayerHeldItem(mc, new ItemStack(Items.DIAMOND_SWORD, 1));
             autotestStage = 3;
             autotestStageSinceMs = now;
         } else if (autotestStage == 3 && elapsed >= 4000L) {
-            lockCamera(mc, 0f, 16f);
-            captureShot(dir, "03_pt_mobs_items_blocks.png");
+            // Shot 03: Doors, Machines, Pipes, Blocks, Mobs, Trees, Ground Items + Held Diamond Sword in hand!
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "03_showcase_doors_machines_pipes_mobs_items.png");
             buildShowcaseStageOnServer(mc, true);
             autotestStage = 4;
             autotestStageSinceMs = now;
         } else if (autotestStage == 4 && elapsed >= 2500L) {
-            lockCamera(mc, 0f, 16f);
-            captureShot(dir, "04_pt_live_mutation.png");
-            var srv = mc.getSingleplayerServer();
-            if (srv != null) srv.execute(() -> srv.overworld().setDayTime(12650L));
+            // Shot 04: Live mutation (doors open, tree chopped, Sea Lantern placed)
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "04_live_mutation_doors_tree_lantern.png");
+            setWorldTime(mc, 18000L);
+            setPlayerHeldItem(mc, ItemStack.EMPTY);
             autotestStage = 5;
             autotestStageSinceMs = now;
         } else if (autotestStage == 5 && elapsed >= 3000L) {
-            lockCamera(mc, 0f, 8f);
-            captureShot(dir, "05_pt_sunset_dh.png");
-            var srv = mc.getSingleplayerServer();
-            if (srv != null) {
-                srv.execute(() -> {
-                    srv.overworld().setDayTime(18000L);
-                    var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
-                    if (p != null) p.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.TORCH, 1));
-                });
-            }
+            // Shot 05: Midnight with EMPTY hand (baseline darkness + emissive GI)
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "05_night_empty_hand.png");
+            setPlayerHeldItem(mc, new ItemStack(Items.TORCH, 1));
             autotestStage = 6;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 6 && elapsed >= 3000L) {
-            lockCamera(mc, 0f, 16f);
-            captureShot(dir, "06_pt_night_held_torch.png");
+        } else if (autotestStage == 6 && elapsed >= 2500L) {
+            // Shot 06: Midnight with TORCH IN HAND (first-person torch + live foreground illumination!)
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "06_night_held_torch.png");
+            setWorldTime(mc, 12650L);
+            setPlayerHeldItem(mc, ItemStack.EMPTY);
+            mc.options.hideGui = true;
+            autotestStage = 7;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 7 && elapsed >= 3000L) {
+            // Shot 07: Golden-hour sunset atmosphere
+            lockCamera(mc, 0f, 8f);
+            captureShot(dir, "07_sunset_golden_hour.png");
+            setWorldTime(mc, 3500L);
+            PtSettings121.StylePreset.BETA.apply(PtSettings121.INSTANCE);
+            tracer.invalidateHistory();
+            autotestStage = 8;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 8 && elapsed >= 2500L) {
+            // Shot 08: Path Tracer Settings -> Beta Style Preset comparison
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "08_option_beta_style.png");
+            PtSettings121.StylePreset.REALISTIC.apply(PtSettings121.INSTANCE);
+            tracer.invalidateHistory();
+            mc.options.hideGui = false;
+            mc.setScreen(new PathTracerOptionsScreen121(null, tracer));
+            autotestStage = 9;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 9 && elapsed >= 1800L) {
+            // Shot 09: Live PathTracerOptionsScreen121 GUI open over path-traced world!
+            captureShot(dir, "09_option_gui_pt_options.png");
+            mc.setScreen(null);
+            mc.options.hideGui = true;
+            teleportToNearestVillage(mc);
+            autotestStage = 10;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 10 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 18000L)) {
+            // Shot 10: Real Generated Structure (nearest Overworld Village + DH, waiting until village chunks stream!)
+            lockCamera(mc, 0f, 22f);
+            captureShot(dir, "10_structure_village_pt.png");
+            buildUndergroundCaveAndTeleport(mc);
+            autotestStage = 11;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 11 && elapsed >= 3500L) {
+            // Shot 11: Negative-Y Underground Deepslate Cave (Y=-48, lava, diamond ore, torch, glowstone)
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "11_underground_deepslate_cave.png");
+            teleportToDimensionWithStage(mc, Level.NETHER, "nether");
+            autotestStage = 12;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 12 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
+            // Shot 12: Real Nether Dimension
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "12_dim_nether_pt.png");
+            teleportToDimensionWithStage(mc, Level.END, "end");
+            autotestStage = 13;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 13 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
+            // Shot 13: Real The End Dimension
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "13_dim_end_pt.png");
+            teleportToDimensionWithStage(mc, ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse("twilightforest:twilight_forest")), "twilight");
+            autotestStage = 14;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 14 && elapsed >= 6500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
+            // Shot 14: Real Twilight Forest Dimension
+            lockCamera(mc, 0f, 10f);
+            captureShot(dir, "14_dim_twilight_forest_pt.png");
+            teleportToDimensionWithStage(mc, ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse("aether:the_aether")), "aether");
+            autotestStage = 15;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 15 && elapsed >= 6500L && (tracer.uploadedChunkCount() >= 20 || elapsed >= 15000L)) {
+            // Shot 15: Real The Aether Dimension (on a real floating Aether island!)
+            lockCamera(mc, 0f, 18f);
+            captureShot(dir, "15_dim_aether_pt.png");
             autotestFinished = true;
+            PtSettings121.INSTANCE.resetDefaults();
             try {
                 java.nio.file.Files.writeString(new File(dir, "autotest_report.txt").toPath(), autotestReport.toString());
             } catch (Throwable ignored) {}
-            LOG.info("[ModernTekkitPT-Autotest] HEADLESS_CLIENT_PT_COMPLETE: {}", tracer.summary());
+            LOG.info("[ModernTekkitPT-Autotest] COMPREHENSIVE_15_SHOT_PT_COMPLETE: {}", tracer.summary());
             Thread watchdog = new Thread(() -> {
                 try { Thread.sleep(8000L); } catch (InterruptedException ignored) {}
                 Runtime.getRuntime().halt(0);
@@ -294,6 +392,120 @@ public final class ModernTekkitPT {
             watchdog.start();
             mc.stop();
         }
+    }
+
+    private void setWorldTime(Minecraft mc, long time) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv != null) srv.execute(() -> srv.overworld().setDayTime(time));
+    }
+
+    private void setPlayerHeldItem(Minecraft mc, ItemStack stack) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv != null) {
+            srv.execute(() -> {
+                var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+                if (p != null) p.setItemInHand(InteractionHand.MAIN_HAND, stack);
+            });
+        }
+    }
+
+    private void teleportToNearestVillage(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null || autotestAnchor == null) return;
+        srv.execute(() -> {
+            ServerLevel sl = srv.overworld();
+            sl.setDayTime(4000L);
+            BlockPos found = sl.findNearestMapStructure(StructureTags.VILLAGE, autotestAnchor, 64, false);
+            BlockPos target = found != null ? found : autotestAnchor.offset(96, 0, 96);
+            sl.getChunk(target.getX() >> 4, target.getZ() >> 4);
+            int topY = sl.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, target.getX(), target.getZ());
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) {
+                p.teleportTo(sl, target.getX() + 0.5, Math.max(66, topY) + 12.0, target.getZ() - 14.0, 0f, 22f);
+            }
+        });
+    }
+
+    private void buildUndergroundCaveAndTeleport(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null || autotestAnchor == null) return;
+        srv.execute(() -> {
+            ServerLevel sl = srv.overworld();
+            BlockPos cave = new BlockPos(autotestAnchor.getX(), -48, autotestAnchor.getZ());
+            for (int dx = -4; dx <= 4; dx++) {
+                for (int dz = -2; dz <= 8; dz++) {
+                    for (int dy = -1; dy <= 5; dy++) {
+                        boolean shell = Math.abs(dx) == 4 || dz == -2 || dz == 8 || dy == -1 || dy == 5;
+                        sl.setBlockAndUpdate(cave.offset(dx, dy, dz), shell ? Blocks.DEEPSLATE.defaultBlockState() : Blocks.AIR.defaultBlockState());
+                    }
+                }
+            }
+            // Deepslate Diamond Ore, Lava Pool, Torch, Glowstone
+            sl.setBlockAndUpdate(cave.offset(-2, 1, 7), Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState());
+            sl.setBlockAndUpdate(cave.offset(-1, 2, 7), Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState());
+            sl.setBlockAndUpdate(cave.offset(2, 1, 7), Blocks.DEEPSLATE_GOLD_ORE.defaultBlockState());
+            sl.setBlockAndUpdate(cave.offset(0, 3, 6), Blocks.GLOWSTONE.defaultBlockState());
+            sl.setBlockAndUpdate(cave.offset(-2, 0, 5), Blocks.TORCH.defaultBlockState());
+            for (int lx = 1; lx <= 3; lx++) for (int lz = 4; lz <= 6; lz++) {
+                sl.setBlockAndUpdate(cave.offset(lx, -1, lz), Blocks.LAVA.defaultBlockState());
+            }
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) p.teleportTo(sl, cave.getX() + 0.5, cave.getY() + 0.5, cave.getZ() + 0.5, 0f, 12f);
+        });
+    }
+
+    private void teleportToDimensionWithStage(Minecraft mc, ResourceKey<Level> dimKey, String tag) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null) return;
+        srv.execute(() -> {
+            ServerLevel target = srv.getLevel(dimKey);
+            if (target == null) {
+                LOG.warn("[ModernTekkitPT-Autotest] Dimension {} not loaded, skipping teleport", dimKey.location());
+                return;
+            }
+            int tx = 0, tz = 0;
+            target.getChunk(0, 0);
+            int ty;
+            if ("nether".equals(tag)) {
+                ty = 64;
+                // Carve a scenic Nether overlook window so the player is never stuck inside solid netherrack
+                for (int dx = -4; dx <= 4; dx++) for (int dz = -2; dz <= 10; dz++) for (int dy = 0; dy <= 5; dy++) {
+                    target.setBlockAndUpdate(new BlockPos(tx + dx, ty + dy, tz + dz), Blocks.AIR.defaultBlockState());
+                }
+                for (int dx = -4; dx <= 4; dx++) for (int dz = -2; dz <= 10; dz++) {
+                    target.setBlockAndUpdate(new BlockPos(tx + dx, ty - 1, tz + dz), Blocks.NETHERRACK.defaultBlockState());
+                }
+                for (int lx = -2; lx <= 2; lx++) for (int lz = 5; lz <= 8; lz++) {
+                    target.setBlockAndUpdate(new BlockPos(tx + lx, ty - 1, tz + lz), Blocks.LAVA.defaultBlockState());
+                }
+                target.setBlockAndUpdate(new BlockPos(tx - 3, ty + 2, tz + 6), Blocks.GLOWSTONE.defaultBlockState());
+                target.setBlockAndUpdate(new BlockPos(tx + 3, ty + 1, tz + 6), Blocks.NETHER_BRICKS.defaultBlockState());
+                target.setBlockAndUpdate(new BlockPos(tx + 3, ty + 2, tz + 6), Blocks.SHROOMLIGHT.defaultBlockState());
+            } else if ("end".equals(tag)) {
+                ty = Math.max(62, target.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, 0, 12)) + 6;
+                tx = 0; tz = 12;
+            } else if ("aether".equals(tag)) {
+                // Find an actual floating Aether island surface so we never float over empty void!
+                ty = 72;
+                outer:
+                for (int r = 0; r <= 128; r += 16) {
+                    for (int gx = -r; gx <= r; gx += 16) {
+                        for (int gz = -r; gz <= r; gz += 16) {
+                            target.getChunk(gx >> 4, gz >> 4);
+                            int h = target.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, gx, gz);
+                            if (h > 40) {
+                                tx = gx; tz = gz; ty = h + 5;
+                                break outer;
+                            }
+                        }
+                    }
+                }
+            } else {
+                ty = Math.max(40, target.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, 0, 0)) + 6;
+            }
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) p.teleportTo(target, tx + 0.5, ty + 1.0, tz + 0.5, 0f, 12f);
+        });
     }
 
     private void lockCamera(Minecraft mc, float yaw, float pitch) {
@@ -306,14 +518,13 @@ public final class ModernTekkitPT {
     }
 
     private void buildShowcaseStageOnServer(Minecraft mc, boolean mutate) {
-        var srv = mc.getSingleplayerServer();
+        MinecraftServer srv = mc.getSingleplayerServer();
         if (srv == null || autotestAnchor == null) return;
         BlockPos base = autotestAnchor;
         srv.execute(() -> {
             ServerLevel sl = srv.overworld();
-            Block doorBlk = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("biomeswevegone:willow_door")).orElse(Blocks.OAK_DOOR);
+            Block willowDoor = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("biomeswevegone:willow_door")).orElse(Blocks.OAK_DOOR);
             if (!mutate) {
-                // Clear a clean flat showcase terrace -2..12 blocks around the player so no trees block the camera!
                 for (int dx = -6; dx <= 6; dx++) {
                     for (int dz = -2; dz <= 12; dz++) {
                         sl.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState());
@@ -322,68 +533,90 @@ public final class ModernTekkitPT {
                         }
                     }
                 }
-                // Planks wall + Glass window + Willow/Oak Door (closed) at z=+8
-                for (int dx = -3; dx <= 3; dx++) {
+                // Planks wall + Glass windows + Willow Door (z=+8, x=0) + Oak Door (z=+8, x=-3)
+                for (int dx = -4; dx <= 3; dx++) {
                     for (int dy = 0; dy <= 3; dy++) {
-                        BlockState st = (dx == -2 || dx == 2) && dy == 1 ? Blocks.GLASS.defaultBlockState() : Blocks.OAK_PLANKS.defaultBlockState();
-                        if (dx == 0 && (dy == 0 || dy == 1)) continue;
+                        if ((dx == 0 || dx == -3) && (dy == 0 || dy == 1)) continue;
+                        BlockState st = (dx == -1 || dx == 2) && dy == 1 ? Blocks.GLASS.defaultBlockState() : Blocks.OAK_PLANKS.defaultBlockState();
                         sl.setBlockAndUpdate(base.offset(dx, dy, 8), st);
                     }
                 }
-                BlockState dLo = doorBlk.defaultBlockState().setValue(DoorBlock.FACING, Direction.SOUTH).setValue(DoorBlock.OPEN, false).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
-                BlockState dHi = dLo.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER);
-                sl.setBlockAndUpdate(base.offset(0, 0, 8), dLo);
-                sl.setBlockAndUpdate(base.offset(0, 1, 8), dHi);
+                placeDoor(sl, base.offset(0, 0, 8), willowDoor, false);
+                placeDoor(sl, base.offset(-3, 0, 8), Blocks.OAK_DOOR, false);
 
-                // Water pond with submerged waterlogged kelp & seagrass on the left (-5..-2, z=4..7)
+                // Water pond with submerged kelp & seagrass on the right (-5..-2, z=4..6 -> player left is +x, right is -x when yaw=0 facing +z!)
                 for (int dx = -5; dx <= -2; dx++) {
-                    for (int dz = 4; dz <= 7; dz++) {
+                    for (int dz = 4; dz <= 6; dz++) {
                         sl.setBlockAndUpdate(base.offset(dx, -2, dz), Blocks.SAND.defaultBlockState());
                         sl.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.WATER.defaultBlockState());
                     }
                 }
                 sl.setBlockAndUpdate(base.offset(-3, -1, 5), Blocks.KELP_PLANT.defaultBlockState());
-                sl.setBlockAndUpdate(base.offset(-4, -1, 6), Blocks.SEAGRASS.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(-4, -1, 5), Blocks.SEAGRASS.defaultBlockState());
 
-                // Chest + Modded ATM10 Machine + Glowstone + Slab/Stairs + Oak Tree on right (+2..+5)
-                sl.setBlockAndUpdate(base.offset(2, 0, 6), Blocks.CHEST.defaultBlockState());
-                Block moddedMachine = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("mekanism:metallurgic_infuser"))
-                        .or(() -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("ae2:controller")))
-                        .orElse(Blocks.BLAST_FURNACE);
-                sl.setBlockAndUpdate(base.offset(-1, 0, 7), moddedMachine.defaultBlockState());
+                // Modded ATM10 Machines + Connected Pipes/Cables run!
+                Block mekInfuser = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("mekanism:metallurgic_infuser")).orElse(Blocks.BLAST_FURNACE);
+                Block ae2Ctrl = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("ae2:controller")).orElse(Blocks.FURNACE);
+                Block pipeBlock = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("pipez:item_pipe"))
+                        .or(() -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("mekanism:basic_universal_cable")))
+                        .orElse(Blocks.OAK_FENCE);
+                sl.setBlockAndUpdate(base.offset(-1, 0, 7), mekInfuser.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(-2, 0, 7), Blocks.GLOWSTONE.defaultBlockState());
-                sl.setBlockAndUpdate(base.offset(1, 0, 7), Blocks.OAK_SLAB.defaultBlockState());
-                sl.setBlockAndUpdate(base.offset(2, 0, 7), Blocks.OAK_STAIRS.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(3, 0, 7), ae2Ctrl.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(2, 0, 7), Blocks.CHEST.defaultBlockState());
+                // Connected horizontal + vertical pipe run between Chest, Machine, and Wall!
+                sl.setBlockAndUpdate(base.offset(1, 0, 7), pipeBlock.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(1, 1, 7), pipeBlock.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(2, 1, 7), pipeBlock.defaultBlockState());
+                // Slab + Stairs + Fence
+                sl.setBlockAndUpdate(base.offset(3, 0, 6), Blocks.OAK_SLAB.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(4, 0, 6), Blocks.OAK_STAIRS.defaultBlockState());
+                // Oak Tree on left (+4, z=7)
                 for (int dy = 0; dy <= 3; dy++) sl.setBlockAndUpdate(base.offset(4, dy, 7), Blocks.OAK_LOG.defaultBlockState());
                 for (int lx = 3; lx <= 5; lx++) for (int lz = 6; lz <= 8; lz++) sl.setBlockAndUpdate(base.offset(lx, 4, lz), Blocks.OAK_LEAVES.defaultBlockState());
 
-                // Spawn real skinned mobs (NoAI + Normal difficulty so Creeper & Zombie stay posed!) + 2D sprite & 3D BlockItem drops!
-                spawnPoseMob(sl, EntityType.COW, base.getX() - 1.7, base.getY(), base.getZ() + 5.2, 160f);
-                spawnPoseMob(sl, EntityType.CREEPER, base.getX() - 0.1, base.getY(), base.getZ() + 5.6, 180f);
-                spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() + 1.3, base.getY(), base.getZ() + 5.3, 195f);
-                spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 2.9, base.getY(), base.getZ() + 5.8, 210f);
-                ItemEntity sword = new ItemEntity(sl, base.getX() - 0.8, base.getY() + 0.3, base.getZ() + 4.2, new ItemStack(Items.DIAMOND_SWORD));
-                sword.setDeltaMovement(0, 0, 0); sword.setNeverPickUp(); sl.addFreshEntity(sword);
-                ItemEntity torch = new ItemEntity(sl, base.getX() + 0.4, base.getY() + 0.3, base.getZ() + 4.2, new ItemStack(Items.TORCH));
-                torch.setDeltaMovement(0, 0, 0); torch.setNeverPickUp(); sl.addFreshEntity(torch);
-                ItemEntity blockDrop = new ItemEntity(sl, base.getX() + 1.6, base.getY() + 0.3, base.getZ() + 4.2, new ItemStack(Items.DIAMOND_BLOCK));
-                blockDrop.setDeltaMovement(0, 0, 0); blockDrop.setNeverPickUp(); sl.addFreshEntity(blockDrop);
+                // 5 Real Skinned Mobs (Cow, Creeper, Zombie, Villager, Sheep) + Ground 2D Sprites & 3D BlockItem!
+                spawnPoseMob(sl, EntityType.COW, base.getX() - 2.3, base.getY(), base.getZ() + 5.6, 155f);
+                spawnPoseMob(sl, EntityType.CREEPER, base.getX() - 0.7, base.getY(), base.getZ() + 5.6, 175f);
+                spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() + 0.6, base.getY(), base.getZ() + 5.4, 185f);
+                spawnPoseMob(sl, EntityType.VILLAGER, base.getX() + 1.9, base.getY(), base.getZ() + 5.5, 195f);
+                spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 3.2, base.getY(), base.getZ() + 5.7, 210f);
+
+                spawnGroundItem(sl, base.getX() - 1.1, base.getY() + 0.3, base.getZ() + 4.0, new ItemStack(Items.DIAMOND_SWORD));
+                spawnGroundItem(sl, base.getX() - 0.1, base.getY() + 0.3, base.getZ() + 4.0, new ItemStack(Items.TORCH));
+                spawnGroundItem(sl, base.getX() + 0.9, base.getY() + 0.3, base.getZ() + 4.0, new ItemStack(Items.DIAMOND_BLOCK));
+                spawnGroundItem(sl, base.getX() + 1.9, base.getY() + 0.3, base.getZ() + 4.0, new ItemStack(Items.IRON_PICKAXE));
 
                 var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
-                if (p != null) p.teleportTo(base.getX() + 0.5, base.getY() + 1.8, base.getZ() + 0.5);
+                if (p != null) p.teleportTo(base.getX() + 0.5, base.getY() + 1.8, base.getZ() + 0.2);
             } else {
-                // Live mutation: open door, chop tree, place glowing Sea Lantern!
-                BlockState dLo = doorBlk.defaultBlockState().setValue(DoorBlock.FACING, Direction.SOUTH).setValue(DoorBlock.OPEN, true).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
-                sl.setBlockAndUpdate(base.offset(0, 0, 8), dLo);
-                sl.setBlockAndUpdate(base.offset(0, 1, 8), dLo.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+                // Live mutation: open both doors, chop tree, place glowing Sea Lantern!
+                placeDoor(sl, base.offset(0, 0, 8), willowDoor, true);
+                placeDoor(sl, base.offset(-3, 0, 8), Blocks.OAK_DOOR, true);
                 for (int dy = 0; dy <= 4; dy++) {
                     for (int lx = 3; lx <= 5; lx++) for (int lz = 6; lz <= 8; lz++) {
+                        if (dy == 0 && lx == 3 && (lz == 6 || lz == 7)) continue;
+                        if (dy == 0 && lx == 4 && lz == 6) continue;
                         sl.setBlockAndUpdate(base.offset(lx, dy, lz), Blocks.AIR.defaultBlockState());
                     }
                 }
                 sl.setBlockAndUpdate(base.offset(1, 0, 6), Blocks.SEA_LANTERN.defaultBlockState());
             }
         });
+    }
+
+    private static void placeDoor(ServerLevel sl, BlockPos pos, Block doorBlk, boolean open) {
+        BlockState dLo = doorBlk.defaultBlockState().setValue(DoorBlock.FACING, Direction.SOUTH)
+                .setValue(DoorBlock.OPEN, open).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+        sl.setBlockAndUpdate(pos, dLo);
+        sl.setBlockAndUpdate(pos.above(), dLo.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+    }
+
+    private static void spawnGroundItem(ServerLevel sl, double x, double y, double z, ItemStack stack) {
+        ItemEntity ent = new ItemEntity(sl, x, y, z, stack);
+        ent.setDeltaMovement(0, 0, 0);
+        ent.setNeverPickUp();
+        sl.addFreshEntity(ent);
     }
 
     private static <T extends Mob> void spawnPoseMob(ServerLevel sl, EntityType<T> type, double x, double y, double z, float yaw) {

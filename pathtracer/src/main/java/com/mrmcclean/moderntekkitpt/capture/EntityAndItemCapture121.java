@@ -71,7 +71,7 @@ public final class EntityAndItemCapture121 {
     private final Map<ResourceLocation, Integer> entitySkinMap = new HashMap<>(128);
     private final Map<Item, Integer> itemSkinMap = new HashMap<>(128);
     private static final int ENT_SKIP = 1, ENT_HUMANOID = 2, ENT_CREEPER = 4, ENT_SPIDER = 8,
-            ENT_QUADRUPED = 16, ENT_SHEEP = 32, ENT_COW = 64, ENT_EMISSIVE = 128, ENT_PROJ_LIT = 256;
+            ENT_QUADRUPED = 16, ENT_SHEEP = 32, ENT_COW = 64, ENT_EMISSIVE = 128, ENT_PROJ_LIT = 256, ENT_VILLAGER = 512;
     private record EntityMeta(int flags, float r, float g, float b) {}
     private static final Map<EntityType<?>, EntityMeta> ENTITY_META_CACHE = new IdentityHashMap<>(256);
     private static final Map<Block, Integer> MACHINE_LIGHT_CACHE = new IdentityHashMap<>(256);
@@ -86,6 +86,7 @@ public final class EntityAndItemCapture121 {
         if (p.contains("player") || p.contains("zombie") || p.contains("skeleton") || p.contains("villager")
                 || p.contains("piglin") || p.contains("pillager") || p.contains("enderman") || p.contains("witch")
                 || p.contains("drowned") || p.contains("husk") || p.contains("stray") || p.contains("bot")) f |= ENT_HUMANOID;
+        if (p.contains("villager") || p.contains("pillager") || p.contains("witch") || p.contains("evoker") || p.contains("vindicator")) f |= ENT_VILLAGER;
         if (p.contains("creeper")) f |= ENT_CREEPER;
         if (p.contains("spider")) f |= ENT_SPIDER;
         if (p.contains("sheep")) f |= ENT_QUADRUPED | ENT_SHEEP;
@@ -363,28 +364,45 @@ public final class EntityAndItemCapture121 {
 
         if (isHumanoid) {
             boolean modern64 = (vScale < 1.5f);
-            // Legs
-            addLocalBox(x, y, z, -0.12f * scale, 0.37f * scale, swing * 0.22f, cosY, sinY,
-                    0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
-                    0f, 16f, vScale, 4, 12, 4, entId);
-            addLocalBox(x, y, z, 0.12f * scale, 0.37f * scale, -swing * 0.22f, cosY, sinY,
-                    0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
-                    modern64 ? 16f : 0f, modern64 ? 48f : 16f, modern64 ? vScale : -vScale, 4, 12, 4, entId);
-            // Torso
-            addLocalBox(x, y, z, 0f, 1.12f * scale, 0f, cosY, sinY,
-                    0.25f * scale, 0.37f * scale, 0.125f * scale, bodyYaw, r, g, b, skin,
-                    16f, 16f, vScale, 8, 12, 4, entId);
-            // Arms
-            addLocalBox(x, y, z, -0.37f * scale, 1.12f * scale, -swing * 0.24f, cosY, sinY,
-                    0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
-                    40f, 16f, vScale, 4, 12, 4, entId);
-            addLocalBox(x, y, z, 0.37f * scale, 1.12f * scale, swing * 0.24f, cosY, sinY,
-                    0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
-                    modern64 ? 32f : 40f, modern64 ? 48f : 16f, modern64 ? vScale : -vScale, 4, 12, 4, entId);
-            // Head
-            addTexturedBox((float) x, (float) y + 1.74f * scale, (float) z,
-                    0.25f * scale, 0.25f * scale, 0.25f * scale, headYaw, r, g, b, skin,
-                    0f, 0f, vScale, 8, 8, 8, entId);
+            boolean isVillager = (flags & ENT_VILLAGER) != 0;
+            if (isVillager) {
+                // Villager 64x64 UV sheet: legs (0,22), robe torso (16,20, 8x12x6), folded arms (44,22), tall head (0,0, 8x10x8)
+                addLocalBox(x, y, z, -0.12f * scale, 0.37f * scale, swing * 0.20f, cosY, sinY,
+                        0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin, 0f, 22f, vScale, 4, 12, 4, entId);
+                addLocalBox(x, y, z, 0.12f * scale, 0.37f * scale, -swing * 0.20f, cosY, sinY,
+                        0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin, 0f, 22f, vScale, 4, 12, 4, entId);
+                addLocalBox(x, y, z, 0f, 1.06f * scale, 0f, cosY, sinY,
+                        0.26f * scale, 0.42f * scale, 0.18f * scale, bodyYaw, r, g, b, skin, 16f, 20f, vScale, 8, 12, 6, entId);
+                addLocalBox(x, y, z, -0.35f * scale, 1.10f * scale, 0.08f * scale, cosY, sinY,
+                        0.11f * scale, 0.30f * scale, 0.12f * scale, bodyYaw, r, g, b, skin, 44f, 22f, vScale, 4, 8, 4, entId);
+                addLocalBox(x, y, z, 0.35f * scale, 1.10f * scale, 0.08f * scale, cosY, sinY,
+                        0.11f * scale, 0.30f * scale, 0.12f * scale, bodyYaw, r, g, b, skin, 44f, 22f, vScale, 4, 8, 4, entId);
+                addTexturedBox((float) x, (float) y + 1.76f * scale, (float) z,
+                        0.25f * scale, 0.31f * scale, 0.25f * scale, headYaw, r, g, b, skin, 0f, 0f, vScale, 8, 10, 8, entId);
+            } else {
+                // Legs
+                addLocalBox(x, y, z, -0.12f * scale, 0.37f * scale, swing * 0.22f, cosY, sinY,
+                        0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
+                        0f, 16f, vScale, 4, 12, 4, entId);
+                addLocalBox(x, y, z, 0.12f * scale, 0.37f * scale, -swing * 0.22f, cosY, sinY,
+                        0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
+                        modern64 ? 16f : 0f, modern64 ? 48f : 16f, modern64 ? vScale : -vScale, 4, 12, 4, entId);
+                // Torso
+                addLocalBox(x, y, z, 0f, 1.12f * scale, 0f, cosY, sinY,
+                        0.25f * scale, 0.37f * scale, 0.125f * scale, bodyYaw, r, g, b, skin,
+                        16f, 16f, vScale, 8, 12, 4, entId);
+                // Arms
+                addLocalBox(x, y, z, -0.37f * scale, 1.12f * scale, -swing * 0.24f, cosY, sinY,
+                        0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
+                        40f, 16f, vScale, 4, 12, 4, entId);
+                addLocalBox(x, y, z, 0.37f * scale, 1.12f * scale, swing * 0.24f, cosY, sinY,
+                        0.12f * scale, 0.37f * scale, 0.12f * scale, bodyYaw, r, g, b, skin,
+                        modern64 ? 32f : 40f, modern64 ? 48f : 16f, modern64 ? vScale : -vScale, 4, 12, 4, entId);
+                // Head
+                addTexturedBox((float) x, (float) y + 1.74f * scale, (float) z,
+                        0.25f * scale, 0.25f * scale, 0.25f * scale, headYaw, r, g, b, skin,
+                        0f, 0f, vScale, 8, 8, 8, entId);
+            }
         } else if (mob instanceof Creeper || (flags & ENT_CREEPER) != 0) {
             // 4 short legs + tall torso + head
             addLocalBox(x, y, z, -0.12f, 0.19f, 0.22f + swing * 0.15f, cosY, sinY, 0.12f, 0.19f, 0.12f, bodyYaw, r, g, b, skin, 0f, 16f, vScale, 4, 6, 4, entId);
