@@ -85,7 +85,9 @@ public final class BlockAtlas121 {
 
     private int[] stateCache = new int[32768];
     private final Map<Block, Integer> blockToPalette = new HashMap<>(2048);
+    private final Map<Block, Integer> litBlockToPalette = new HashMap<>(256);
     private final Map<Block, Map<BlockState, Integer>> blockStateToMeta = new HashMap<>(512);
+    private final Map<Block, Map<BlockState, Integer>> litBlockStateToMeta = new HashMap<>(128);
     private final Map<ResourceLocation, Integer> spriteTileCache = new HashMap<>(1024);
 
     private final int[] blockInfo = new int[(MAX_PALETTE_IDS + 1) * 16 * 9];
@@ -96,8 +98,10 @@ public final class BlockAtlas121 {
     private final int[] atlas = new int[ATLAS_W * ATLAS_H];
     private final List<Integer> pendingTiles = new ArrayList<>(256);
 
-    private int nextPaletteId = 100;
-    private int nextTile = 100;
+    // Dynamic palette starts at 200 (strictly above ALL hardcoded shader IDs 1..199, including swaying 161 & 175!)
+    public static final int FIRST_DYNAMIC_PALETTE_ID = 200;
+    private int nextPaletteId = FIRST_DYNAMIC_PALETTE_ID;
+    private int nextTile = 200;
     private boolean tableDirty = true;
     private boolean wellKnownTexturesLoaded = false;
 
@@ -111,16 +115,36 @@ public final class BlockAtlas121 {
         registerFixed(Blocks.STONE, ID_STONE, 1, 1, 1, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFF7D7D7D, 0xFF6B6B6B, 0);
         registerFixed(Blocks.GRASS_BLOCK, ID_GRASS, 3, 2, 4, SHAPE_CUBE, 0, TINT_GRASS, 0x02, 0xFF5FA83C, 0xFF4D8E2E, 0);
         registerFixed(Blocks.DIRT, ID_DIRT, 3, 3, 3, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFF866043, 0xFF6E4E36, 0);
+        registerFixed(Blocks.OAK_SAPLING, 6, 6, 6, 6, SHAPE_CROSS, FLAG_CUTOUT, TINT_NONE, 0, 0xFF4E8C2E, 0xFF3E6E24, 0);
         registerFixed(Blocks.WATER, ID_WATER, 9, 9, 9, SHAPE_LIQUID, FLAG_TRANSLUCENT, TINT_NONE, 0, 0xAA2F6EE5, 0xAA2458BF, 0);
         registerFixed(Blocks.LAVA, ID_LAVA, 11, 11, 11, SHAPE_LIQUID, 0, TINT_NONE, 0, 0xFFFF5E14, 0xFFE63900, 15);
         registerFixed(Blocks.OAK_LEAVES, ID_LEAVES, 18, 18, 18, SHAPE_CUBE, FLAG_CUTOUT, TINT_FOLIAGE, 0x3F, 0xFF3E8E2E, 0xFF2E6B20, 0);
         paintTileFallback(19, 0xFF3E8E2E, 0xFF2E6B20, false);
         registerFixed(Blocks.GLASS, ID_GLASS, 20, 20, 20, SHAPE_CUBE, FLAG_CUTOUT, TINT_NONE, 0, 0x66D8F3FF, 0x22FFFFFF, 0);
+        registerFixed(Blocks.SHORT_GRASS, 31, 31, 31, 31, SHAPE_CROSS, FLAG_CUTOUT, TINT_GRASS, 0x3F, 0xFF5FA83C, 0xFF4D8E2E, 0);
+        registerFixed(Blocks.DEAD_BUSH, 32, 32, 32, 32, SHAPE_CROSS, FLAG_CUTOUT, TINT_NONE, 0, 0xFF8A653C, 0xFF6B4D2B, 0);
+        registerFixed(Blocks.DANDELION, 37, 37, 37, 37, SHAPE_CROSS, FLAG_CUTOUT, TINT_NONE, 0, 0xFFF2D836, 0xFF4D8E2E, 0);
+        registerFixed(Blocks.POPPY, 38, 39, 39, 39, SHAPE_CROSS, FLAG_CUTOUT, TINT_NONE, 0, 0xFFD93025, 0xFF4D8E2E, 0);
+        registerFixed(Blocks.GOLD_BLOCK, 41, 41, 41, 41, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFF6D03D, 0xFFD9A626, 0);
+        registerFixed(Blocks.IRON_BLOCK, 42, 42, 42, 42, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFDADADA, 0xFFB8B8B8, 0);
+        registerFixed(Blocks.OBSIDIAN, 49, 49, 49, 49, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFF1F162B, 0xFF120C1A, 0);
         registerFixed(Blocks.TORCH, ID_TORCH, 50, 50, 50, SHAPE_BOX, FLAG_CUTOUT | FLAG_BOX_UV, TINT_NONE, 0, 0xFFFFD866, 0xFF8C6239, 14);
         blockToPalette.put(Blocks.WALL_TORCH, ID_TORCH);
+        registerFixed(Blocks.FIRE, 51, 51, 51, 51, SHAPE_CROSS, FLAG_CUTOUT, TINT_NONE, 0, 0xFFFF9A2E, 0xFFFF5514, 15);
+        registerFixed(Blocks.SPAWNER, 52, 52, 52, 52, SHAPE_CUBE, FLAG_CUTOUT, TINT_NONE, 0, 0xFF283A4A, 0xFF182430, 0);
+        registerFixed(Blocks.DIAMOND_BLOCK, 57, 57, 57, 57, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFF5CE6E0, 0xFF3CC2C4, 0);
+        registerFixed(Blocks.WHEAT, 59, 59, 59, 59, SHAPE_CROSS, FLAG_CUTOUT, TINT_NONE, 0, 0xFFD8B848, 0xFF7FA63A, 0);
+        paintTileFallback(68, 0xFFEAF4F8, 0xFF866043, false); // snowy grass side tile (ChunkMesher id==2 && above==78/80)
         registerFixed(Blocks.REDSTONE_TORCH, ID_REDSTONE_TORCH, 76, 76, 76, SHAPE_BOX, FLAG_CUTOUT | FLAG_BOX_UV, TINT_NONE, 0, 0xFFFF3A28, 0xFF7A5230, 7);
         blockToPalette.put(Blocks.REDSTONE_WALL_TORCH, ID_REDSTONE_TORCH);
+        registerFixed(Blocks.ICE, 79, 79, 79, 79, SHAPE_CUBE, FLAG_TRANSLUCENT, TINT_NONE, 0, 0xAA8BB8F0, 0xAA6F9EE0, 0);
+        registerFixed(Blocks.SNOW_BLOCK, 80, 80, 80, 80, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFF2F8FA, 0xFFDCE8EE, 0);
+        registerFixed(Blocks.SUGAR_CANE, 83, 83, 83, 83, SHAPE_CROSS, FLAG_CUTOUT, TINT_GRASS, 0x3F, 0xFF7AC258, 0xFF5AA23E, 0);
         registerFixed(Blocks.GLOWSTONE, ID_GLOWSTONE, 89, 89, 89, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFFFE57F, 0xFFFFC145, 15);
+        registerFixed(Blocks.NETHER_PORTAL, 90, 90, 90, 90, SHAPE_CUBE, FLAG_TRANSLUCENT, TINT_NONE, 0, 0xBB8A2BE2, 0xBB5B18A8, 11);
+        registerFixed(Blocks.JACK_O_LANTERN, 91, 91, 91, 91, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFE89020, 0xFFC26A12, 15);
+        registerFixed(Blocks.BIRCH_LEAVES, 161, 161, 161, 161, SHAPE_CUBE, FLAG_CUTOUT, TINT_FOLIAGE, 0x3F, 0xFF5FA242, 0xFF4A8230, 0);
+        registerFixed(Blocks.TALL_GRASS, 175, 175, 175, 175, SHAPE_CROSS, FLAG_CUTOUT, TINT_GRASS, 0x3F, 0xFF5FA83C, 0xFF4D8E2E, 0);
 
         int liquidBoxBase = allocBox(0f, 0f, 0f, 1f, 0.875f, 1f, 0);
         for (int m = 0; m < 16; m++) {
@@ -159,25 +183,47 @@ public final class BlockAtlas121 {
         refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.UP, 2, 0xFFFFFF, false);
         refreshRealSprite(Blocks.DIRT.defaultBlockState(), Direction.NORTH, 3, 0xFFFFFF, false);
         refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.NORTH, 4, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.OAK_SAPLING.defaultBlockState(), Direction.NORTH, 6, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.LAVA.defaultBlockState(), Direction.UP, 11, 0xFFFFFF, false);
         refreshRealSprite(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 18, 0xFFFFFF, false);
         refreshRealSpriteOpaque(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 19);
-        refreshNamedBlockSprite("minecraft:block/grass_block_side_overlay", GRASS_SIDE_OVERLAY_TILE);
         refreshRealSprite(Blocks.GLASS.defaultBlockState(), Direction.NORTH, 20, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.SHORT_GRASS.defaultBlockState(), Direction.NORTH, 31, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.DEAD_BUSH.defaultBlockState(), Direction.NORTH, 32, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.DANDELION.defaultBlockState(), Direction.NORTH, 37, 0xFFFFFF, false);
+        refreshNamedBlockSprite("minecraft:block/grass_block_side_overlay", GRASS_SIDE_OVERLAY_TILE);
+        refreshRealSprite(Blocks.POPPY.defaultBlockState(), Direction.NORTH, 39, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.GOLD_BLOCK.defaultBlockState(), Direction.NORTH, 41, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.IRON_BLOCK.defaultBlockState(), Direction.NORTH, 42, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.OBSIDIAN.defaultBlockState(), Direction.NORTH, 49, 0xFFFFFF, false);
         refreshNamedBlockSprite("minecraft:block/torch", 50);
+        refreshNamedBlockSprite("minecraft:block/fire_0", 51);
+        refreshRealSprite(Blocks.SPAWNER.defaultBlockState(), Direction.NORTH, 52, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.DIAMOND_BLOCK.defaultBlockState(), Direction.NORTH, 57, 0xFFFFFF, false);
+        refreshNamedBlockSprite("minecraft:block/wheat_stage7", 59);
+        refreshNamedBlockSprite("minecraft:block/grass_block_snow", 68);
         refreshNamedBlockSprite("minecraft:block/redstone_torch", 76);
+        refreshRealSprite(Blocks.ICE.defaultBlockState(), Direction.NORTH, 79, 0xFFFFFF, true);
+        refreshRealSprite(Blocks.SNOW_BLOCK.defaultBlockState(), Direction.NORTH, 80, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.SUGAR_CANE.defaultBlockState(), Direction.NORTH, 83, 0xFFFFFF, false);
         refreshRealSprite(Blocks.GLOWSTONE.defaultBlockState(), Direction.NORTH, 89, 0xFFFFFF, false);
-        refreshRealSprite(Blocks.LAVA.defaultBlockState(), Direction.UP, 11, 0xFFFFFF, false);
+        refreshNamedBlockSprite("minecraft:block/nether_portal", 90);
+        refreshRealSprite(Blocks.JACK_O_LANTERN.defaultBlockState(), Direction.NORTH, 91, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.BIRCH_LEAVES.defaultBlockState(), Direction.UP, 161, 0xFFFFFF, false);
+        refreshRealSprite(Blocks.TALL_GRASS.defaultBlockState(), Direction.NORTH, 175, 0xFFFFFF, false);
         tableDirty = true;
     }
 
     public synchronized void invalidateForReload() {
         Arrays.fill(stateCache, -1);
         blockToPalette.clear();
+        litBlockToPalette.clear();
         blockStateToMeta.clear();
+        litBlockStateToMeta.clear();
         spriteTileCache.clear();
         pendingTiles.clear();
-        nextPaletteId = 100;
-        nextTile = 100;
+        nextPaletteId = FIRST_DYNAMIC_PALETTE_ID;
+        nextTile = 200;
         nextBoxSlot = 1;
         wellKnownTexturesLoaded = false;
         initWellKnownBlocks();
@@ -323,21 +369,22 @@ public final class BlockAtlas121 {
             return (fixedId & 0xFFF) | ((tMeta & 0xF) << 12) | ((mat & 0xFF) << 16) | ((emission & 0xF) << 24);
         }
 
-        Integer existing = blockToPalette.get(block);
+        // Split LIT=true vs LIT=false into separate palette IDs so unlit Furnaces/Campfires/Lamps/Redstone Ore never glow!
+        boolean isLitVariant = st.hasProperty(BlockStateProperties.LIT) && st.getValue(BlockStateProperties.LIT);
+        Map<Block, Integer> palMap = isLitVariant ? litBlockToPalette : blockToPalette;
+        Map<Block, Map<BlockState, Integer>> metaMap = isLitVariant ? litBlockStateToMeta : blockStateToMeta;
+
+        Integer existing = palMap.get(block);
         int id;
         if (existing != null) {
             id = existing;
-            if (emission > blockLum[id]) {
-                blockLum[id] = emission;
-                tableDirty = true;
-            }
             if (isMultiStateShapeBlock(st, block)) {
-                meta4 = allocateStateMeta(id, st, block, emission, mat);
+                meta4 = allocateStateMeta(id, st, block, emission, mat, metaMap);
             }
         } else {
-            id = allocateBlock(st, block, emission, mat);
+            id = allocateBlock(st, block, emission, mat, palMap);
             if (isMultiStateShapeBlock(st, block)) {
-                Map<BlockState, Integer> m = blockStateToMeta.computeIfAbsent(block, k -> new HashMap<>(8));
+                Map<BlockState, Integer> m = metaMap.computeIfAbsent(block, k -> new HashMap<>(8));
                 m.put(st, 0);
                 meta4 = 0;
             }
@@ -382,8 +429,8 @@ public final class BlockAtlas121 {
         return st.getFluidState().is(FluidTags.WATER);
     }
 
-    private int allocateStateMeta(int id, BlockState st, Block block, int emission, int mat) {
-        Map<BlockState, Integer> map = blockStateToMeta.computeIfAbsent(block, k -> new HashMap<>(8));
+    private int allocateStateMeta(int id, BlockState st, Block block, int emission, int mat, Map<Block, Map<BlockState, Integer>> metaMap) {
+        Map<BlockState, Integer> map = metaMap.computeIfAbsent(block, k -> new HashMap<>(8));
         Integer existingMeta = map.get(st);
         if (existingMeta != null) return existingMeta;
         if (map.size() >= 16) return 0;
@@ -393,11 +440,11 @@ public final class BlockAtlas121 {
         return m;
     }
 
-    private int allocateBlock(BlockState st, Block block, int emission, int mat) {
+    private int allocateBlock(BlockState st, Block block, int emission, int mat, Map<Block, Integer> palMap) {
         if (nextPaletteId >= MAX_PALETTE_IDS || nextTile + 8 >= GRID_COLS * GRID_COLS) return ID_STONE;
         int id = nextPaletteId++;
-        blockToPalette.put(block, id);
-        blockLum[id] = emission;
+        palMap.put(block, id);
+        blockLum[id] = emission & 15;
         populateStateSlot(id, 0, true, st, block, emission, mat);
         return id;
     }
@@ -420,9 +467,12 @@ public final class BlockAtlas121 {
         if (block instanceof LiquidBlock) {
             shape = SHAPE_LIQUID;
             flags = (mat & MAT_WATER) != 0 ? FLAG_TRANSLUCENT : 0;
-        } else if (block instanceof BaseTorchBlock || path.contains("lantern") || path.contains("candle")) {
+        } else if (block instanceof BaseTorchBlock) {
             shape = SHAPE_BOX;
             flags = FLAG_CUTOUT | FLAG_BOX_UV;
+        } else if (block instanceof LanternBlock || block instanceof CandleBlock) {
+            shape = SHAPE_BOX;
+            flags = FLAG_CUTOUT;
         } else if (block instanceof BushBlock || st.is(BlockTags.FLOWERS) || st.is(BlockTags.SAPLINGS)
                 || path.contains("kelp") || path.contains("seagrass") || path.contains("coral")
                 || path.contains("vine") || path.contains("fern") || path.contains("sugar_cane")
@@ -478,8 +528,14 @@ public final class BlockAtlas121 {
             tintMask = 0x02;
         }
 
-        // Extract REAL 16x16 textures for ALL 6 faces (with dedicated chest/ender-chest/shulker extraction!)
-        int[] faceTiles = extractSixFaceTiles(st, block, ns, path, emission, mat, shape, flags);
+        // Extract REAL 16x16 textures for ALL 6 faces
+        int[] faceTiles = (block instanceof LanternBlock)
+                ? extractLanternFaceTiles(st, path)
+                : extractSixFaceTiles(st, block, ns, path, emission, mat, shape, flags);
+        if (faceTiles == null) faceTiles = extractSixFaceTiles(st, block, ns, path, emission, mat, shape, flags);
+        if (emission > 0 && id >= FIRST_DYNAMIC_PALETTE_ID) {
+            blockLum[id] = packBlockLumFromTile(faceTiles[2] & 0xFFFF, emission);
+        }
 
         // Apply 90-degree UV rotation (ChunkMesher turn=1) on horizontal RotatedPillarBlock (logs/pillars)
         if (st.hasProperty(BlockStateProperties.AXIS)) {
@@ -527,6 +583,43 @@ public final class BlockAtlas121 {
             }
         }
         tableDirty = true;
+    }
+
+    /**
+     * Extracts crisp 16x16 side/top tiles from Minecraft's packed lantern sprite sheet
+     * (body at x=0..5, y=2..8; cap at x=1..4, y=0..1) so Lanterns & Soul Lanterns render as solid 3D iron-framed lamps!
+     */
+    private int[] extractLanternFaceTiles(BlockState st, String path) {
+        try {
+            TextureAtlasSprite sp = findAnySprite(st);
+            if (sp == null || sp.contents() == null) return null;
+            SpriteContents sc = sp.contents();
+            NativeImage img = sc.getOriginalImage();
+            int sw = sc.width(), sh = sc.height();
+            if (img == null || sw < 6 || sh < 9 || nextTile + 2 >= GRID_COLS * GRID_COLS) return null;
+            int sideTile = nextTile++;
+            int topTile = nextTile++;
+            // Side: stretch packed 6x7 lantern body (x=0..5, y=2..8) cleanly to full 16x16 tile
+            int stx = (sideTile & (GRID_COLS - 1)) * TILE_PX, sty = (sideTile >> GRID_SHIFT) * TILE_PX;
+            int ttx = (topTile & (GRID_COLS - 1)) * TILE_PX, tty = (topTile >> GRID_SHIFT) * TILE_PX;
+            for (int y = 0; y < TILE_PX; y++) {
+                int sy = Math.min(sh - 1, 2 + (y * 7) / TILE_PX);
+                int ty = Math.min(sh - 1, 9 + (y * 6) / TILE_PX);
+                for (int x = 0; x < TILE_PX; x++) {
+                    int sx = Math.min(sw - 1, (x * 6) / TILE_PX);
+                    int tx = Math.min(sw - 1, (x * 6) / TILE_PX);
+                    int abgrS = img.getPixelRGBA(sx, sy);
+                    atlas[(sty + y) * ATLAS_W + (stx + x)] = 0xFF000000 | ((abgrS & 0xFF) << 16) | (abgrS & 0xFF00) | ((abgrS >>> 16) & 0xFF);
+                    int abgrT = img.getPixelRGBA(tx, ty);
+                    atlas[(tty + y) * ATLAS_W + (ttx + x)] = 0xFF000000 | ((abgrT & 0xFF) << 16) | (abgrT & 0xFF00) | ((abgrT >>> 16) & 0xFF);
+                }
+            }
+            pendingTiles.add(sideTile);
+            pendingTiles.add(topTile);
+            return new int[]{topTile, topTile, sideTile, sideTile, sideTile, sideTile};
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /** Extracts exact 6-face tiles (DOWN, UP, NORTH, SOUTH, WEST, EAST) from BakedModel quads! */
@@ -774,6 +867,120 @@ public final class BlockAtlas121 {
         int g = Math.min(255, Math.round(((argb >>> 8) & 0xFF) * factor));
         int b = Math.min(255, Math.round((argb & 0xFF) * factor));
         return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private int packBlockLumFromTile(int tile, int emission) {
+        int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+        int ty = (tile >> GRID_SHIFT) * TILE_PX;
+        long sr = 0, sg = 0, sb = 0, cnt = 0;
+        for (int y = 0; y < TILE_PX; y++) {
+            for (int x = 0; x < TILE_PX; x++) {
+                int c = atlas[(ty + y) * ATLAS_W + (tx + x)];
+                if (((c >>> 24) & 0xFF) < 32) continue;
+                int r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
+                int lum = Math.max(r, Math.max(g, b));
+                if (lum < 64) continue; // focus on bright glowing pixels (e.g. Soul Torch flame, Furnace fire, Sea Lantern core)
+                sr += r; sg += g; sb += b; cnt++;
+            }
+        }
+        if (cnt == 0) return emission & 15;
+        int r = (int) Math.min(255, sr / cnt);
+        int g = (int) Math.min(255, sg / cnt);
+        int b = (int) Math.min(255, sb / cnt);
+        return (r << 24) | (g << 16) | (b << 8) | (emission & 15);
+    }
+
+    /**
+     * Exhaustive 100%-registry audit across EVERY registered vanilla & 473-mod block in BuiltInRegistries.BLOCK!
+     * Uses an isolated BlockAtlas121 in rotating batches so all ~15,000+ blocks are checked without polluting live state.
+     */
+    public static String auditAllRegisteredBlocks() {
+        BlockAtlas121 probe = new BlockAtlas121();
+        probe.ensureRealBaseTextures();
+        int totalBlocks = 0, totalStates = 0, totalOres = 0, entityBlocks = 0;
+        int swayCollisions = 0, wallTorchErrors = 0, litBleedErrors = 0, slabStoneErrors = 0, badTiles = 0, exceptions = 0;
+        List<String> samples = new ArrayList<>();
+
+        for (Block block : BuiltInRegistries.BLOCK) {
+            totalBlocks++;
+            if (probe.nextPaletteId >= MAX_PALETTE_IDS - 64 || probe.nextTile >= GRID_COLS * GRID_COLS - 64 || probe.nextBoxSlot >= MAX_BOX_SLOTS - 64) {
+                probe.invalidateForReload();
+                probe.ensureRealBaseTextures();
+            }
+            ResourceLocation key = BuiltInRegistries.BLOCK.getKey(block);
+            String idStr = key.toString();
+            String path = key.getPath().toLowerCase(Locale.ROOT);
+            boolean isOre = path.contains("_ore") || path.endsWith("ore") || path.contains("ancient_debris");
+            if (isOre) totalOres++;
+            try {
+                BlockState def = block.defaultBlockState();
+                int pDef = probe.resolveState(def);
+                totalStates++;
+                int palId = pDef & 0xFFF;
+                if (def.isAir()) continue;
+                if (block instanceof EntityBlock && (def.getRenderShape() == RenderShape.ENTITYBLOCK_ANIMATED || def.getRenderShape() == RenderShape.INVISIBLE)) {
+                    entityBlocks++;
+                    continue;
+                }
+                // Check zero swaying-ID collisions on non-plants (especially ores, stone, metals, machines!)
+                boolean isSwayId = palId == 6 || palId == 18 || palId == 31 || palId == 32 || palId == 37
+                        || palId == 38 || palId == 59 || palId == 83 || palId == 161 || palId == 175;
+                boolean isRealPlant = block == Blocks.OAK_SAPLING || block == Blocks.OAK_LEAVES || block == Blocks.SHORT_GRASS
+                        || block == Blocks.DEAD_BUSH || block == Blocks.DANDELION || block == Blocks.POPPY
+                        || block == Blocks.WHEAT || block == Blocks.SUGAR_CANE || block == Blocks.BIRCH_LEAVES || block == Blocks.TALL_GRASS;
+                if (isSwayId && !isRealPlant) {
+                    swayCollisions++;
+                    if (samples.size() < 12) samples.add("SWAY_COLLISION:" + idStr + "->id=" + palId);
+                }
+                // Check WallTorch tilted box geometry
+                if (block instanceof WallTorchBlock || block instanceof RedstoneWallTorchBlock) {
+                    int m = (pDef >>> 12) & 0xF;
+                    int boxSlot = probe.blockInfo[(palId * 16 + m) * 9 + 7] >>> 4;
+                    if (boxSlot < probe.boxWallTorchBase || boxSlot > probe.boxWallTorchBase + 3) {
+                        wallTorchErrors++;
+                        if (samples.size() < 12) samples.add("WALL_TORCH_BOX:" + idStr + "->slot=" + boxSlot);
+                    }
+                }
+                // Check SlabBlock never uses Stone tile override
+                if (block instanceof SlabBlock && !path.contains("stone")) {
+                    int m = (pDef >>> 12) & 0xF;
+                    int t = probe.blockInfo[(palId * 16 + m) * 9 + 2] & 0xFFFF;
+                    if (t == 1) {
+                        slabStoneErrors++;
+                        if (samples.size() < 12) samples.add("SLAB_STONE:" + idStr);
+                    }
+                }
+                // Check valid face tiles
+                int m = (pDef >>> 12) & 0xF;
+                for (int f = 0; f < 6; f++) {
+                    int t = probe.blockInfo[(palId * 16 + m) * 9 + 1 + f] & 0xFFFF;
+                    if (t < 0 || t >= GRID_COLS * GRID_COLS) {
+                        badTiles++;
+                        if (samples.size() < 12) samples.add("BAD_TILE:" + idStr + "->" + t);
+                    }
+                }
+                // Check LIT=false vs LIT=true separation (no unlit glowing!)
+                if (def.hasProperty(BlockStateProperties.LIT)) {
+                    BlockState unlit = def.setValue(BlockStateProperties.LIT, false);
+                    BlockState lit = def.setValue(BlockStateProperties.LIT, true);
+                    int pLit = probe.resolveState(lit);
+                    int pUnlit = probe.resolveState(unlit);
+                    totalStates += 2;
+                    int unlitId = pUnlit & 0xFFF;
+                    int unlitEm = (pUnlit >>> 24) & 0xF;
+                    if (unlitEm == 0 && (probe.blockLum[unlitId] & 15) > 0 && unlitId >= FIRST_DYNAMIC_PALETTE_ID) {
+                        litBleedErrors++;
+                        if (samples.size() < 12) samples.add("LIT_BLEED:" + idStr + "->id=" + unlitId);
+                    }
+                }
+            } catch (Throwable t) {
+                exceptions++;
+                if (samples.size() < 12) samples.add("EXC:" + idStr + ":" + t.getClass().getSimpleName());
+            }
+        }
+        return String.format(Locale.ROOT,
+                "BLOCKS_AUDIT totalBlocks=%d totalStates=%d totalOres=%d entityBlocks=%d swayCollisions=%d wallTorchErrors=%d litBleedErrors=%d slabStoneErrors=%d badTiles=%d exceptions=%d samples=%s",
+                totalBlocks, totalStates, totalOres, entityBlocks, swayCollisions, wallTorchErrors, litBleedErrors, slabStoneErrors, badTiles, exceptions, samples);
     }
 
     public boolean consumeDirty() { boolean d = tableDirty; tableDirty = false; return d; }

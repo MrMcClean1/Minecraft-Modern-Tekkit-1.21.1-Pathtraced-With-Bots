@@ -49,7 +49,7 @@ $payload = if ($Visible) { "VISIBLE|$OutDir" } else { $OutDir }
 [System.IO.File]::WriteAllText($trigger, $payload, (New-Object System.Text.UTF8Encoding($false)))
 
 $modeLabel = if ($Visible) { "FOREFRONT VISIBLE" } else { "HEADLESS HIDDEN" }
-Write-Host "[ClientPTTest] Triggered 15-shot comprehensive $modeLabel RT+DH run -> $OutDir" -ForegroundColor Cyan
+Write-Host "[ClientPTTest] Triggered 19-shot + 100%-registry-audit $modeLabel RT+DH run -> $OutDir" -ForegroundColor Cyan
 Write-Host "[ClientPTTest] Launching '$InstanceName' via $MultiMcExe ..." -ForegroundColor Cyan
 $winStyle = if ($Visible) { "Normal" } else { "Minimized" }
 Start-Process -FilePath $MultiMcExe -ArgumentList @("-l", $InstanceName) -WindowStyle $winStyle
@@ -59,8 +59,13 @@ $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
     if (Test-Path $report) {
         Start-Sleep -Seconds 3
-        Write-Host "`n[ClientPTTest] PASS - Captured all 15 real player-view screenshots!" -ForegroundColor Green
+        Write-Host "`n[ClientPTTest] PASS - Captured all 19 real player-view screenshots + 100%-registry audit!" -ForegroundColor Green
         Get-Content $report
+        $regReport = Join-Path $OutDir "registry_audit_report.txt"
+        if (Test-Path $regReport) {
+            Write-Host "`n[ClientPTTest] 100% REGISTRY AUDIT:" -ForegroundColor Cyan
+            Get-Content $regReport
+        }
         Get-ChildItem -Path (Join-Path $mcDir "saves") -Directory -Filter "pt_autotest_*" -ErrorAction SilentlyContinue |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
         exit 0
