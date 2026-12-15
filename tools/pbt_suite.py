@@ -561,10 +561,14 @@ def main() -> int:
     for dim_key in ("the_nether", "the_end", "aether", "twilight"):
         assert dim_key in dim_src, f"Missing dimension profile for {dim_key}"
     assert "isNether || isEnd" in dim_src, "End dimension must disable daytime FX_CINEMATIC_SKY!"
-    assert "extractSixFaceTiles" in atlas_src and "extractEntityBlockTiles" in atlas_src and "ID_TORCH = 50" in atlas_src
+    assert "extractSixFaceTiles" in atlas_src and "RenderShape.ENTITYBLOCK_ANIMATED" in atlas_src and "ID_TORCH = 50" in atlas_src
+    assert "captureBlockEntitiesAndLights" in ent_src and "AtlasIndex" in ent_src and "toSkinTexelClamped" in ent_src
+    assert "captureBlockBreakingCracks" in ent_src and "destroy_stage_" in ent_src
+    pt_main_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/ModernTekkitPT.java").read_text(encoding="utf-8")
+    assert "AFTER_TRANSLUCENT_BLOCKS" in pt_main_src and "renderTargetedBlockOutline" in pt_main_src
     assert "FLAG_WATERLOGGED = 16" in atlas_src and "FLAG_WATERLOGGED = 16" in cmesh_src
     assert "Math.min(8, aabbs.size())" in atlas_src and "PipeBlock" in atlas_src and "!Block.isShapeFullBlock(vs)" in atlas_src
-    print("  PASS  28_pbt_keys_dims_and_pt_guis    (6-face blocks, Chests, Torches, 8-box VoxelShapes, End void sky, disjoint flags)")
+    print("  PASS  28_pbt_keys_dims_and_pt_guis    (6-face blocks, BER Chests/Shulkers, breaking cracks, block outline, particles/weather)")
 
     print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 28/28 suites PASSED (0 failures)")
     return 0

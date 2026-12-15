@@ -1,10 +1,21 @@
 package com.mrmcclean.moderntekkitpt;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mrmcclean.moderntekkitpt.gui.PathTracerOptionsScreen121;
 import com.mrmcclean.moderntekkitpt.vk.VulkanHardwareTracer;
+import net.minecraft.client.GraphicsStatus;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -214,9 +225,48 @@ public final class ModernTekkitPT {
     }
 
     private void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+        Minecraft mc = Minecraft.getInstance();
+        RenderLevelStageEvent.Stage targetStage = (mc != null && mc.options != null
+                && mc.options.graphicsMode().get() == GraphicsStatus.FABULOUS)
+                ? RenderLevelStageEvent.Stage.AFTER_LEVEL
+                : RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS;
+        if (event.getStage() == targetStage) {
             tracer.onFrameEnd(event.getCamera(), event.getProjectionMatrix(), event.getPartialTick().getGameTimeDeltaPartialTick(false));
+            if (tracer.isPathBActive()) {
+                renderTargetedBlockOutline(mc, event);
+            }
         }
+    }
+
+    /** Re-draws the crisp vanilla block-selection wireframe outline over the path-traced block under the crosshair. */
+    private static void renderTargetedBlockOutline(Minecraft mc, RenderLevelStageEvent event) {
+        if (mc == null || mc.level == null || mc.cameraEntity == null || mc.options.hideGui) return;
+        if (!(mc.hitResult instanceof BlockHitResult bhr) || bhr.getType() != HitResult.Type.BLOCK) return;
+        BlockPos bp = bhr.getBlockPos();
+        BlockState st = mc.level.getBlockState(bp);
+        if (st.isAir() || !mc.level.getWorldBorder().isWithinBounds(bp)) return;
+        VoxelShape shape = st.getShape(mc.level, bp, CollisionContext.of(mc.cameraEntity));
+        if (shape.isEmpty()) return;
+
+        Vec3 camPos = event.getCamera().getPosition();
+        double ox = bp.getX() - camPos.x;
+        double oy = bp.getY() - camPos.y;
+        double oz = bp.getZ() - camPos.z;
+        PoseStack ps = event.getPoseStack();
+        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+        VertexConsumer vc = buffers.getBuffer(RenderType.lines());
+        PoseStack.Pose pose = ps.last();
+        shape.forAllEdges((x0, y0, z0, x1, y1, z1) -> {
+            float dx = (float) (x1 - x0), dy = (float) (y1 - y0), dz = (float) (z1 - z0);
+            float len = Mth.sqrt(dx * dx + dy * dy + dz * dz);
+            if (len < 1e-6f) return;
+            dx /= len; dy /= len; dz /= len;
+            vc.addVertex(pose, (float) (x0 + ox), (float) (y0 + oy), (float) (z0 + oz))
+                    .setColor(0.0f, 0.0f, 0.0f, 0.45f).setNormal(pose, dx, dy, dz);
+            vc.addVertex(pose, (float) (x1 + ox), (float) (y1 + oy), (float) (z1 + oz))
+                    .setColor(0.0f, 0.0f, 0.0f, 0.45f).setNormal(pose, dx, dy, dz);
+        });
+        buffers.endBatch(RenderType.lines());
     }
 
     /** Captures at RenderFrameEvent.Post so first-person held items, HUD, and open PT Options GUIs are included! */
@@ -567,8 +617,19 @@ public final class ModernTekkitPT {
                 sl.setBlockAndUpdate(base.offset(-1, 0, 7), infuserSt);
                 sl.setBlockAndUpdate(base.offset(-2, 0, 7), Blocks.GLOWSTONE.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(3, 0, 7), ae2Ctrl.defaultBlockState());
+                // Unobstructed foreground Chest showcase (z=3, facing NORTH directly toward camera!):
+                // Single Oak Chest, Seamless Double Oak Chest (LEFT+RIGHT), Ender Chest, Trapped Chest, Shulker Box!
+                sl.setBlockAndUpdate(base.offset(4, 0, 3), Blocks.CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH));
+                sl.setBlockAndUpdate(base.offset(1, 0, 3), Blocks.CHEST.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH)
+                        .setValue(net.minecraft.world.level.block.ChestBlock.TYPE, net.minecraft.world.level.block.state.properties.ChestType.LEFT));
+                sl.setBlockAndUpdate(base.offset(2, 0, 3), Blocks.CHEST.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH)
+                        .setValue(net.minecraft.world.level.block.ChestBlock.TYPE, net.minecraft.world.level.block.state.properties.ChestType.RIGHT));
+                sl.setBlockAndUpdate(base.offset(-1, 0, 3), Blocks.ENDER_CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.EnderChestBlock.FACING, Direction.NORTH));
+                sl.setBlockAndUpdate(base.offset(-2, 0, 3), Blocks.TRAPPED_CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH));
+                sl.setBlockAndUpdate(base.offset(-3, 0, 3), Blocks.RED_SHULKER_BOX.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(2, 0, 7), Blocks.CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH));
-                sl.setBlockAndUpdate(base.offset(3, 0, 6), Blocks.ENDER_CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.EnderChestBlock.FACING, Direction.NORTH));
                 sl.setBlockAndUpdate(base.offset(-2, 0, 6), Blocks.FURNACE.defaultBlockState()
                         .setValue(net.minecraft.world.level.block.FurnaceBlock.FACING, Direction.NORTH)
                         .setValue(net.minecraft.world.level.block.FurnaceBlock.LIT, true));
@@ -586,17 +647,17 @@ public final class ModernTekkitPT {
                 for (int lx = 4; lx <= 6; lx++) for (int lz = 6; lz <= 8; lz++) sl.setBlockAndUpdate(base.offset(lx, 4, lz), Blocks.OAK_LEAVES.defaultBlockState());
 
                 // 6 Real Skinned Mobs ALL facing the player (yaw=180 -> -Z toward camera!) + 4 Ground Items!
-                spawnPoseMob(sl, EntityType.COW, base.getX() - 2.6, base.getY(), base.getZ() + 4.9, 165f);
-                spawnPoseMob(sl, EntityType.CREEPER, base.getX() - 1.3, base.getY(), base.getZ() + 4.9, 175f);
-                spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() - 0.1, base.getY(), base.getZ() + 4.8, 180f);
-                spawnPoseMob(sl, EntityType.VILLAGER, base.getX() + 1.1, base.getY(), base.getZ() + 4.8, 185f);
-                spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 2.3, base.getY(), base.getZ() + 4.9, 195f);
-                spawnPoseMob(sl, EntityType.SPIDER, base.getX() + 3.6, base.getY(), base.getZ() + 4.8, 200f);
+                spawnPoseMob(sl, EntityType.COW, base.getX() - 2.6, base.getY(), base.getZ() + 5.2, 165f);
+                spawnPoseMob(sl, EntityType.CREEPER, base.getX() - 1.3, base.getY(), base.getZ() + 5.2, 175f);
+                spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() - 0.1, base.getY(), base.getZ() + 5.1, 180f);
+                spawnPoseMob(sl, EntityType.VILLAGER, base.getX() + 1.1, base.getY(), base.getZ() + 5.1, 185f);
+                spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 2.3, base.getY(), base.getZ() + 5.2, 195f);
+                spawnPoseMob(sl, EntityType.SPIDER, base.getX() + 3.6, base.getY(), base.getZ() + 5.1, 200f);
 
-                spawnGroundItem(sl, base.getX() - 1.2, base.getY() + 0.3, base.getZ() + 3.5, new ItemStack(Items.DIAMOND_SWORD));
-                spawnGroundItem(sl, base.getX() - 0.2, base.getY() + 0.3, base.getZ() + 3.5, new ItemStack(Items.TORCH));
-                spawnGroundItem(sl, base.getX() + 0.8, base.getY() + 0.3, base.getZ() + 3.5, new ItemStack(Items.DIAMOND_BLOCK));
-                spawnGroundItem(sl, base.getX() + 1.8, base.getY() + 0.3, base.getZ() + 3.5, new ItemStack(Items.IRON_PICKAXE));
+                spawnGroundItem(sl, base.getX() - 1.2, base.getY() + 0.3, base.getZ() + 1.9, new ItemStack(Items.DIAMOND_SWORD));
+                spawnGroundItem(sl, base.getX() - 0.2, base.getY() + 0.3, base.getZ() + 1.9, new ItemStack(Items.TORCH));
+                spawnGroundItem(sl, base.getX() + 0.8, base.getY() + 0.3, base.getZ() + 1.9, new ItemStack(Items.DIAMOND_BLOCK));
+                spawnGroundItem(sl, base.getX() + 1.8, base.getY() + 0.3, base.getZ() + 1.9, new ItemStack(Items.IRON_PICKAXE));
 
                 var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
                 if (p != null) p.teleportTo(base.getX() + 0.5, base.getY() + 1.8, base.getZ() - 0.2);

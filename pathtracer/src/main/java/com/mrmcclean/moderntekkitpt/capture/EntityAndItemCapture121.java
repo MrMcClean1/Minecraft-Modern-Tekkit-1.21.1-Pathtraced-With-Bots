@@ -9,18 +9,25 @@ import com.mrmcclean.moderntekkitpt.vk.core.VkLive;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.MultiPlayerGameMode;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -35,7 +42,11 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.lwjgl.opengl.GL11C;
 
 import java.io.InputStream;
@@ -57,15 +68,17 @@ public final class EntityAndItemCapture121 {
     public static final int MAX_BOXES = 2048;
     public static final int MAX_QUADS = 32768;
     public static final int MAX_LIGHTS = 128;
-    public static final int MAX_SKIN_LAYERS = 384;
+    public static final int MAX_SKIN_LAYERS = 512;
 
-    // Reflection handles for extracting ResourceLocation texture from any CompositeRenderType (one-time init)
+    // Reflection handles for extracting ResourceLocation texture & active block-breaking cracks (one-time init)
     private static final Field RT_STATE_FIELD;
     private static final Field CS_TEX_FIELD;
     private static final Field TS_TEX_FIELD;
+    private static final Field LR_DESTROYING_FIELD;
+    private static final Field GM_DESTROY_POS_FIELD;
 
     static {
-        Field fState = null, fTex = null, fRl = null;
+        Field fState = null, fTex = null, fRl = null, fDest = null, fGmPos = null;
         try {
             Class<?> crt = Class.forName("net.minecraft.client.renderer.RenderType$CompositeRenderType");
             fState = crt.getDeclaredField("state");
@@ -76,9 +89,19 @@ public final class EntityAndItemCapture121 {
             fRl = RenderStateShard.TextureStateShard.class.getDeclaredField("texture");
             fRl.setAccessible(true);
         } catch (Throwable ignored) {}
+        try {
+            fDest = LevelRenderer.class.getDeclaredField("destroyingBlocks");
+            fDest.setAccessible(true);
+        } catch (Throwable ignored) {}
+        try {
+            fGmPos = MultiPlayerGameMode.class.getDeclaredField("destroyBlockPos");
+            fGmPos.setAccessible(true);
+        } catch (Throwable ignored) {}
         RT_STATE_FIELD = fState;
         CS_TEX_FIELD = fTex;
         TS_TEX_FIELD = fRl;
+        LR_DESTROYING_FIELD = fDest;
+        GM_DESTROY_POS_FIELD = fGmPos;
     }
 
     // Legacy box arrays (used by headless VkLiveHarness)
@@ -105,7 +128,10 @@ public final class EntityAndItemCapture121 {
     private final float[] skinVScale = new float[MAX_SKIN_LAYERS];
     private final Map<ResourceLocation, Integer> entitySkinMap = new HashMap<>(256);
     private final Map<Item, Integer> itemSkinMap = new HashMap<>(256);
-    private final Map<RenderType, Integer> rtSkinCache = new HashMap<>(128);
+    private final Map<TextureAtlasSprite, Integer> spriteSkinMap = new IdentityHashMap<>(256);
+    private final Map<TextureAtlas, AtlasIndex> atlasIndexCache = new IdentityHashMap<>(16);
+    private final Map<RenderType, RenderTypeInfo> rtInfoCache = new HashMap<>(128);
+    private final int[] destroyStageSkins = new int[]{-2, -2, -2, -2, -2, -2, -2, -2, -2, -2};
     private int skinCount = 0;
     private boolean skinsDirty = false;
 
@@ -141,7 +167,11 @@ public final class EntityAndItemCapture121 {
     public void invalidateSkins() {
         entitySkinMap.clear();
         itemSkinMap.clear();
-        rtSkinCache.clear();
+        spriteSkinMap.clear();
+        atlasIndexCache.clear();
+        rtInfoCache.clear();
+        Arrays.fill(destroyStageSkins, -2);
+        captureSource.clearConsumers();
         skinCount = 0;
         skinsDirty = false;
     }
@@ -227,8 +257,12 @@ public final class EntityAndItemCapture121 {
             if (heldLum > 0) addLight((float) camPos.x, (float) (camPos.y - yOrigin), (float) camPos.z, heldLum);
         }
 
-        // Modded Machine & Active BlockEntity Dynamic Lights
-        if (s.machineLights) captureMachineLights(level, camPos, yOrigin);
+        // Real 3D BlockEntityRenderers (Single & Double Chests, Trapped & Ender Chests, Shulker Boxes, Beds,
+        // Signs, Banners, Bells, Decorated Pots, Skulls, Sophisticated Storage chests, etc.) + Machine Dynamic Lights!
+        captureBlockEntitiesAndLights(level, mc, camPos, yOrigin, partialTick, s.machineLights);
+
+        // Real animated block-breaking cracks (destroy_stage_0..9.png) wrapped around every block being mined!
+        captureBlockBreakingCracks(level, mc, camPos, yOrigin);
     }
 
     /** Captures 100% exact posed 3D quads directly from Minecraft's EntityRenderer for any vanilla or modded entity! */
@@ -266,19 +300,74 @@ public final class EntityAndItemCapture121 {
         return (entityFlags(e.getType()) & ENT_SKIP) != 0;
     }
 
-    /** Resolves a RenderType to a uSkins layer index (-2 = skip/filter, -1 = solid untextured tint, >=0 = skin layer). */
-    private int resolveRenderTypeSkin(RenderType rt) {
-        if (rt == null) return -2;
-        Integer cached = rtSkinCache.get(rt);
-        if (cached != null) return cached;
+    private static final RenderTypeInfo RT_SKIP = new RenderTypeInfo(-2, null);
+    private static final RenderTypeInfo RT_SOLID = new RenderTypeInfo(-1, null);
 
-        int resolved = computeRenderTypeSkin(rt);
-        rtSkinCache.put(rt, resolved);
+    private record RenderTypeInfo(int skin, AtlasIndex atlas) {}
+
+    /** Fast 16x16 spatial UV grid over any Minecraft TextureAtlas (chest.png, beds.png, shulker_boxes.png, signs.png, blocks.png). */
+    private static final class AtlasIndex {
+        @SuppressWarnings("unchecked")
+        private final List<TextureAtlasSprite>[] cells = new List[256];
+        private final TextureAtlasSprite[] all;
+
+        AtlasIndex(TextureAtlas ta) {
+            Collection<TextureAtlasSprite> vals = ta.getTextures().values();
+            List<TextureAtlasSprite> list = new ArrayList<>(vals.size());
+            for (TextureAtlasSprite sp : vals) {
+                if (sp == null || sp.contents() == null) continue;
+                String name = sp.contents().name().getPath();
+                if ("missingno".equals(name)) continue;
+                list.add(sp);
+                int gx0 = Math.max(0, Math.min(15, (int) Math.floor(sp.getU0() * 16f)));
+                int gx1 = Math.max(0, Math.min(15, (int) Math.floor(sp.getU1() * 16f)));
+                int gy0 = Math.max(0, Math.min(15, (int) Math.floor(sp.getV0() * 16f)));
+                int gy1 = Math.max(0, Math.min(15, (int) Math.floor(sp.getV1() * 16f)));
+                for (int gy = gy0; gy <= gy1; gy++) {
+                    for (int gx = gx0; gx <= gx1; gx++) {
+                        int idx = gy * 16 + gx;
+                        if (cells[idx] == null) cells[idx] = new ArrayList<>(4);
+                        cells[idx].add(sp);
+                    }
+                }
+            }
+            this.all = list.toArray(new TextureAtlasSprite[0]);
+        }
+
+        static boolean contains(TextureAtlasSprite sp, float u, float v) {
+            return u >= sp.getU0() - 1e-4f && u <= sp.getU1() + 1e-4f
+                    && v >= sp.getV0() - 1e-4f && v <= sp.getV1() + 1e-4f;
+        }
+
+        TextureAtlasSprite find(float u, float v, TextureAtlasSprite hint) {
+            if (hint != null && contains(hint, u, v)) return hint;
+            int gx = Math.max(0, Math.min(15, (int) Math.floor(u * 16f)));
+            int gy = Math.max(0, Math.min(15, (int) Math.floor(v * 16f)));
+            List<TextureAtlasSprite> bucket = cells[gy * 16 + gx];
+            if (bucket != null) {
+                for (int i = 0, n = bucket.size(); i < n; i++) {
+                    TextureAtlasSprite sp = bucket.get(i);
+                    if (contains(sp, u, v)) return sp;
+                }
+            }
+            for (TextureAtlasSprite sp : all) {
+                if (contains(sp, u, v)) return sp;
+            }
+            return null;
+        }
+    }
+
+    private RenderTypeInfo resolveRenderTypeInfo(RenderType rt) {
+        if (rt == null) return RT_SKIP;
+        RenderTypeInfo cached = rtInfoCache.get(rt);
+        if (cached != null) return cached;
+        RenderTypeInfo resolved = computeRenderTypeInfo(rt);
+        rtInfoCache.put(rt, resolved);
         return resolved;
     }
 
-    private int computeRenderTypeSkin(RenderType rt) {
-        if (rt.mode() != VertexFormat.Mode.QUADS) return -2;
+    private RenderTypeInfo computeRenderTypeInfo(RenderType rt) {
+        if (rt.mode() != VertexFormat.Mode.QUADS) return RT_SKIP;
         String full = rt.toString().toLowerCase(Locale.ROOT);
         // Extract ONLY the RenderType name before ':' (CompositeState always contains "texture=" which contains "text"!)
         int colon = full.indexOf(':');
@@ -288,15 +377,59 @@ public final class EntityAndItemCapture121 {
                 || rtName.contains("lines") || rtName.contains("line_strip")
                 || rtName.contains("leash") || rtName.contains("debug") || rtName.contains("beacon_beam")
                 || rtName.contains("water_mask") || rtName.contains("end_portal") || rtName.contains("crumbling")) {
-            return -2;
+            return RT_SKIP;
         }
         ResourceLocation tex = extractTextureFromRenderType(rt);
-        if (tex == null) return -1;
+        if (tex == null) return RT_SOLID;
         String path = tex.getPath().toLowerCase(Locale.ROOT);
-        if (path.contains("shadow") || path.contains("glint") || path.contains("font") || path.startsWith("textures/atlas/")) {
-            return -2;
+        if (path.contains("shadow") || path.contains("glint") || path.contains("font")) {
+            return RT_SKIP;
         }
-        return loadTextureIntoSkinAtlasCached(tex);
+        // Check if this RenderType binds a Minecraft TextureAtlas (chest.png, beds.png, shulker_boxes.png, signs.png, blocks.png)
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.getTextureManager() != null && path.startsWith("textures/atlas/")) {
+            AbstractTexture at = mc.getTextureManager().getTexture(tex);
+            if (at instanceof TextureAtlas ta) {
+                AtlasIndex idx = atlasIndexCache.computeIfAbsent(ta, AtlasIndex::new);
+                return new RenderTypeInfo(-1, idx);
+            }
+            return RT_SKIP;
+        }
+        int sk = loadTextureIntoSkinAtlasCached(tex);
+        return new RenderTypeInfo(sk, null);
+    }
+
+    private int loadSpriteIntoSkinAtlasCached(TextureAtlasSprite sp) {
+        if (sp == null) return -1;
+        Integer cached = spriteSkinMap.get(sp);
+        if (cached != null) return cached;
+        if (skinCount >= MAX_SKIN_LAYERS) return -1;
+        int loaded = -1;
+        try {
+            SpriteContents sc = sp.contents();
+            if (sc != null) {
+                NativeImage img = sc.getOriginalImage();
+                int sw = sc.width(), sh = sc.height();
+                if (img != null && sw > 0 && sh > 0) {
+                    int layer = skinCount++;
+                    int base = layer * 4096;
+                    skinVScale[layer] = (sh * 2 == sw) ? 2.0f : 1.0f;
+                    for (int y = 0; y < 64; y++) {
+                        int sy = Math.min(sh - 1, (y * sh) / 64);
+                        for (int x = 0; x < 64; x++) {
+                            int sx = Math.min(sw - 1, (x * sw) / 64);
+                            int abgr = img.getPixelRGBA(sx, sy);
+                            int a = (abgr >>> 24) & 0xFF, b = (abgr >>> 16) & 0xFF, g = (abgr >>> 8) & 0xFF, r = abgr & 0xFF;
+                            skinPixels[base + y * 64 + x] = (a << 24) | (r << 16) | (g << 8) | b;
+                        }
+                    }
+                    skinsDirty = true;
+                    loaded = layer;
+                }
+            }
+        } catch (Throwable ignored) {}
+        spriteSkinMap.put(sp, loaded);
+        return loaded;
     }
 
     @SuppressWarnings("unchecked")
@@ -552,10 +685,21 @@ public final class EntityAndItemCapture121 {
         return Math.max(0f, Math.min(63.999f, f * 64f));
     }
 
+    private static float toSkinTexelClamped(float uv) {
+        if (!Float.isFinite(uv)) return 0f;
+        float f = Math.max(0f, Math.min(1f, uv));
+        return Math.min(63.999f, f * 64f);
+    }
+
     private final class QuadCaptureBufferSource implements MultiBufferSource {
-        private final Map<Integer, QuadVertexConsumer> consumers = new HashMap<>(16);
+        private final Map<RenderTypeInfo, QuadVertexConsumer> consumers = new IdentityHashMap<>(32);
         private final List<QuadVertexConsumer> used = new ArrayList<>(16);
         private final NoOpVertexConsumer noop = new NoOpVertexConsumer();
+
+        void clearConsumers() {
+            consumers.clear();
+            used.clear();
+        }
 
         void beginEntity() {
             for (int i = 0; i < used.size(); i++) used.get(i).reset();
@@ -569,12 +713,12 @@ public final class EntityAndItemCapture121 {
 
         @Override
         public VertexConsumer getBuffer(RenderType rt) {
-            int sk = resolveRenderTypeSkin(rt);
-            if (sk == -2) return noop;
-            QuadVertexConsumer qvc = consumers.get(sk);
+            RenderTypeInfo info = resolveRenderTypeInfo(rt);
+            if (info == RT_SKIP) return noop;
+            QuadVertexConsumer qvc = consumers.get(info);
             if (qvc == null) {
-                qvc = new QuadVertexConsumer(sk);
-                consumers.put(sk, qvc);
+                qvc = new QuadVertexConsumer(info);
+                consumers.put(info, qvc);
             }
             if (!qvc.activeInEntity) {
                 qvc.activeInEntity = true;
@@ -585,7 +729,8 @@ public final class EntityAndItemCapture121 {
         }
 
         private final class QuadVertexConsumer implements VertexConsumer {
-            private final int skin;
+            private final RenderTypeInfo info;
+            private TextureAtlasSprite lastSprite = null;
             private final float[] vx = new float[4], vy = new float[4], vz = new float[4];
             private final float[] vu = new float[4], vv = new float[4];
             private final float[] vnx = new float[4], vny = new float[4], vnz = new float[4];
@@ -593,7 +738,7 @@ public final class EntityAndItemCapture121 {
             private int count = 0, cur = -1;
             boolean activeInEntity = false;
 
-            QuadVertexConsumer(int skin) { this.skin = skin; }
+            QuadVertexConsumer(RenderTypeInfo info) { this.info = info; }
 
             void reset() { count = 0; cur = -1; }
 
@@ -604,12 +749,40 @@ public final class EntityAndItemCapture121 {
                         float nx = vnx[0] + vnx[1] + vnx[2] + vnx[3];
                         float ny = vny[0] + vny[1] + vny[2] + vny[3];
                         float nz = vnz[0] + vnz[1] + vnz[2] + vnz[3];
+                        int outSkin = info.skin;
+                        float tu0, tv0, tu1, tv1, tu2, tv2, tu3, tv3;
+                        if (info.atlas != null) {
+                            float uMid = 0.25f * (vu[0] + vu[1] + vu[2] + vu[3]);
+                            float vMid = 0.25f * (vv[0] + vv[1] + vv[2] + vv[3]);
+                            TextureAtlasSprite sp = info.atlas.find(uMid, vMid, lastSprite);
+                            if (sp != null) {
+                                lastSprite = sp;
+                                outSkin = loadSpriteIntoSkinAtlasCached(sp);
+                                float u0 = sp.getU0(), du = sp.getU1() - u0;
+                                float v0 = sp.getV0(), dv = sp.getV1() - v0;
+                                float invU = du > 1e-7f ? (1f / du) : 0f;
+                                float invV = dv > 1e-7f ? (1f / dv) : 0f;
+                                tu0 = toSkinTexelClamped((vu[0] - u0) * invU); tv0 = toSkinTexelClamped((vv[0] - v0) * invV);
+                                tu1 = toSkinTexelClamped((vu[1] - u0) * invU); tv1 = toSkinTexelClamped((vv[1] - v0) * invV);
+                                tu2 = toSkinTexelClamped((vu[2] - u0) * invU); tv2 = toSkinTexelClamped((vv[2] - v0) * invV);
+                                tu3 = toSkinTexelClamped((vu[3] - u0) * invU); tv3 = toSkinTexelClamped((vv[3] - v0) * invV);
+                            } else {
+                                tu0 = toSkinTexel(vu[0]); tv0 = toSkinTexel(vv[0]);
+                                tu1 = toSkinTexel(vu[1]); tv1 = toSkinTexel(vv[1]);
+                                tu2 = toSkinTexel(vu[2]); tv2 = toSkinTexel(vv[2]);
+                                tu3 = toSkinTexel(vu[3]); tv3 = toSkinTexel(vv[3]);
+                            }
+                        } else {
+                            tu0 = toSkinTexel(vu[0]); tv0 = toSkinTexel(vv[0]);
+                            tu1 = toSkinTexel(vu[1]); tv1 = toSkinTexel(vv[1]);
+                            tu2 = toSkinTexel(vu[2]); tv2 = toSkinTexel(vv[2]);
+                            tu3 = toSkinTexel(vu[3]); tv3 = toSkinTexel(vv[3]);
+                        }
                         addRawQuad(
                                 vx[0], vy[0], vz[0], vx[1], vy[1], vz[1], vx[2], vy[2], vz[2], vx[3], vy[3], vz[3],
-                                toSkinTexel(vu[0]), toSkinTexel(vv[0]), toSkinTexel(vu[1]), toSkinTexel(vv[1]),
-                                toSkinTexel(vu[2]), toSkinTexel(vv[2]), toSkinTexel(vu[3]), toSkinTexel(vv[3]),
+                                tu0, tv0, tu1, tv1, tu2, tv2, tu3, tv3,
                                 nx, ny, nz,
-                                skin, tint, activeOverlay, activeEntId);
+                                outSkin, tint, activeOverlay, activeEntId);
                     }
                     count = 0;
                     cur = -1;
@@ -662,33 +835,184 @@ public final class EntityAndItemCapture121 {
         }
     }
 
-    private void captureMachineLights(ClientLevel level, Vec3 camPos, int yOrigin) {
+    /**
+     * Single-pass capture of all nearby BlockEntities (up to 56 blocks):
+     * 1. Invokes Minecraft's real BlockEntityRenderer for Single & Double Chests, Trapped & Ender Chests,
+     *    Shulker Boxes, Beds, Signs, Hanging Signs, Banners, Bells, Decorated Pots, Skulls, Enchanting Books,
+     *    Conduits, Sophisticated Storage chests, and every modded animated block entity (with live opening lids & 3D latches!).
+     * 2. Captures active machine / emissive block-entity dynamic lights.
+     */
+    @SuppressWarnings("unchecked")
+    private void captureBlockEntitiesAndLights(ClientLevel level, Minecraft mc, Vec3 camPos, int yOrigin, float partialTick, boolean machineLights) {
+        BlockEntityRenderDispatcher berDisp = mc != null ? mc.getBlockEntityRenderDispatcher() : null;
         int ccx = ((int) Math.floor(camPos.x)) >> 4;
         int ccz = ((int) Math.floor(camPos.z)) >> 4;
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dz = -2; dz <= 2; dz++) {
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
                 LevelChunk chunk = (LevelChunk) level.getChunk(ccx + dx, ccz + dz, ChunkStatus.FULL, false);
                 if (chunk == null) continue;
                 for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    if (be == null || be.isRemoved()) continue;
                     BlockPos bp = be.getBlockPos();
-                    if (bp.distToCenterSqr(camPos.x, camPos.y, camPos.z) > 48.0 * 48.0) continue;
+                    double distSq = bp.distToCenterSqr(camPos.x, camPos.y, camPos.z);
+                    if (distSq > 56.0 * 56.0) continue;
+
                     BlockState st = be.getBlockState();
-                    int lum = st.getLightEmission();
-                    float mx = bp.getX() + 0.5f, my = (bp.getY() - yOrigin) + 0.5f, mz = bp.getZ() + 0.5f;
-                    if (lum > 0) {
-                        addLight(mx, my, mz, lum);
-                    } else {
-                        int bonus = MACHINE_LIGHT_CACHE.computeIfAbsent(st.getBlock(), blk -> {
-                            String id = BuiltInRegistries.BLOCK.getKey(blk).toString();
-                            if (id.contains("beacon")) return 15;
-                            if (id.startsWith("powah:") || id.startsWith("mekanismgenerators:") || id.contains("reactor")) return 10;
-                            return 0;
-                        });
-                        if (bonus > 0) addLight(mx, my + (bonus == 15 ? 0.5f : 0.35f), mz, bonus);
+                    if (machineLights && distSq <= 48.0 * 48.0) {
+                        int lum = st.getLightEmission();
+                        float mx = bp.getX() + 0.5f, my = (bp.getY() - yOrigin) + 0.5f, mz = bp.getZ() + 0.5f;
+                        if (lum > 0) {
+                            addLight(mx, my, mz, lum);
+                        } else {
+                            int bonus = MACHINE_LIGHT_CACHE.computeIfAbsent(st.getBlock(), blk -> {
+                                String id = BuiltInRegistries.BLOCK.getKey(blk).toString();
+                                if (id.contains("beacon")) return 15;
+                                if (id.startsWith("powah:") || id.startsWith("mekanismgenerators:") || id.contains("reactor")) return 10;
+                                return 0;
+                            });
+                            if (bonus > 0) addLight(mx, my + (bonus == 15 ? 0.5f : 0.35f), mz, bonus);
+                        }
+                    }
+
+                    if (berDisp != null && quadCount < MAX_QUADS - 64) {
+                        try {
+                            BlockEntityRenderer<BlockEntity> ber = (BlockEntityRenderer<BlockEntity>) berDisp.getRenderer(be);
+                            if (ber != null) {
+                                activeEntId = 0; // world-anchored motion vectors (zero SVGF ghosting on stationary chests/beds/signs!)
+                                activeOverlay = 0;
+                                sharedPose.setIdentity();
+                                sharedPose.pushPose();
+                                sharedPose.translate(
+                                        (float) (bp.getX() - originBx),
+                                        (float) ((bp.getY() - yOrigin) - originBy),
+                                        (float) (bp.getZ() - originBz));
+                                captureSource.beginEntity();
+                                try {
+                                    ber.render(be, partialTick, sharedPose, captureSource, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+                                } finally {
+                                    captureSource.finishEntity();
+                                    sharedPose.popPose();
+                                }
+                            }
+                        } catch (Throwable ignored) {}
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Captures animated vanilla/resource-pack block-breaking cracks (destroy_stage_0..9.png) for every block
+     * currently being mined by the local player, other multiplayer players, or AI bots!
+     */
+    private void captureBlockBreakingCracks(ClientLevel level, Minecraft mc, Vec3 camPos, int yOrigin) {
+        if (mc == null || quadCount >= MAX_QUADS - 64) return;
+        BlockPos localPos = null;
+        int localStage = -1;
+        if (mc.gameMode != null && mc.gameMode.isDestroying()) {
+            int stg = mc.gameMode.getDestroyStage();
+            if (stg >= 0 && stg <= 9) {
+                if (GM_DESTROY_POS_FIELD != null) {
+                    try { localPos = (BlockPos) GM_DESTROY_POS_FIELD.get(mc.gameMode); } catch (Throwable ignored) {}
+                }
+                if (localPos == null && mc.hitResult instanceof BlockHitResult bhr && bhr.getType() == HitResult.Type.BLOCK) {
+                    localPos = bhr.getBlockPos();
+                }
+                localStage = stg;
+            }
+        }
+        if (localPos != null && localStage >= 0) {
+            emitBlockCrackQuads(level, localPos, localStage, yOrigin);
+        }
+        // Also capture cracks from other players / bots via LevelRenderer.destroyingBlocks
+        if (LR_DESTROYING_FIELD != null && mc.levelRenderer != null) {
+            try {
+                Object mapObj = LR_DESTROYING_FIELD.get(mc.levelRenderer);
+                if (mapObj instanceof Map<?, ?> map) {
+                    for (Object v : map.values()) {
+                        if (v instanceof BlockDestructionProgress prog) {
+                            BlockPos bp = prog.getPos();
+                            int stg = prog.getProgress();
+                            if (bp == null || stg < 0 || stg > 9) continue;
+                            if (bp.equals(localPos)) continue;
+                            if (bp.distToCenterSqr(camPos.x, camPos.y, camPos.z) > 48.0 * 48.0) continue;
+                            emitBlockCrackQuads(level, bp, stg, yOrigin);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void emitBlockCrackQuads(ClientLevel level, BlockPos pos, int stage, int yOrigin) {
+        int skin = loadDestroyStageSkin(stage);
+        if (skin < 0) return;
+        BlockState st = level.getBlockState(pos);
+        if (st.isAir()) return;
+        VoxelShape shape = st.getShape(level, pos);
+        List<AABB> aabbs = (shape != null && !shape.isEmpty()) ? shape.toAabbs() : List.of(new AABB(0, 0, 0, 1, 1, 1));
+        float bx = pos.getX() - originBx;
+        float by = (pos.getY() - yOrigin) - originBy;
+        float bz = pos.getZ() - originBz;
+        float eps = 0.0045f;
+        int limit = Math.min(4, aabbs.size());
+        for (int i = 0; i < limit; i++) {
+            AABB a = aabbs.get(i);
+            float x0 = bx + (float) a.minX - eps, x1 = bx + (float) a.maxX + eps;
+            float y0 = by + (float) a.minY - eps, y1 = by + (float) a.maxY + eps;
+            float z0 = bz + (float) a.minZ - eps, z1 = bz + (float) a.maxZ + eps;
+            // 6 outward-facing alpha-cutout crack quads around the block's exact VoxelShape AABB
+            addRawQuad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0f, 0f, 63.99f, 0f, 63.99f, 63.99f, 0f, 63.99f, 0f, -1f, 0f, skin, 0xFFFFFF, 0, 0);
+            addRawQuad(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0f, 63.99f, 63.99f, 63.99f, 63.99f, 0f, 0f, 0f, 0f, 1f, 0f, skin, 0xFFFFFF, 0, 0);
+            addRawQuad(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0f, 63.99f, 63.99f, 63.99f, 63.99f, 0f, 0f, 0f, 0f, 0f, -1f, skin, 0xFFFFFF, 0, 0);
+            addRawQuad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0f, 63.99f, 63.99f, 63.99f, 63.99f, 0f, 0f, 0f, 0f, 0f, 1f, skin, 0xFFFFFF, 0, 0);
+            addRawQuad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, 0f, 63.99f, 63.99f, 63.99f, 63.99f, 0f, 0f, 0f, -1f, 0f, 0f, skin, 0xFFFFFF, 0, 0);
+            addRawQuad(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 0f, 63.99f, 63.99f, 63.99f, 63.99f, 0f, 0f, 0f, 1f, 0f, 0f, skin, 0xFFFFFF, 0, 0);
+        }
+    }
+
+    private int loadDestroyStageSkin(int stage) {
+        if (stage < 0 || stage > 9) return -1;
+        if (destroyStageSkins[stage] != -2) return destroyStageSkins[stage];
+        int layer = -1;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.getResourceManager() != null && skinCount < MAX_SKIN_LAYERS) {
+                ResourceLocation rl = ResourceLocation.withDefaultNamespace("textures/block/destroy_stage_" + stage + ".png");
+                var opt = mc.getResourceManager().getResource(rl);
+                if (opt.isPresent()) {
+                    try (InputStream in = opt.get().open(); NativeImage img = NativeImage.read(in)) {
+                        int w = img.getWidth(), h = img.getHeight();
+                        if (w > 0 && h > 0) {
+                            layer = skinCount++;
+                            int base = layer * 4096;
+                            skinVScale[layer] = 1.0f;
+                            for (int y = 0; y < 64; y++) {
+                                int sy = Math.min(h - 1, (y * h) / 64);
+                                for (int x = 0; x < 64; x++) {
+                                    int sx = Math.min(w - 1, (x * w) / 64);
+                                    int abgr = img.getPixelRGBA(sx, sy);
+                                    int a = (abgr >>> 24) & 0xFF;
+                                    // Crisp dark crack lines with clean alpha cutout (visible even on dark coal ore & deepslate!)
+                                    if (a >= 24) {
+                                        int b = (abgr >>> 16) & 0xFF, g = (abgr >>> 8) & 0xFF, r = abgr & 0xFF;
+                                        int lum = (r + g + b) / 3;
+                                        // Slightly brighten very dark inner crack highlight pixels so cracks read cleanly in dark caves too
+                                        int c = lum < 64 ? 0x18 : Math.min(180, lum);
+                                        skinPixels[base + y * 64 + x] = 0xFF000000 | (c << 16) | (c << 8) | c;
+                                    } else {
+                                        skinPixels[base + y * 64 + x] = 0x00000000;
+                                    }
+                                }
+                            }
+                            skinsDirty = true;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        destroyStageSkins[stage] = layer;
+        return layer;
     }
 
     // ---- Legacy box helpers (used by headless VkLiveHarness tests; right-side-up Y-down frame for MobMesher!) ----

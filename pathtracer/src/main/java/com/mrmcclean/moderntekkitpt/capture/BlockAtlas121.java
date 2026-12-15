@@ -253,6 +253,19 @@ public final class BlockAtlas121 {
 
     private int computeStateEntry(BlockState st) {
         Block block = st.getBlock();
+        // Blocks rendered exclusively by BlockEntityRenderer (Single/Double Chests, Trapped/Ender Chests,
+        // Shulker Boxes, Beds, Signs, Banners, Skulls, Decorated Pots, Conduits, Sophisticated Storage chests, etc.)
+        // are captured in exact 3D with animated lids & latches by EntityAndItemCapture121. Skip them in the static
+        // chunk mesh to prevent z-fighting (preserving static water if waterlogged!).
+        if (block instanceof EntityBlock) {
+            RenderShape rs = st.getRenderShape();
+            if (rs == RenderShape.ENTITYBLOCK_ANIMATED || rs == RenderShape.INVISIBLE) {
+                if (st.hasProperty(BlockStateProperties.WATERLOGGED) && st.getValue(BlockStateProperties.WATERLOGGED)) {
+                    return ID_WATER & 0xFFF;
+                }
+                return 0;
+            }
+        }
         int emission = st.getLightEmission() & 0x0F;
         int mat = classifyMaterialFlags(st);
         int meta4 = 0;
@@ -455,13 +468,8 @@ public final class BlockAtlas121 {
         tableDirty = true;
     }
 
-    /** Extracts exact 6-face tiles (DOWN, UP, NORTH, SOUTH, WEST, EAST), including Chest/EnderChest/Shulker entity sheets! */
+    /** Extracts exact 6-face tiles (DOWN, UP, NORTH, SOUTH, WEST, EAST) from BakedModel quads! */
     private int[] extractSixFaceTiles(BlockState st, Block block, String ns, String path, int emission, int mat, int shape, int flags) {
-        if (block instanceof ChestBlock || block instanceof EnderChestBlock || block instanceof ShulkerBoxBlock) {
-            int[] special = extractEntityBlockTiles(st, block, path);
-            if (special != null) return special;
-        }
-
         boolean translucent = (flags & FLAG_TRANSLUCENT) != 0;
         int[] out = new int[6];
         int fallbackTile = -1;
@@ -494,105 +502,6 @@ public final class BlockAtlas121 {
             if (out[f] < 0) out[f] = fallbackTile;
         }
         return out;
-    }
-
-    /**
-     * Extracts real Chest / Trapped Chest / Ender Chest / Shulker Box face tiles directly from Minecraft's
-     * 64x64 entity texture sheets so chests show their wood frame, dark lid seam, and front metallic latch!
-     */
-    private int[] extractEntityBlockTiles(BlockState st, Block block, String path) {
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc == null || mc.getResourceManager() == null) return null;
-            String texPath;
-            boolean isShulker = block instanceof ShulkerBoxBlock;
-            if (block instanceof EnderChestBlock) texPath = "textures/entity/chest/ender.png";
-            else if (path.contains("trapped")) texPath = "textures/entity/chest/trapped.png";
-            else if (isShulker) texPath = "textures/entity/shulker/shulker.png";
-            else texPath = "textures/entity/chest/normal.png";
-
-            ResourceLocation rl = ResourceLocation.withDefaultNamespace(texPath);
-            var opt = mc.getResourceManager().getResource(rl);
-            if (opt.isEmpty()) return null;
-
-            int topTile, sideTile, frontTile;
-            try (InputStream in = opt.get().open(); NativeImage img = NativeImage.read(in)) {
-                int w = img.getWidth(), h = img.getHeight();
-                if (w < 64 || h < 64) return null;
-                topTile = nextTile++;
-                sideTile = nextTile++;
-                frontTile = nextTile++;
-                if (isShulker) {
-                    blitSubRectToTile(img, 16, 0, 16, 16, topTile);
-                    blitSubRectToTile(img, 0, 16, 16, 16, sideTile);
-                    blitSubRectToTile(img, 16, 16, 16, 16, frontTile);
-                } else {
-                    // Vanilla 64x64 chest sheet: top lid (14,0,14x14), side lid (0,14,14x5)+base (0,33,14x10), front lid (42,14,14x5)+base (42,33,14x10)+latch (1,1,2x4)
-                    blitSubRectToTile(img, 14, 0, 14, 14, topTile);
-                    blitChestSideToTile(img, 0, sideTile, false);
-                    blitChestSideToTile(img, 42, frontTile, true);
-                }
-            }
-
-            Direction facing = st.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
-                    ? st.getValue(BlockStateProperties.HORIZONTAL_FACING)
-                    : (st.hasProperty(BlockStateProperties.FACING) ? st.getValue(BlockStateProperties.FACING) : Direction.NORTH);
-            int[] out = {topTile, topTile, sideTile, sideTile, sideTile, sideTile};
-            int faceIdx = switch (facing) {
-                case DOWN -> 0;
-                case UP -> 1;
-                case NORTH -> 2;
-                case SOUTH -> 3;
-                case WEST -> 4;
-                case EAST -> 5;
-            };
-            out[faceIdx] = frontTile;
-            return out;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private void blitSubRectToTile(NativeImage img, int sx0, int sy0, int sw, int sh, int tile) {
-        int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
-        int ty = (tile >> GRID_SHIFT) * TILE_PX;
-        for (int y = 0; y < TILE_PX; y++) {
-            int sy = Math.min(img.getHeight() - 1, sy0 + (y * sh) / TILE_PX);
-            for (int x = 0; x < TILE_PX; x++) {
-                int sx = Math.min(img.getWidth() - 1, sx0 + (x * sw) / TILE_PX);
-                int abgr = img.getPixelRGBA(sx, sy);
-                atlas[(ty + y) * ATLAS_W + (tx + x)] = 0xFF000000 | ((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >>> 16) & 0xFF);
-            }
-        }
-        pendingTiles.add(tile);
-    }
-
-    private void blitChestSideToTile(NativeImage img, int sx0, int tile, boolean drawLatch) {
-        int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
-        int ty = (tile >> GRID_SHIFT) * TILE_PX;
-        for (int y = 0; y < TILE_PX; y++) {
-            // Top 5 rows = lid (y 14..19), bottom 11 rows = base (y 33..43)
-            int sy = y < 5 ? (14 + y) : (33 + Math.min(9, ((y - 5) * 10) / 11));
-            for (int x = 0; x < TILE_PX; x++) {
-                int sx = Math.min(img.getWidth() - 1, sx0 + (x * 14) / TILE_PX);
-                int abgr = img.getPixelRGBA(sx, sy);
-                int argb = 0xFF000000 | ((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >>> 16) & 0xFF);
-                if (y == 5) argb = darkenArgb(argb, 0.45f); // crisp dark lid seam
-                atlas[(ty + y) * ATLAS_W + (tx + x)] = argb;
-            }
-        }
-        if (drawLatch) {
-            // Metallic latch centered on front face (x=7..8, y=4..7) sampled from chest sheet (1,1)
-            int abgr = img.getPixelRGBA(1, 1);
-            int latch = 0xFF000000 | ((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >>> 16) & 0xFF);
-            int latchDark = darkenArgb(latch, 0.72f);
-            for (int y = 4; y <= 7; y++) {
-                for (int x = 7; x <= 8; x++) {
-                    atlas[(ty + y) * ATLAS_W + (tx + x)] = (y == 7) ? latchDark : latch;
-                }
-            }
-        }
-        pendingTiles.add(tile);
     }
 
     private int allocOrReuseSpriteTile(TextureAtlasSprite sp, boolean translucent) {
