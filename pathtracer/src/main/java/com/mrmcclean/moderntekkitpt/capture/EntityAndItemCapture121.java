@@ -245,6 +245,9 @@ public final class EntityAndItemCapture121 {
                         }
                         if (living.isOnFire() || (entityFlags(living.getType()) & ENT_EMISSIVE) != 0) {
                             addLight((float) ex, (float) ey + 1.0f, (float) ez, 14.0f);
+                        } else if (living.hurtTime > 0 || living.deathTime > 0) {
+                            // Subtle local fill so red hit/death flash reads unmistakably even inside pitch-dark caves
+                            addLight((float) ex, (float) ey + Math.max(0.5f, living.getBbHeight() * 0.55f), (float) ez, 7.0f);
                         }
                     }
                 }
@@ -279,7 +282,7 @@ public final class EntityAndItemCapture121 {
             float yaw = Mth.lerp(partialTick, e.yRotO, e.getYRot());
 
             activeEntId = entId;
-            activeOverlay = (e instanceof LivingEntity le && le.hurtTime > 0) ? 0x88FF2020 : 0;
+            activeOverlay = (e instanceof LivingEntity le && (le.hurtTime > 0 || le.deathTime > 0)) ? 0xC8FF1818 : 0;
 
             sharedPose.setIdentity();
             sharedPose.pushPose();
@@ -735,17 +738,19 @@ public final class EntityAndItemCapture121 {
             private final float[] vu = new float[4], vv = new float[4];
             private final float[] vnx = new float[4], vny = new float[4], vnz = new float[4];
             private final int[] vr = new int[4], vg = new int[4], vb = new int[4], va = new int[4];
+            private int uvOverlay = 0;
             private int count = 0, cur = -1;
             boolean activeInEntity = false;
 
             QuadVertexConsumer(RenderTypeInfo info) { this.info = info; }
 
-            void reset() { count = 0; cur = -1; }
+            void reset() { count = 0; cur = -1; uvOverlay = 0; }
 
             void flushIfComplete() {
                 if (count == 4) {
                     if ((va[0] | va[1] | va[2] | va[3]) >= 16) {
                         int tint = ((vr[0] & 255) << 16) | ((vg[0] & 255) << 8) | (vb[0] & 255);
+                        int quadOv = uvOverlay != 0 ? uvOverlay : activeOverlay;
                         float nx = vnx[0] + vnx[1] + vnx[2] + vnx[3];
                         float ny = vny[0] + vny[1] + vny[2] + vny[3];
                         float nz = vnz[0] + vnz[1] + vnz[2] + vnz[3];
@@ -782,10 +787,11 @@ public final class EntityAndItemCapture121 {
                                 vx[0], vy[0], vz[0], vx[1], vy[1], vz[1], vx[2], vy[2], vz[2], vx[3], vy[3], vz[3],
                                 tu0, tv0, tu1, tv1, tu2, tv2, tu3, tv3,
                                 nx, ny, nz,
-                                outSkin, tint, activeOverlay, activeEntId);
+                                outSkin, tint, quadOv, activeEntId);
                     }
                     count = 0;
                     cur = -1;
+                    uvOverlay = 0;
                 }
                 activeInEntity = false;
             }
@@ -816,7 +822,18 @@ public final class EntityAndItemCapture121 {
                 return this;
             }
 
-            @Override public VertexConsumer setUv1(int u, int v) { return this; }
+            @Override
+            public VertexConsumer setUv1(int u, int v) {
+                // Capture Minecraft's OverlayTexture coordinates directly from EntityRenderer:
+                // v == RED_OVERLAY_V (3) = hit/death red flash; v == WHITE_OVERLAY_V (10) & u > 0 = Creeper white swell flash!
+                if (v == OverlayTexture.RED_OVERLAY_V) {
+                    uvOverlay = 0xC8FF1818;
+                } else if (v == OverlayTexture.WHITE_OVERLAY_V && u > 0) {
+                    int alpha = Math.min(235, 70 + u * 12);
+                    uvOverlay = (alpha << 24) | 0xFFFFFF;
+                }
+                return this;
+            }
             @Override public VertexConsumer setUv2(int u, int v) { return this; }
             @Override
             public VertexConsumer setNormal(float nx, float ny, float nz) {

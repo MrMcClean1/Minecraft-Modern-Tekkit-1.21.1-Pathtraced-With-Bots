@@ -560,10 +560,11 @@ def main() -> int:
     assert "GLFW.GLFW_KEY_SEMICOLON" in bots_client and "GLFW.GLFW_KEY_H" not in bots_client
     for dim_key in ("the_nether", "the_end", "aether", "twilight"):
         assert dim_key in dim_src, f"Missing dimension profile for {dim_key}"
-    assert "isNether || isEnd" in dim_src, "End dimension must disable daytime FX_CINEMATIC_SKY!"
+    assert "isNether || isEnd || underground" in dim_src, "End dimension & underground caves must disable outdoor valley mist!"
     assert "extractSixFaceTiles" in atlas_src and "RenderShape.ENTITYBLOCK_ANIMATED" in atlas_src and "ID_TORCH = 50" in atlas_src
     assert "captureBlockEntitiesAndLights" in ent_src and "AtlasIndex" in ent_src and "toSkinTexelClamped" in ent_src
     assert "captureBlockBreakingCracks" in ent_src and "destroy_stage_" in ent_src
+    assert "OverlayTexture.RED_OVERLAY_V" in ent_src and "OverlayTexture.WHITE_OVERLAY_V" in ent_src and "le.deathTime > 0" in ent_src
     pt_main_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/ModernTekkitPT.java").read_text(encoding="utf-8")
     assert "AFTER_TRANSLUCENT_BLOCKS" in pt_main_src and "renderTargetedBlockOutline" in pt_main_src
     assert "FLAG_WATERLOGGED = 16" in atlas_src and "FLAG_WATERLOGGED = 16" in cmesh_src

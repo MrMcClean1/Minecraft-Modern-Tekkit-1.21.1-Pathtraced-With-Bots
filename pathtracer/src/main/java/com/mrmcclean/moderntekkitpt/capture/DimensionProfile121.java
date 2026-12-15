@@ -3,6 +3,8 @@ package com.mrmcclean.moderntekkitpt.capture;
 import com.mrmcclean.moderntekkitpt.PtSettings121;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -159,6 +161,27 @@ public final class DimensionProfile121 {
 
         boolean isNether = "minecraft:the_nether".equals(dim) || level.dimensionType().hasCeiling();
         boolean isEnd = "minecraft:the_end".equals(dim);
+
+        // Underground cave detection via real Minecraft sky light: eliminate blue daytime valley mist in dark caves
+        // while keeping the exact outdoor sky, valley mist, and god rays untouched on the surface!
+        BlockPos camBp = BlockPos.containing(pos.x, pos.y, pos.z);
+        int camSkyLight = Math.max(
+                level.getBrightness(LightLayer.SKY, camBp),
+                level.getBrightness(LightLayer.SKY, camBp.above()));
+        boolean underground = !isNether && !isEnd && camSkyLight <= 2;
+        if (underground) {
+            fogStart = Math.max(96.0f, traceLimit * 0.85f);
+            fogEnd = Math.max(fogStart + 44.0f, traceLimit * 1.18f);
+            f[11] = fogStart;
+            f[15] = fogEnd;
+            fr = 0.012f;
+            fg = 0.014f;
+            fb = 0.020f;
+            f[20] = fr;
+            f[21] = fg;
+            f[22] = fb;
+        }
+
         int effects = 0;
         if (s.fxWet) effects |= FX_WET;
         if (s.fxHaze) effects |= FX_HAZE;
@@ -167,7 +190,7 @@ public final class DimensionProfile121 {
         if (s.fxWaving) effects |= FX_WAVING;
         if (s.fxWaves) effects |= FX_WAVES;
         if (s.fxCinematic) effects |= (FX_CINEMATIC | FX_CINEMATIC_SKY);
-        if (isNether || isEnd) {
+        if (isNether || isEnd || underground) {
             effects &= ~(FX_WET | FX_GODRAYS | FX_HAZE | FX_CINEMATIC_SKY);
         }
 
