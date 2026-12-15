@@ -64,8 +64,10 @@ public final class BlockAtlas121 {
     public static final int ID_LEAVES = 18;
     public static final int ID_GLASS = 20;
     public static final int ID_TORCH = 50;
+    public static final int ID_REDSTONE_TORCH = 76;
     public static final int ID_GLOWSTONE = 89;
     public static final int GRASS_SIDE_OVERLAY_TILE = 38;
+    private int boxStandingTorch = 4, boxWallTorchBase = 5, boxPostFallback = 9;
 
     public static final int TINT_NONE = 0;
     public static final int TINT_GRASS = 1;
@@ -115,6 +117,9 @@ public final class BlockAtlas121 {
         paintTileFallback(19, 0xFF3E8E2E, 0xFF2E6B20, false);
         registerFixed(Blocks.GLASS, ID_GLASS, 20, 20, 20, SHAPE_CUBE, FLAG_CUTOUT, TINT_NONE, 0, 0x66D8F3FF, 0x22FFFFFF, 0);
         registerFixed(Blocks.TORCH, ID_TORCH, 50, 50, 50, SHAPE_BOX, FLAG_CUTOUT | FLAG_BOX_UV, TINT_NONE, 0, 0xFFFFD866, 0xFF8C6239, 14);
+        blockToPalette.put(Blocks.WALL_TORCH, ID_TORCH);
+        registerFixed(Blocks.REDSTONE_TORCH, ID_REDSTONE_TORCH, 76, 76, 76, SHAPE_BOX, FLAG_CUTOUT | FLAG_BOX_UV, TINT_NONE, 0, 0xFFFF3A28, 0xFF7A5230, 7);
+        blockToPalette.put(Blocks.REDSTONE_WALL_TORCH, ID_REDSTONE_TORCH);
         registerFixed(Blocks.GLOWSTONE, ID_GLOWSTONE, 89, 89, 89, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFFFE57F, 0xFFFFC145, 15);
 
         int liquidBoxBase = allocBox(0f, 0f, 0f, 1f, 0.875f, 1f, 0);
@@ -124,11 +129,25 @@ public final class BlockAtlas121 {
         }
 
         // Shared reusable box templates (tileOverride = 0 so every block uses its OWN real face tiles!)
-        allocBox(0f, 0f, 0f, 1f, 0.5f, 1f, 0);                           // box 2: bottom slab
-        allocBox(0f, 0.5f, 0f, 1f, 1f, 1f, 0);                           // box 3: top slab
-        int torchBox = allocBox(0.4375f, 0f, 0.4375f, 0.5625f, 0.625f, 0.5625f, 0); // box 4: standing torch
-        for (int m = 0; m < 16; m++) setBoxRef(ID_TORCH, m, torchBox, 1);
-        allocBox(0.3125f, 0f, 0.3125f, 0.6875f, 1f, 0.6875f, 0);         // box 5: post/pipe fallback
+        allocBox(0f, 0f, 0f, 1f, 0.5f, 1f, 0);                                       // box 2: bottom slab
+        allocBox(0f, 0.5f, 0f, 1f, 1f, 1f, 0);                                       // box 3: top slab
+        boxStandingTorch = allocBox(0.4375f, 0f, 0.4375f, 0.5625f, 0.625f, 0.5625f, 0); // box 4: exact 2x10x2 standing torch
+        // Exact 22.5-degree tilted 2x10x2 wall torches (EAST, WEST, SOUTH, NORTH) mounted snugly on the supporting wall!
+        float ct = (float) Math.cos(Math.toRadians(22.5)), st = (float) Math.sin(Math.toRadians(22.5));
+        boxWallTorchBase = allocTiltedBox(-0.0625f, 0f, -0.0625f, 0.0625f, 0.625f, 0.0625f,
+                ct, -st, 0f, 0.03f,  st, ct, 0f, 0.22f,  0f, 0f, 1f, 0.50f);         // box 5: wall EAST (+X from x=0)
+        allocTiltedBox(-0.0625f, 0f, -0.0625f, 0.0625f, 0.625f, 0.0625f,
+                ct,  st, 0f, 0.97f, -st, ct, 0f, 0.22f,  0f, 0f, 1f, 0.50f);         // box 6: wall WEST (-X from x=1)
+        allocTiltedBox(-0.0625f, 0f, -0.0625f, 0.0625f, 0.625f, 0.0625f,
+                1f, 0f, 0f, 0.50f,  0f, ct,  st, 0.22f,  0f, -st, ct, 0.03f);        // box 7: wall SOUTH (+Z from z=0)
+        allocTiltedBox(-0.0625f, 0f, -0.0625f, 0.0625f, 0.625f, 0.0625f,
+                1f, 0f, 0f, 0.50f,  0f, ct, -st, 0.22f,  0f,  st, ct, 0.97f);        // box 8: wall NORTH (-Z from z=1)
+        for (int m = 0; m < 16; m++) {
+            int ref = (m >= 1 && m <= 4) ? (boxWallTorchBase + (m - 1)) : boxStandingTorch;
+            setBoxRef(ID_TORCH, m, ref, 1);
+            setBoxRef(ID_REDSTONE_TORCH, m, ref, 1);
+        }
+        boxPostFallback = allocBox(0.3125f, 0f, 0.3125f, 0.6875f, 1f, 0.6875f, 0);   // box 9: post/pipe fallback
     }
 
     public void ensureRealBaseTextures() {
@@ -145,6 +164,7 @@ public final class BlockAtlas121 {
         refreshNamedBlockSprite("minecraft:block/grass_block_side_overlay", GRASS_SIDE_OVERLAY_TILE);
         refreshRealSprite(Blocks.GLASS.defaultBlockState(), Direction.NORTH, 20, 0xFFFFFF, false);
         refreshNamedBlockSprite("minecraft:block/torch", 50);
+        refreshNamedBlockSprite("minecraft:block/redstone_torch", 76);
         refreshRealSprite(Blocks.GLOWSTONE.defaultBlockState(), Direction.NORTH, 89, 0xFFFFFF, false);
         refreshRealSprite(Blocks.LAVA.defaultBlockState(), Direction.UP, 11, 0xFFFFFF, false);
         tableDirty = true;
@@ -182,6 +202,31 @@ public final class BlockAtlas121 {
         blockBoxes[o + 7] = tileOverrideOrZero > 0 ? (tileOverrideOrZero + 1f) : 0f;
         for (int f = 8; f < 20; f++) blockBoxes[o + f] = 0f;
         return slot;
+    }
+
+    private int allocTiltedBox(float x0, float y0, float z0, float x1, float y1, float z1,
+                               float m00, float m01, float m02, float px,
+                               float m10, float m11, float m12, float py,
+                               float m20, float m21, float m22, float pz) {
+        if (nextBoxSlot >= MAX_BOX_SLOTS - 1) return 1;
+        int slot = nextBoxSlot++;
+        int o = slot * 20;
+        blockBoxes[o] = x0; blockBoxes[o + 1] = y0; blockBoxes[o + 2] = z0; blockBoxes[o + 3] = 16f; // stick UV bit
+        blockBoxes[o + 4] = x1; blockBoxes[o + 5] = y1; blockBoxes[o + 6] = z1; blockBoxes[o + 7] = 0f;
+        blockBoxes[o + 8] = m00;  blockBoxes[o + 9] = m01;  blockBoxes[o + 10] = m02; blockBoxes[o + 11] = px;
+        blockBoxes[o + 12] = m10; blockBoxes[o + 13] = m11; blockBoxes[o + 14] = m12; blockBoxes[o + 15] = py;
+        blockBoxes[o + 16] = m20; blockBoxes[o + 17] = m21; blockBoxes[o + 18] = m22; blockBoxes[o + 19] = pz;
+        return slot;
+    }
+
+    private static int wallTorchMeta(Direction facing) {
+        return switch (facing) {
+            case EAST -> 1;
+            case WEST -> 2;
+            case SOUTH -> 3;
+            case NORTH -> 4;
+            default -> 0;
+        };
     }
 
     /** Extracts up to 8 exact Minecraft 1.21.1 VoxelShape sub-boxes for any non-cube vanilla or modded block. */
@@ -269,6 +314,14 @@ public final class BlockAtlas121 {
         int emission = st.getLightEmission() & 0x0F;
         int mat = classifyMaterialFlags(st);
         int meta4 = 0;
+
+        if (block == Blocks.TORCH || block == Blocks.WALL_TORCH
+                || block == Blocks.REDSTONE_TORCH || block == Blocks.REDSTONE_WALL_TORCH) {
+            int fixedId = (block == Blocks.TORCH || block == Blocks.WALL_TORCH) ? ID_TORCH : ID_REDSTONE_TORCH;
+            int tMeta = (st.hasProperty(BlockStateProperties.HORIZONTAL_FACING))
+                    ? wallTorchMeta(st.getValue(BlockStateProperties.HORIZONTAL_FACING)) : 0;
+            return (fixedId & 0xFFF) | ((tMeta & 0xF) << 12) | ((mat & 0xFF) << 16) | ((emission & 0xF) << 24);
+        }
 
         Integer existing = blockToPalette.get(block);
         int id;
@@ -367,7 +420,7 @@ public final class BlockAtlas121 {
         if (block instanceof LiquidBlock) {
             shape = SHAPE_LIQUID;
             flags = (mat & MAT_WATER) != 0 ? FLAG_TRANSLUCENT : 0;
-        } else if (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) {
+        } else if (block instanceof BaseTorchBlock || path.contains("lantern") || path.contains("candle")) {
             shape = SHAPE_BOX;
             flags = FLAG_CUTOUT | FLAG_BOX_UV;
         } else if (block instanceof BushBlock || st.is(BlockTags.FLOWERS) || st.is(BlockTags.SAPLINGS)
@@ -455,10 +508,18 @@ public final class BlockAtlas121 {
             setBoxRef(id, 1, 3, 1);
             blockInfo[(id * 16 + 2) * 9] = SHAPE_CUBE;
         } else if (shape == SHAPE_BOX) {
-            int[] exact = allocVoxelShapeBoxes(st);
-            int fallback = (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) ? 4 : 5;
-            int slot = exact != null ? exact[0] : fallback;
-            int cnt = exact != null ? exact[1] : 1;
+            int slot, cnt;
+            if (block instanceof BaseTorchBlock) {
+                int tm = st.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
+                        ? wallTorchMeta(st.getValue(BlockStateProperties.HORIZONTAL_FACING)) : 0;
+                slot = (tm >= 1 && tm <= 4) ? (boxWallTorchBase + (tm - 1)) : boxStandingTorch;
+                cnt = 1;
+            } else {
+                int[] exact = allocVoxelShapeBoxes(st);
+                int fallback = (path.contains("lantern") || path.contains("candle")) ? boxStandingTorch : boxPostFallback;
+                slot = exact != null ? exact[0] : fallback;
+                cnt = exact != null ? exact[1] : 1;
+            }
             if (fillAllMeta) {
                 for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
             } else {

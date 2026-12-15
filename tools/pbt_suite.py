@@ -561,7 +561,9 @@ def main() -> int:
     for dim_key in ("the_nether", "the_end", "aether", "twilight"):
         assert dim_key in dim_src, f"Missing dimension profile for {dim_key}"
     assert "isNether || isEnd || underground" in dim_src, "End dimension & underground caves must disable outdoor valley mist!"
+    assert "unprojectClip" in dim_src and "ambient = 0.0045f" in dim_src
     assert "extractSixFaceTiles" in atlas_src and "RenderShape.ENTITYBLOCK_ANIMATED" in atlas_src and "ID_TORCH = 50" in atlas_src
+    assert "allocTiltedBox" in atlas_src and "Blocks.WALL_TORCH" in atlas_src and "ID_REDSTONE_TORCH = 76" in atlas_src
     assert "captureBlockEntitiesAndLights" in ent_src and "AtlasIndex" in ent_src and "toSkinTexelClamped" in ent_src
     assert "captureBlockBreakingCracks" in ent_src and "destroy_stage_" in ent_src
     assert "OverlayTexture.RED_OVERLAY_V" in ent_src and "OverlayTexture.WHITE_OVERLAY_V" in ent_src and "le.deathTime > 0" in ent_src
