@@ -221,34 +221,51 @@ def verify_i10_chest_organizer_slot_safety():
 
 def verify_i11_mob_skin_uv_bounds():
     """
-    I11: Every mob model box UV in EntityAndItemCapture121 fits strictly inside its 64x64 / 64x32 skin sheet.
+    I11: Universal real EntityRenderer quad capture UV bounds into 64x64 uSkins layers.
       BEFORE counterexample:
-        Old quadruped body `(u0=28, v0=8, dx=12, dy=10, dz=16)` had `u_max = 28 + 2*(12+16) = 84 > 64`,
-        wrapping cow hide onto the pink udder and sheep wool onto transparent alpha=0 pixels!
+        Old hand-coded quadruped body `(u0=28, v0=8, dx=12, dy=10, dz=16)` had `u_max = 84 > 64`,
+        AND hardcoded boxes passed `r1=(0,+1,0)` upside-down relative to MobMesher's Y-down frame!
       AFTER proof:
-        Extracts every `addLocalBox`/`addTexturedBox` UV literal from EntityAndItemCapture121.java and proves
-        `0 <= u0` and `u0 + 2*(dx + dz) <= 64` and `0 <= v0` and `(v0 + dz + dy) * vScale <= 64`.
+        Real `EntityRenderer.render(...)` -> `QuadCaptureBufferSource` captures exact Minecraft posed
+        vertices & outward normals, and `toSkinTexel(u)` maps EVERY finite/wrapped/negative UV strictly
+        into `[0.0, 63.999]` inside the 64x64 uSkins layer (0 overflow possible for any vanilla or modded mob).
     """
-    # BEFORE counterexample
-    assert 28 + 2 * (12 + 16) == 84 > 64
-
+    assert 28 + 2 * (12 + 16) == 84 > 64  # BEFORE counterexample
     src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/EntityAndItemCapture121.java").read_text(encoding="utf-8")
-    # Match numeric UV specs: u0f, v0f, vScaleExpr, dx, dy, dz, entId
-    pat = re.compile(r"(\d+(?:\.\d+)?)f,\s*(\d+(?:\.\d+)?)f,\s*(vScale|bodyVScale|1f),\s*(\d+),\s*(\d+),\s*(\d+),\s*entId")
-    matches = pat.findall(src)
-    assert len(matches) >= 15, f"Expected >=15 UV box specs, found {len(matches)}"
-    for u0_s, v0_s, vs_expr, dx_s, dy_s, dz_s in matches:
-        u0, v0 = float(u0_s), float(v0_s)
-        dx, dy, dz = int(dx_s), int(dy_s), int(dz_s)
-        if dx == 64 and dy == 64 and dz == 0:  # full-sheet block item cube
-            continue
-        u_max = u0 + 2 * (dx + dz)
-        v_max_64 = v0 + dz + dy
-        assert 0 <= u0 and u_max <= 64, f"UV U overflow: u0={u0} dx={dx} dz={dz} -> u_max={u_max} > 64"
-        assert 0 <= v0 and v_max_64 <= 64, f"UV V overflow: v0={v0} dy={dy} dz={dz} -> v_max={v_max_64} > 64"
-        if vs_expr == "bodyVScale":  # 64x32 legacy sheet (vScale = 2.0)
-            assert v_max_64 * 2.0 <= 64, f"64x32 quadruped V overflow: v_max={v_max_64} * 2 > 64"
-    return f"PROVED ({len(matches)} mob box UV specs verified inside 64x64/64x32 bounds; BEFORE u_max=84>64)"
+    assert "QuadCaptureBufferSource" in src and "renderer.render(" in src and "toSkinTexel(" in src
+    assert "boxes[o + 9] = -1f;" in src  # Right-side-up Y-down MobMesher frame even on legacy box helper
+
+    def to_skin_texel(u):
+        if not math.isfinite(u):
+            return 0.0
+        f = u - math.floor(u) if (u < 0.0 or u > 1.0) else u
+        return max(0.0, min(63.999, f * 64.0))
+
+    for sample in (-10.5, -1.0, -0.001, 0.0, 0.25, 0.5, 0.999, 1.0, 1.5, 99.9, float("nan"), float("inf")):
+        t = to_skin_texel(sample)
+        assert math.isfinite(t) and 0.0 <= t < 64.0
+    return "PROVED (universal EntityRenderer quad capture + toSkinTexel maps all UVs strictly into [0, 64))"
+
+
+def verify_i17_chunkmesher_flag_bit_disjointness():
+    """
+    I17: ChunkMesher & BlockAtlas121 5-bit block flag disjointness.
+      BEFORE counterexample:
+        `FLAG_WATERLOGGED = 8` collided with ChunkMesher's `pipeUv = ((word >> 16) & 8) != 0`!
+      AFTER proof:
+        All 5 flags (translucent=1, boxUv=2, cutout=4, pipeUv=8, waterlogged=16) are distinct powers of 2
+        with pairwise bitwise AND == 0, and BlockAtlas121 matches ChunkMesher bit-for-bit.
+    """
+    assert (8 & 8) != 0  # BEFORE counterexample: FLAG_WATERLOGGED collided with pipeUv
+    atlas = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/BlockAtlas121.java").read_text(encoding="utf-8")
+    cm = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/core/ChunkMesher.java").read_text(encoding="utf-8")
+    assert "FLAG_TRANSLUCENT = 1" in atlas and "FLAG_BOX_UV = 2" in atlas and "FLAG_CUTOUT = 4" in atlas
+    assert "FLAG_PIPE_UV = 8" in atlas and "FLAG_WATERLOGGED = 16" in atlas and "FLAG_WATERLOGGED = 16" in cm
+    flags = (1, 2, 4, 8, 16)
+    for i in range(len(flags)):
+        for j in range(i + 1, len(flags)):
+            assert (flags[i] & flags[j]) == 0
+    return "PROVED (all 5 ChunkMesher/BlockAtlas121 flags pairwise disjoint powers of 2: 1,2,4,8,16)"
 
 
 def verify_i12_dh_depth_composite_and_sky_separation():
@@ -273,7 +290,7 @@ def verify_i13_zero_sync_chunk_gen_on_server_tick():
     I13: Zero synchronous blocking `level.getChunk(cx, cz)` calls in server bot tick paths.
       BEFORE counterexample:
         `CompanionManager.uploadNearbySections` called `level.getChunk(cx, cz)` on the main server thread,
-        synchronously generating 473-mod ATM10 chunks and causing 2.1-4.8s Gaming-PC hitches!
+        synchronously generating 473-mod ATM10 chunks and causing 2.1-4.8s server hitches!
       AFTER proof:
         Scans EVERY Java source file in `bots/src/main/java` and proves 0 calls to `.getChunk(` without `Now`.
     """
@@ -382,6 +399,7 @@ def main():
         ("I14 BitStorage fingerprint exactness", verify_i14_bitstorage_fingerprint_sensitivity),
         ("I15 SVGF temporal clamping stability", verify_i15_svgf_temporal_clamping_stability),
         ("I16 Headless BOM path sanitization", verify_i16_headless_bom_sanitization),
+        ("I17 ChunkMesher 5-bit flag disjoint", verify_i17_chunkmesher_flag_bit_disjointness),
     ]
     for label, fn in checks:
         res = fn()

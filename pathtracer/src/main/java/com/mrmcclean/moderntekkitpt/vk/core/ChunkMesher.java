@@ -20,8 +20,8 @@ final class ChunkMesher {
     static final int KIND_FACE = 0, KIND_CROSS = 1, KIND_FACE2 = 3; // 2 is mobs (MobMesher)
     /** BlockTable's FLAG_CUTOUT: a modded full cube with see-through pixels (its leaves, glass). */
     static final int FLAG_CUTOUT = 4;
-    /** BlockTable's FLAG_WATERLOGGED: submerged plant (kelp/seagrass/coral) or waterlogged block treated as contiguous water. */
-    static final int FLAG_WATERLOGGED = 8;
+    /** BlockTable's FLAG_WATERLOGGED (bit 4 = 16, disjoint from translucent=1, boxUv=2, cutout=4, pipeUv=8). */
+    static final int FLAG_WATERLOGGED = 16;
 
     /** One group: corners (x, y, z), 6 indices per square, 2 x 12 ints per square. */
     private static final int[][] CORNERS = {{0, 1, 2}, {0, 2, 3}}; // the quad's two triangles

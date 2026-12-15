@@ -166,10 +166,13 @@ public final class VulkanHardwareTracer {
         int yOrigin = worldCapture.currentYOrigin();
         int rtRadiusBlocks = worldCapture.activeRadiusBlocks();
 
-        // 2. Capture live skinned mobs, players, AI companions, textured dropped items, dynamic held light, & machine lights
+        // 2. Capture live exact-posed entity quads, textured dropped items, dynamic held light, & machine lights
         entityCapture.captureAll(mc.level, camera, mc.player, yOrigin, partialTick);
         entityCapture.flushSkins(vk);
-        vk.setMobs(entityCapture.boxes(), entityCapture.boxCount(), entityCapture.boxEntity());
+        vk.setMobQuads(
+                entityCapture.quadPos(), entityCapture.quadUv(), entityCapture.quadNorm(), entityCapture.quadSkin(),
+                entityCapture.quadTint(), entityCapture.quadOverlay(), entityCapture.quadEnt(),
+                entityCapture.quadCount());
 
         // 3. Fill dimension-accurate camera, exact projection FOV, sky, fog, waves, godrays, & weather uniforms
         float fov = mc.options.fov().get();
@@ -289,6 +292,6 @@ public final class VulkanHardwareTracer {
                 "PathB=%s, GPU=%s, hwRT=%s, SER=%s, Chunks=%d, Palette=%d, Skins=%d, Entities=%d, Lights=%d, GPU=%.2fms",
                 activePathB, deviceName, hwRtSupported, serSupported,
                 worldCapture.uploadedSectionCount(), atlas.paletteSize(),
-                entityCapture.skinLayerCount(), entityCapture.boxCount(), entityCapture.lightCount(), lastTraceMs);
+                entityCapture.skinLayerCount(), entityCapture.quadCount(), entityCapture.lightCount(), lastTraceMs);
     }
 }

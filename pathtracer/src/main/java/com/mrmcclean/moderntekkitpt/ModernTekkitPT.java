@@ -281,8 +281,8 @@ public final class ModernTekkitPT {
             setPlayerHeldItem(mc, new ItemStack(Items.DIAMOND_SWORD, 1));
             autotestStage = 3;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 3 && elapsed >= 4000L) {
-            // Shot 03: Doors, Machines, Pipes, Blocks, Mobs, Trees, Ground Items + Held Diamond Sword in hand!
+        } else if (autotestStage == 3 && elapsed >= 5200L) {
+            // Shot 03: Doors, Machines, Pipes, Chests, Slabs/Stairs, Horizontal Logs, 6 Mobs, Ground Items + Held Sword!
             lockCamera(mc, 0f, 14f);
             captureShot(dir, "03_showcase_doors_machines_pipes_mobs_items.png");
             buildShowcaseStageOnServer(mc, true);
@@ -339,7 +339,7 @@ public final class ModernTekkitPT {
             teleportToNearestVillage(mc);
             autotestStage = 10;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 10 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 18000L)) {
+        } else if (autotestStage == 10 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 90 || elapsed >= 18000L)) {
             // Shot 10: Real Generated Structure (nearest Overworld Village + DH, waiting until village chunks stream!)
             lockCamera(mc, 0f, 22f);
             captureShot(dir, "10_structure_village_pt.png");
@@ -554,41 +554,52 @@ public final class ModernTekkitPT {
                 sl.setBlockAndUpdate(base.offset(-3, -1, 5), Blocks.KELP_PLANT.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(-4, -1, 5), Blocks.SEAGRASS.defaultBlockState());
 
-                // Modded ATM10 Machines + Connected Pipes/Cables run!
+                // Modded ATM10 Machines + Chests (facing player NORTH!) + Lit Furnace + Pipes + Slab/Stairs + Horizontal Log + Torch!
                 Block mekInfuser = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("mekanism:metallurgic_infuser")).orElse(Blocks.BLAST_FURNACE);
                 Block ae2Ctrl = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("ae2:controller")).orElse(Blocks.FURNACE);
                 Block pipeBlock = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("pipez:item_pipe"))
                         .or(() -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("mekanism:basic_universal_cable")))
                         .orElse(Blocks.OAK_FENCE);
-                sl.setBlockAndUpdate(base.offset(-1, 0, 7), mekInfuser.defaultBlockState());
+                BlockState infuserSt = mekInfuser.defaultBlockState();
+                if (infuserSt.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)) {
+                    infuserSt = infuserSt.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH);
+                }
+                sl.setBlockAndUpdate(base.offset(-1, 0, 7), infuserSt);
                 sl.setBlockAndUpdate(base.offset(-2, 0, 7), Blocks.GLOWSTONE.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(3, 0, 7), ae2Ctrl.defaultBlockState());
-                sl.setBlockAndUpdate(base.offset(2, 0, 7), Blocks.CHEST.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(2, 0, 7), Blocks.CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH));
+                sl.setBlockAndUpdate(base.offset(3, 0, 6), Blocks.ENDER_CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.EnderChestBlock.FACING, Direction.NORTH));
+                sl.setBlockAndUpdate(base.offset(-2, 0, 6), Blocks.FURNACE.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.FurnaceBlock.FACING, Direction.NORTH)
+                        .setValue(net.minecraft.world.level.block.FurnaceBlock.LIT, true));
                 // Connected horizontal + vertical pipe run between Chest, Machine, and Wall!
                 sl.setBlockAndUpdate(base.offset(1, 0, 7), pipeBlock.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(1, 1, 7), pipeBlock.defaultBlockState());
                 sl.setBlockAndUpdate(base.offset(2, 1, 7), pipeBlock.defaultBlockState());
-                // Slab + Stairs + Fence
-                sl.setBlockAndUpdate(base.offset(3, 0, 6), Blocks.OAK_SLAB.defaultBlockState());
-                sl.setBlockAndUpdate(base.offset(4, 0, 6), Blocks.OAK_STAIRS.defaultBlockState());
-                // Oak Tree on left (+4, z=7)
-                for (int dy = 0; dy <= 3; dy++) sl.setBlockAndUpdate(base.offset(4, dy, 7), Blocks.OAK_LOG.defaultBlockState());
-                for (int lx = 3; lx <= 5; lx++) for (int lz = 6; lz <= 8; lz++) sl.setBlockAndUpdate(base.offset(lx, 4, lz), Blocks.OAK_LEAVES.defaultBlockState());
+                // Oak Slab + Oak Stairs (unobstructed!) + Standing Torch + Horizontal Oak Log (AXIS=X)
+                sl.setBlockAndUpdate(base.offset(-1, 0, 6), Blocks.OAK_SLAB.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(4, 0, 5), Blocks.OAK_STAIRS.defaultBlockState().setValue(net.minecraft.world.level.block.StairBlock.FACING, Direction.SOUTH));
+                sl.setBlockAndUpdate(base.offset(0, 0, 6), Blocks.TORCH.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(5, 0, 5), Blocks.OAK_LOG.defaultBlockState().setValue(net.minecraft.world.level.block.RotatedPillarBlock.AXIS, Direction.Axis.X));
+                // Oak Tree on left (+5, z=7)
+                for (int dy = 0; dy <= 3; dy++) sl.setBlockAndUpdate(base.offset(5, dy, 7), Blocks.OAK_LOG.defaultBlockState());
+                for (int lx = 4; lx <= 6; lx++) for (int lz = 6; lz <= 8; lz++) sl.setBlockAndUpdate(base.offset(lx, 4, lz), Blocks.OAK_LEAVES.defaultBlockState());
 
-                // 5 Real Skinned Mobs (Cow, Creeper, Zombie, Villager, Sheep) + Ground 2D Sprites & 3D BlockItem!
-                spawnPoseMob(sl, EntityType.COW, base.getX() - 2.3, base.getY(), base.getZ() + 5.6, 155f);
-                spawnPoseMob(sl, EntityType.CREEPER, base.getX() - 0.7, base.getY(), base.getZ() + 5.6, 175f);
-                spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() + 0.6, base.getY(), base.getZ() + 5.4, 185f);
-                spawnPoseMob(sl, EntityType.VILLAGER, base.getX() + 1.9, base.getY(), base.getZ() + 5.5, 195f);
-                spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 3.2, base.getY(), base.getZ() + 5.7, 210f);
+                // 6 Real Skinned Mobs ALL facing the player (yaw=180 -> -Z toward camera!) + 4 Ground Items!
+                spawnPoseMob(sl, EntityType.COW, base.getX() - 2.6, base.getY(), base.getZ() + 4.9, 165f);
+                spawnPoseMob(sl, EntityType.CREEPER, base.getX() - 1.3, base.getY(), base.getZ() + 4.9, 175f);
+                spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() - 0.1, base.getY(), base.getZ() + 4.8, 180f);
+                spawnPoseMob(sl, EntityType.VILLAGER, base.getX() + 1.1, base.getY(), base.getZ() + 4.8, 185f);
+                spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 2.3, base.getY(), base.getZ() + 4.9, 195f);
+                spawnPoseMob(sl, EntityType.SPIDER, base.getX() + 3.6, base.getY(), base.getZ() + 4.8, 200f);
 
-                spawnGroundItem(sl, base.getX() - 1.1, base.getY() + 0.3, base.getZ() + 4.0, new ItemStack(Items.DIAMOND_SWORD));
-                spawnGroundItem(sl, base.getX() - 0.1, base.getY() + 0.3, base.getZ() + 4.0, new ItemStack(Items.TORCH));
-                spawnGroundItem(sl, base.getX() + 0.9, base.getY() + 0.3, base.getZ() + 4.0, new ItemStack(Items.DIAMOND_BLOCK));
-                spawnGroundItem(sl, base.getX() + 1.9, base.getY() + 0.3, base.getZ() + 4.0, new ItemStack(Items.IRON_PICKAXE));
+                spawnGroundItem(sl, base.getX() - 1.2, base.getY() + 0.3, base.getZ() + 3.5, new ItemStack(Items.DIAMOND_SWORD));
+                spawnGroundItem(sl, base.getX() - 0.2, base.getY() + 0.3, base.getZ() + 3.5, new ItemStack(Items.TORCH));
+                spawnGroundItem(sl, base.getX() + 0.8, base.getY() + 0.3, base.getZ() + 3.5, new ItemStack(Items.DIAMOND_BLOCK));
+                spawnGroundItem(sl, base.getX() + 1.8, base.getY() + 0.3, base.getZ() + 3.5, new ItemStack(Items.IRON_PICKAXE));
 
                 var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
-                if (p != null) p.teleportTo(base.getX() + 0.5, base.getY() + 1.8, base.getZ() + 0.2);
+                if (p != null) p.teleportTo(base.getX() + 0.5, base.getY() + 1.8, base.getZ() - 0.2);
             } else {
                 // Live mutation: open both doors, chop tree, place glowing Sea Lantern!
                 placeDoor(sl, base.offset(0, 0, 8), willowDoor, true);
