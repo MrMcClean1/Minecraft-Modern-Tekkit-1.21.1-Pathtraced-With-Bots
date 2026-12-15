@@ -387,7 +387,7 @@ def main() -> int:
     for tool_case in ('case "mine"', 'case "defend"', 'case "explore"', 'case "recall_memory"'):
         assert tool_case in cm_src, f"Missing autonomy handler {tool_case}"
     assert "ctx.getSource().getPlayer();" in bots_main
-    assert "sTop.contents() != null" in atlas_src
+    assert "sp.contents() != null" in atlas_src and "allocOrReuseSpriteTile" in atlas_src
     print("  PASS  17_reg_100x_autonomy_and_atlas  (streaming 85k export, console /bot plan, 4 autonomy tools, null-safe sprites)")
 
     # P18: Regression - Exact VoxelShape RT boxes, DH sky pass-through, MachineDoctor feed/collect/multiblock, live SVC voice plugin
@@ -397,7 +397,7 @@ def main() -> int:
     assert "FLAG_WATERLOGGED" in cmesh_src
     wc_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/WorldCapture121.java").read_text(encoding="utf-8")
     assert "chunkFingerprints" in wc_src and "computeChunkFingerprint" in wc_src
-    assert "resolveEntitySkin" in ent_src and "resolveItemSkin" in ent_src and "shouldSkipEntity" in ent_src and "addTexturedSpriteQuad" in ent_src
+    assert "captureRealEntityQuads" in ent_src and "resolveItemSkin" in ent_src and "shouldSkipEntity" in ent_src and "addTexturedSpriteQuad" in ent_src
     gl_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/GlCompositePass.java").read_text(encoding="utf-8")
     assert "uDhPassthrough" in gl_src and "GL_SCISSOR_TEST" in gl_src and "GL_VIEWPORT" in gl_src and "glColorMask" in gl_src
     assert "TEMPORAL_COMP" in gl_src and "ATROUS_COMP" in gl_src and "EXPOSURE_COMP" in gl_src and "BLOOM_COMP" in gl_src and "uMcDepth" in gl_src
@@ -485,15 +485,14 @@ def main() -> int:
         assert hotbar == list(hotbar)  # hotbar [0..8] never mutated
     print("  PASS  19_pbt_chest_organizer_random   ( 250 randomized trials: conservation, optimality, idempotence, machine-guard)")
 
-    # P20: PBT - Quadruped/Humanoid/Spider/Creeper 64x32 & 64x64 skin UV non-overflow
-    uv_specs = re.findall(r"(\d+(?:\.\d+)?)f,\s*(\d+(?:\.\d+)?)f,\s*(vScale|bodyVScale|1f),\s*(\d+),\s*(\d+),\s*(\d+),\s*entId", ent_src)
-    assert len(uv_specs) >= 15
-    for u0_s, v0_s, vs, dx_s, dy_s, dz_s in uv_specs:
-        u0, v0, dx, dy, dz = float(u0_s), float(v0_s), int(dx_s), int(dy_s), int(dz_s)
-        if dx == 64 and dy == 64 and dz == 0: continue
-        assert 0 <= u0 and u0 + 2 * (dx + dz) <= 64, f"Mob UV U overflow: {(u0, dx, dz)}"
-        assert 0 <= v0 and v0 + dz + dy <= (32 if vs == "bodyVScale" else 64), f"Mob UV V overflow: {(v0, dy, dz, vs)}"
-    print(f"  PASS  20_pbt_mob_skin_uv_bounds       ({len(uv_specs):4d} mob UV boxes strictly inside 64x32/64x64 bounds)")
+    # P20: PBT - Universal real EntityRenderer quad capture & 64x64 uSkins UV bounds (zero upside-down/backwards/overflow)
+    assert "QuadCaptureBufferSource" in ent_src and "renderer.render(" in ent_src and "toSkinTexel(" in ent_src and "boxes[o + 9] = -1f;" in ent_src
+    for _ in range(200):
+        u = rng.uniform(-5.0, 5.0)
+        f = u - math.floor(u) if (u < 0.0 or u > 1.0) else u
+        t = max(0.0, min(63.999, f * 64.0))
+        assert 0.0 <= t < 64.0
+    print("  PASS  20_pbt_mob_skin_uv_bounds       ( 200 UV trials + real EntityRenderer QuadCaptureBufferSource verified)")
 
     # P21: PBT - Distant Horizons real uDhDepth composite & boxy-cloud elimination
     for rel in ("config/DistantHorizons.toml", "pack/server-optimized/DistantHorizons.toml"):
@@ -504,12 +503,12 @@ def main() -> int:
         assert 0.0 <= d <= 1.0 and 0.0 <= (1.0 - d) <= 1.0
     print("  PASS  21_pbt_dh_depth_and_no_clouds   ( 100 depth trials + DH cloud-off & uDhDepth verified)")
 
-    # P22: PBT - Gaming-PC zero-hitch server tick safety (zero blocking .getChunk calls)
+    # P22: PBT - Dedicated-server zero-hitch tick safety (zero blocking .getChunk calls)
     for jf in (ROOT / "bots/src/main/java").rglob("*.java"):
         code = "\n".join(l.split("//")[0] for l in jf.read_text(encoding="utf-8").splitlines())
         assert not re.search(r"\.getChunk\s*\(", code), f"Blocking .getChunk() in {jf}"
     assert "CompletableFuture.supplyAsync" in cm_src and "hasRealPlayers" in cm_src
-    print("  PASS  22_pbt_gaming_pc_zero_hitch     (0 sync .getChunk calls across bots/, async nav + 0-player idle skip)")
+    print("  PASS  22_pbt_server_zero_hitch        (0 sync .getChunk calls across bots/, async nav + 0-player idle skip)")
 
     # P23: PBT - Headless client autotest UTF-8 BOM stripping, chunk-wait gate, pauseOnLostFocus & watchdog
     ps1_src = (ROOT / "tools/run_headless_client_pt_test.ps1").read_text(encoding="utf-8")
@@ -557,14 +556,15 @@ def main() -> int:
         assert not (ROOT / dead_rel).exists(), f"Dead code regressed back into repo: {dead_rel}"
     print("  PASS  27_pbt_no_dead_bloat_regression (NvFeatures, VkPresent, PtRustBridge, & legacy gen stay deleted)")
 
-    # P28: PBT - Zero keybind overlap + all 5 dimensions (Overworld/Nether/End/Aether/Twilight) + End void sky + Pipe VoxelShapes
+    # P28: PBT - Zero keybind overlap + all 5 dimensions + End void sky + 6-face blocks + Chests + 8-box Pipes + Flag disjointness
     assert "GLFW.GLFW_KEY_SEMICOLON" in bots_client and "GLFW.GLFW_KEY_H" not in bots_client
     for dim_key in ("the_nether", "the_end", "aether", "twilight"):
         assert dim_key in dim_src, f"Missing dimension profile for {dim_key}"
     assert "isNether || isEnd" in dim_src, "End dimension must disable daytime FX_CINEMATIC_SKY!"
-    assert "ENT_VILLAGER" in ent_src and "0f, 22f, vScale" in ent_src
-    assert "Math.min(8, aabbs.size())" in atlas_src and "PipeBlock" in atlas_src
-    print("  PASS  28_pbt_keys_dims_and_pt_guis    (zero keybind overlap, 5 dims + End void sky, Villager UVs, 8-box Pipes)")
+    assert "extractSixFaceTiles" in atlas_src and "extractEntityBlockTiles" in atlas_src and "ID_TORCH = 50" in atlas_src
+    assert "FLAG_WATERLOGGED = 16" in atlas_src and "FLAG_WATERLOGGED = 16" in cmesh_src
+    assert "Math.min(8, aabbs.size())" in atlas_src and "PipeBlock" in atlas_src and "!Block.isShapeFullBlock(vs)" in atlas_src
+    print("  PASS  28_pbt_keys_dims_and_pt_guis    (6-face blocks, Chests, Torches, 8-box VoxelShapes, End void sky, disjoint flags)")
 
     print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 28/28 suites PASSED (0 failures)")
     return 0

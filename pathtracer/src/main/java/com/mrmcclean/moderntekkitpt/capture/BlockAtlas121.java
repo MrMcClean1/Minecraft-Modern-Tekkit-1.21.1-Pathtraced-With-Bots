@@ -7,6 +7,7 @@ import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -14,38 +15,26 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
-import net.minecraft.world.level.FoliageColor;
-import net.minecraft.world.level.GrassColor;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.BushBlock;
-import net.minecraft.world.level.block.CrossCollisionBlock;
-import net.minecraft.world.level.block.DoorBlock;
-import net.minecraft.world.level.block.LiquidBlock;
-import net.minecraft.world.level.block.PipeBlock;
-import net.minecraft.world.level.block.SlabBlock;
-import net.minecraft.world.level.block.StairBlock;
-import net.minecraft.world.level.block.TorchBlock;
-import net.minecraft.world.level.block.TrapDoorBlock;
-import net.minecraft.world.level.block.WallBlock;
+import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.client.model.data.ModelData;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.io.InputStream;
+import java.util.*;
 
 /**
  * Dynamic Minecraft 1.21.1 BlockTable + 2048x2048 Real-Texture Atlas builder with O(1) BlockState cache.
- * Extracts real 16x16 vanilla + modded block textures directly from Minecraft 1.21.1's BakedModel
- * sprites (bottom/top/side faces), streams newly discovered tiles to the Vulkan GPU via `vk.setTiles`,
- * and keeps all palette IDs strictly inside `1..4095` so ChunkMesher's 12-bit ID mask can NEVER overflow.
+ * - Samples ALL 6 faces (DOWN/UP/NORTH/SOUTH/WEST/EAST) per BlockState with sprite deduplication + axis UV rotation
+ * - Automatic exact VoxelShape AABB extraction (up to 8 sub-boxes) for ALL non-cube vanilla & 473-mod blocks
+ * - Real 16x16 Chest / Trapped Chest / Ender Chest / Shulker Box textures extracted from entity sheets with latch & facing
+ * - Fixed ID_TORCH=50 with FLAG_BOX_UV=2 for crisp centered torch flames & glow bloom
+ * - Strictly disjoint ChunkMesher flag bits (1=translucent, 2=boxUv, 4=cutout, 8=pipeUv, 16=waterlogged)
+ * - Strictly bounded 12-bit palette IDs (1..4095)
  */
 public final class BlockAtlas121 {
     public static final int GRID_COLS = 128;
@@ -59,9 +48,13 @@ public final class BlockAtlas121 {
     public static final int SHAPE_CROSS = 2;
     public static final int SHAPE_BOX = 3;
     public static final int SHAPE_LIQUID = 4;
+
+    // Strictly disjoint ChunkMesher flag bits (bit 0..4)
     public static final int FLAG_TRANSLUCENT = 1;
+    public static final int FLAG_BOX_UV = 2;
     public static final int FLAG_CUTOUT = 4;
-    public static final int FLAG_WATERLOGGED = 8;
+    public static final int FLAG_PIPE_UV = 8;
+    public static final int FLAG_WATERLOGGED = 16;
 
     public static final int ID_STONE = 1;
     public static final int ID_GRASS = 2;
@@ -70,6 +63,7 @@ public final class BlockAtlas121 {
     public static final int ID_LAVA = 11;
     public static final int ID_LEAVES = 18;
     public static final int ID_GLASS = 20;
+    public static final int ID_TORCH = 50;
     public static final int ID_GLOWSTONE = 89;
     public static final int GRASS_SIDE_OVERLAY_TILE = 38;
 
@@ -83,10 +77,14 @@ public final class BlockAtlas121 {
     public static final int MAT_FOLIAGE = 1 << 3;
 
     private static final RandomSource MODEL_RNG = RandomSource.create(42L);
+    private static final Direction[] SIX_DIRS = {
+            Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST
+    };
 
     private int[] stateCache = new int[32768];
     private final Map<Block, Integer> blockToPalette = new HashMap<>(2048);
     private final Map<Block, Map<BlockState, Integer>> blockStateToMeta = new HashMap<>(512);
+    private final Map<ResourceLocation, Integer> spriteTileCache = new HashMap<>(1024);
 
     private final int[] blockInfo = new int[(MAX_PALETTE_IDS + 1) * 16 * 9];
     private final int[] blockLum = new int[MAX_PALETTE_IDS + 1];
@@ -114,30 +112,31 @@ public final class BlockAtlas121 {
         registerFixed(Blocks.WATER, ID_WATER, 9, 9, 9, SHAPE_LIQUID, FLAG_TRANSLUCENT, TINT_NONE, 0, 0xAA2F6EE5, 0xAA2458BF, 0);
         registerFixed(Blocks.LAVA, ID_LAVA, 11, 11, 11, SHAPE_LIQUID, 0, TINT_NONE, 0, 0xFFFF5E14, 0xFFE63900, 15);
         registerFixed(Blocks.OAK_LEAVES, ID_LEAVES, 18, 18, 18, SHAPE_CUBE, FLAG_CUTOUT, TINT_FOLIAGE, 0x3F, 0xFF3E8E2E, 0xFF2E6B20, 0);
-        paintTileFallback(19, 0xFF3E8E2E, 0xFF2E6B20, false); // solid bounce leaf tile (tile+1)
+        paintTileFallback(19, 0xFF3E8E2E, 0xFF2E6B20, false);
         registerFixed(Blocks.GLASS, ID_GLASS, 20, 20, 20, SHAPE_CUBE, FLAG_CUTOUT, TINT_NONE, 0, 0x66D8F3FF, 0x22FFFFFF, 0);
+        registerFixed(Blocks.TORCH, ID_TORCH, 50, 50, 50, SHAPE_BOX, FLAG_CUTOUT | FLAG_BOX_UV, TINT_NONE, 0, 0xFFFFD866, 0xFF8C6239, 14);
         registerFixed(Blocks.GLOWSTONE, ID_GLOWSTONE, 89, 89, 89, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFFFE57F, 0xFFFFC145, 15);
 
-        int liquidBoxBase = allocBox(0f, 0f, 0f, 1f, 0.875f, 1f, 9);
+        int liquidBoxBase = allocBox(0f, 0f, 0f, 1f, 0.875f, 1f, 0);
         for (int m = 0; m < 16; m++) {
             setBoxRef(ID_WATER, m, liquidBoxBase, 1);
             setBoxRef(ID_LAVA, m, liquidBoxBase, 1);
         }
 
-        allocBox(0f, 0f, 0f, 1f, 0.5f, 1f, 1);       // box 2: bottom slab
-        allocBox(0f, 0.5f, 0f, 1f, 1f, 1f, 1);       // box 3: top slab
-        allocBox(0.4375f, 0f, 0.4375f, 0.5625f, 0.625f, 0.5625f, 89); // box 4: torch/lantern
-        allocBox(0.3125f, 0f, 0.3125f, 0.6875f, 1f, 0.6875f, 1);      // box 5: fence/pipe/cable post
+        // Shared reusable box templates (tileOverride = 0 so every block uses its OWN real face tiles!)
+        allocBox(0f, 0f, 0f, 1f, 0.5f, 1f, 0);                           // box 2: bottom slab
+        allocBox(0f, 0.5f, 0f, 1f, 1f, 1f, 0);                           // box 3: top slab
+        int torchBox = allocBox(0.4375f, 0f, 0.4375f, 0.5625f, 0.625f, 0.5625f, 0); // box 4: standing torch
+        for (int m = 0; m < 16; m++) setBoxRef(ID_TORCH, m, torchBox, 1);
+        allocBox(0.3125f, 0f, 0.3125f, 0.6875f, 1f, 0.6875f, 0);         // box 5: post/pipe fallback
     }
 
-    /** Upgrades the well-known base tiles with Minecraft 1.21.1's active resource-pack sprites (keeping biome-tinted tiles untinted so ChunkMesher tints per-biome with zero double-tinting!). */
     public void ensureRealBaseTextures() {
         if (wellKnownTexturesLoaded) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.getBlockRenderer() == null) return;
         wellKnownTexturesLoaded = true;
         refreshRealSprite(Blocks.STONE.defaultBlockState(), Direction.NORTH, 1, 0xFFFFFF, false);
-        // Keep grass top (2) and oak leaves (18/19) untinted grayscale because ChunkMesher applies live per-column biome tint!
         refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.UP, 2, 0xFFFFFF, false);
         refreshRealSprite(Blocks.DIRT.defaultBlockState(), Direction.NORTH, 3, 0xFFFFFF, false);
         refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.NORTH, 4, 0xFFFFFF, false);
@@ -145,16 +144,17 @@ public final class BlockAtlas121 {
         refreshRealSpriteOpaque(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 19);
         refreshNamedBlockSprite("minecraft:block/grass_block_side_overlay", GRASS_SIDE_OVERLAY_TILE);
         refreshRealSprite(Blocks.GLASS.defaultBlockState(), Direction.NORTH, 20, 0xFFFFFF, false);
+        refreshNamedBlockSprite("minecraft:block/torch", 50);
         refreshRealSprite(Blocks.GLOWSTONE.defaultBlockState(), Direction.NORTH, 89, 0xFFFFFF, false);
         refreshRealSprite(Blocks.LAVA.defaultBlockState(), Direction.UP, 11, 0xFFFFFF, false);
         tableDirty = true;
     }
 
-    /** Clears all cached textures and palette entries so switching Resource Packs live updates Path B immediately! */
     public synchronized void invalidateForReload() {
         Arrays.fill(stateCache, -1);
         blockToPalette.clear();
         blockStateToMeta.clear();
+        spriteTileCache.clear();
         pendingTiles.clear();
         nextPaletteId = 100;
         nextTile = 100;
@@ -162,24 +162,6 @@ public final class BlockAtlas121 {
         wellKnownTexturesLoaded = false;
         initWellKnownBlocks();
         tableDirty = true;
-    }
-
-    private static int activeGrassTint() {
-        try {
-            int c = GrassColor.get(0.5, 0.5) & 0xFFFFFF;
-            return c != 0 ? c : 0x79C05A;
-        } catch (Throwable ignored) {
-            return 0x79C05A;
-        }
-    }
-
-    private static int activeFoliageTint() {
-        try {
-            int c = FoliageColor.get(0.5, 0.5) & 0xFFFFFF;
-            return c != 0 ? c : 0x59AE30;
-        } catch (Throwable ignored) {
-            return 0x59AE30;
-        }
     }
 
     private void registerFixed(Block block, int id, int bot, int top, int side, int shape, int flags, int tintType, int tintMask, int cA, int cB, int lum) {
@@ -191,30 +173,21 @@ public final class BlockAtlas121 {
         defineShapeAllMeta(id, shape, flags, tintType, tintMask, bot, top, side);
     }
 
-    /**
-     * Packs one sub-box in ChunkMesher's exact 20-float layout:
-     *   [0..2]=lo(x0,y0,z0), [3]=aw(0), [4..6]=hi(x1,y1,z1), [7]=tileOverride(0=use blockInfo face tiles, or tile+1), [8..19]=0.
-     */
     private int allocBox(float x0, float y0, float z0, float x1, float y1, float z1, int tileOverrideOrZero) {
         if (nextBoxSlot >= MAX_BOX_SLOTS - 1) return 1;
         int slot = nextBoxSlot++;
         int o = slot * 20;
-        blockBoxes[o] = x0;
-        blockBoxes[o + 1] = y0;
-        blockBoxes[o + 2] = z0;
-        blockBoxes[o + 3] = 0f;
-        blockBoxes[o + 4] = x1;
-        blockBoxes[o + 5] = y1;
-        blockBoxes[o + 6] = z1;
+        blockBoxes[o] = x0; blockBoxes[o + 1] = y0; blockBoxes[o + 2] = z0; blockBoxes[o + 3] = 0f;
+        blockBoxes[o + 4] = x1; blockBoxes[o + 5] = y1; blockBoxes[o + 6] = z1;
         blockBoxes[o + 7] = tileOverrideOrZero > 0 ? (tileOverrideOrZero + 1f) : 0f;
         for (int f = 8; f < 20; f++) blockBoxes[o + f] = 0f;
         return slot;
     }
 
-    /** Extracts real Minecraft 1.21.1 VoxelShape AABBs (up to 4 sub-boxes) for any non-cube modded block. */
+    /** Extracts up to 8 exact Minecraft 1.21.1 VoxelShape sub-boxes for any non-cube vanilla or modded block. */
     private int[] allocVoxelShapeBoxes(BlockState st) {
         try {
-            VoxelShape vs = st.getShape(EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO);
+            VoxelShape vs = st.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
             if (vs == null || vs.isEmpty()) return null;
             List<AABB> aabbs = vs.toAabbs();
             if (aabbs.isEmpty()) return null;
@@ -244,31 +217,20 @@ public final class BlockAtlas121 {
         blockInfo[o + 7] = (boxSlot << 4) | (count & 15);
     }
 
-    private void defineShapeSingleMeta(int id, int meta, int shape, int flags, int tintType, int tintMask,
-                                       int bot, int top, int north, int south, int west, int east) {
+    private void defineShapeSingleMeta(int id, int meta, int shape, int flags, int tintType, int tintMask, int[] faceTiles6) {
         int word = (shape & 15) | ((tintType & 15) << 4) | ((tintMask & 63) << 8) | (flags << 16);
         int o = (id * 16 + (meta & 15)) * 9;
         blockInfo[o] = word;
-        blockInfo[o + 1] = bot;
-        blockInfo[o + 2] = top;
-        blockInfo[o + 3] = north;
-        blockInfo[o + 4] = south;
-        blockInfo[o + 5] = west;
-        blockInfo[o + 6] = east;
+        for (int f = 0; f < 6; f++) blockInfo[o + 1 + f] = faceTiles6[f];
     }
 
     private void defineShapeAllMeta(int id, int shape, int flags, int tintType, int tintMask, int bot, int top, int side) {
-        int word = (shape & 15) | ((tintType & 15) << 4) | ((tintMask & 63) << 8) | (flags << 16);
-        for (int m = 0; m < 16; m++) {
-            int o = (id * 16 + m) * 9;
-            blockInfo[o] = word;
-            blockInfo[o + 1] = bot;
-            blockInfo[o + 2] = top;
-            blockInfo[o + 3] = side;
-            blockInfo[o + 4] = side;
-            blockInfo[o + 5] = side;
-            blockInfo[o + 6] = side;
-        }
+        int[] ft = {bot, top, side, side, side, side};
+        for (int m = 0; m < 16; m++) defineShapeSingleMeta(id, m, shape, flags, tintType, tintMask, ft);
+    }
+
+    private void defineShapeAllMeta6(int id, int shape, int flags, int tintType, int tintMask, int[] faceTiles6) {
+        for (int m = 0; m < 16; m++) defineShapeSingleMeta(id, m, shape, flags, tintType, tintMask, faceTiles6);
     }
 
     /** O(1) cached BlockState resolver (0 allocations after first encounter of each BlockState). */
@@ -284,11 +246,8 @@ public final class BlockAtlas121 {
             int cached = stateCache[rawStateId];
             if (cached != -1) return cached;
         }
-
         int packed = computeStateEntry(state);
-        if (rawStateId >= 0 && rawStateId < stateCache.length) {
-            stateCache[rawStateId] = packed;
-        }
+        if (rawStateId >= 0 && rawStateId < stateCache.length) stateCache[rawStateId] = packed;
         return packed;
     }
 
@@ -332,7 +291,21 @@ public final class BlockAtlas121 {
         if (block instanceof LiquidBlock || block instanceof SlabBlock) return false;
         if (block instanceof DoorBlock || block instanceof TrapDoorBlock || block instanceof StairBlock
                 || block instanceof CrossCollisionBlock || block instanceof TorchBlock
-                || block instanceof PipeBlock || block instanceof WallBlock) {
+                || block instanceof PipeBlock || block instanceof WallBlock
+                || block instanceof RotatedPillarBlock || block instanceof HorizontalDirectionalBlock
+                || block instanceof DirectionalBlock || block instanceof ChestBlock
+                || block instanceof EnderChestBlock || block instanceof ShulkerBoxBlock
+                || block instanceof FenceGateBlock || block instanceof SnowLayerBlock
+                || block instanceof ButtonBlock || block instanceof LeverBlock
+                || block instanceof PressurePlateBlock || block instanceof CampfireBlock
+                || block instanceof HopperBlock || block instanceof BedBlock) {
+            return true;
+        }
+        if (st.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
+                || st.hasProperty(BlockStateProperties.FACING)
+                || st.hasProperty(BlockStateProperties.AXIS)
+                || st.hasProperty(BlockStateProperties.OPEN)
+                || st.hasProperty(BlockStateProperties.LIT)) {
             return true;
         }
         String p = BuiltInRegistries.BLOCK.getKey(block).getPath();
@@ -355,9 +328,7 @@ public final class BlockAtlas121 {
     }
 
     private int allocateBlock(BlockState st, Block block, int emission, int mat) {
-        if (nextPaletteId >= MAX_PALETTE_IDS || nextTile + 6 >= GRID_COLS * GRID_COLS) {
-            return ID_STONE;
-        }
+        if (nextPaletteId >= MAX_PALETTE_IDS || nextTile + 8 >= GRID_COLS * GRID_COLS) return ID_STONE;
         int id = nextPaletteId++;
         blockToPalette.put(block, id);
         blockLum[id] = emission;
@@ -373,16 +344,19 @@ public final class BlockAtlas121 {
         int shape = SHAPE_CUBE;
         int flags = 0;
         boolean noCollision = false;
+        VoxelShape vs = null;
         try {
-            noCollision = st.getCollisionShape(EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO).isEmpty();
+            noCollision = st.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
+            vs = st.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
         } catch (Throwable ignored) {}
+        boolean isNonFullBox = vs != null && !vs.isEmpty() && !Block.isShapeFullBlock(vs);
 
         if (block instanceof LiquidBlock) {
             shape = SHAPE_LIQUID;
             flags = (mat & MAT_WATER) != 0 ? FLAG_TRANSLUCENT : 0;
         } else if (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) {
             shape = SHAPE_BOX;
-            flags = FLAG_CUTOUT;
+            flags = FLAG_CUTOUT | FLAG_BOX_UV;
         } else if (block instanceof BushBlock || st.is(BlockTags.FLOWERS) || st.is(BlockTags.SAPLINGS)
                 || path.contains("kelp") || path.contains("seagrass") || path.contains("coral")
                 || path.contains("vine") || path.contains("fern") || path.contains("sugar_cane")
@@ -393,14 +367,12 @@ public final class BlockAtlas121 {
             flags = FLAG_CUTOUT;
         } else if (block instanceof SlabBlock) {
             shape = SHAPE_BOX;
-        } else if (block instanceof CrossCollisionBlock || block instanceof DoorBlock || block instanceof TrapDoorBlock
-                || block instanceof StairBlock || block instanceof PipeBlock || block instanceof WallBlock
-                || path.contains("pipe") || path.contains("cable") || path.contains("tube") || path.contains("conduit")
-                || path.contains("transporter") || path.contains("duct") || path.contains("wire") || path.contains("shaft")
-                || path.contains("cogwheel") || path.contains("chest") || path.contains("hopper") || path.contains("anvil")
-                || path.contains("enchanting") || path.contains("press") || path.contains("mixer") || path.contains("basin")
-                || path.contains("belt") || path.contains("pedestal") || path.contains("carpet") || path.contains("rail")
-                || path.contains("button") || path.contains("lever") || path.contains("pressure_plate") || path.contains("sign")) {
+        } else if (block instanceof PipeBlock || path.contains("pipe") || path.contains("cable") || path.contains("tube")
+                || path.contains("conduit") || path.contains("transporter") || path.contains("duct") || path.contains("wire")) {
+            shape = SHAPE_BOX;
+            flags = FLAG_CUTOUT;
+        } else if (isNonFullBox) {
+            // Automatic exact VoxelShape sub-boxes for EVERY non-cube block across all 473 mods!
             shape = SHAPE_BOX;
             flags = FLAG_CUTOUT;
         } else if (st.is(BlockTags.LEAVES)) {
@@ -412,20 +384,18 @@ public final class BlockAtlas121 {
         } else if (noCollision) {
             shape = SHAPE_CROSS;
             flags = FLAG_CUTOUT;
-        } else if (path.contains("glass") || (!st.canOcclude() && !(block instanceof StairBlock))) {
+        } else if (path.contains("glass") || !st.canOcclude()) {
             shape = SHAPE_CUBE;
             flags = FLAG_CUTOUT;
         }
 
-        // Mark submerged aquatic plants (kelp/seagrass/coral) & waterlogged blocks so ChunkMesher treats them as contiguous water (zero vertical ocean wall seams!)
         if (!(block instanceof LiquidBlock) && st.getFluidState().is(FluidTags.WATER)) {
             flags |= FLAG_WATERLOGGED;
         }
 
-        // Wire live per-column biome tinting via ChunkMesher (zero double-tinting on grayscale sprites!)
+        // Biome tinting (zero double-tinting on grayscale sprites)
         int tintType = TINT_NONE;
         int tintMask = 0;
-        int tintRgb = 0xFFFFFF;
         if (st.is(BlockTags.LEAVES) && !path.contains("cherry") && !path.contains("azalea") && !path.contains("autumn")
                 && !path.contains("maple") && !path.contains("blossom") && !path.contains("red") && !path.contains("orange") && !path.contains("yellow")) {
             tintType = TINT_FOLIAGE;
@@ -442,35 +412,27 @@ public final class BlockAtlas121 {
             tintMask = 0x02;
         }
 
-        // Extract REAL 16x16 Minecraft 1.21.1 textures for side + top faces (single lookup per face; falls back safely under ModernFix dynamic_resources)
-        int sideTile = nextTile++;
-        boolean translucent = (flags & FLAG_TRANSLUCENT) != 0;
-        TextureAtlasSprite sSide = findFaceSprite(st, Direction.NORTH);
-        if (sSide == null) sSide = findFaceSprite(st, Direction.SOUTH);
-        if (sSide == null) sSide = findFaceSprite(st, Direction.EAST);
-        boolean sideOk = sSide != null && writeSpriteToTile(sSide, sideTile, tintRgb, translucent);
-        if (!sideOk) {
-            int rgb = deriveBlockColorRgb(st, ns, path, emission, mat);
-            int cA = (translucent ? 0x88000000 : 0xFF000000) | rgb;
-            paintTileFallback(sideTile, cA, darkenArgb(cA, 0.84f), (flags & FLAG_CUTOUT) != 0 && shape == SHAPE_CUBE);
-            pendingTiles.add(sideTile);
-        }
+        // Extract REAL 16x16 textures for ALL 6 faces (with dedicated chest/ender-chest/shulker extraction!)
+        int[] faceTiles = extractSixFaceTiles(st, block, ns, path, emission, mat, shape, flags);
 
-        // Allocate separate top tile when block has distinct top texture (logs, crafting tables, furnaces, modded machines)
-        int topTile = sideTile;
-        TextureAtlasSprite sTop = findFaceSprite(st, Direction.UP);
-        if (sTop != null && sTop.contents() != null
-                && (sSide == null || sSide.contents() == null || !sTop.contents().name().equals(sSide.contents().name()))) {
-            topTile = nextTile++;
-            if (!writeSpriteToTile(sTop, topTile, tintRgb, translucent)) {
-                topTile = sideTile;
+        // Apply 90-degree UV rotation (ChunkMesher turn=1) on horizontal RotatedPillarBlock (logs/pillars)
+        if (st.hasProperty(BlockStateProperties.AXIS)) {
+            Direction.Axis axis = st.getValue(BlockStateProperties.AXIS);
+            if (axis == Direction.Axis.X) {
+                faceTiles[0] |= (1 << 16);
+                faceTiles[1] |= (1 << 16);
+                faceTiles[2] |= (1 << 16);
+                faceTiles[3] |= (1 << 16);
+            } else if (axis == Direction.Axis.Z) {
+                faceTiles[4] |= (1 << 16);
+                faceTiles[5] |= (1 << 16);
             }
         }
 
         if (fillAllMeta) {
-            defineShapeAllMeta(id, shape, flags, tintType, tintMask, topTile, topTile, sideTile);
+            defineShapeAllMeta6(id, shape, flags, tintType, tintMask, faceTiles);
         } else {
-            defineShapeSingleMeta(id, meta, shape, flags, tintType, tintMask, topTile, topTile, sideTile, sideTile, sideTile, sideTile);
+            defineShapeSingleMeta(id, meta, shape, flags, tintType, tintMask, faceTiles);
         }
 
         if (shape == SHAPE_LIQUID) {
@@ -479,18 +441,10 @@ public final class BlockAtlas121 {
             setBoxRef(id, 0, 2, 1);
             setBoxRef(id, 1, 3, 1);
             blockInfo[(id * 16 + 2) * 9] = SHAPE_CUBE;
-        } else if (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) {
-            int[] exact = allocVoxelShapeBoxes(st);
-            int slot = exact != null ? exact[0] : 4;
-            int cnt = exact != null ? exact[1] : 1;
-            if (fillAllMeta) {
-                for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
-            } else {
-                setBoxRef(id, meta, slot, cnt);
-            }
         } else if (shape == SHAPE_BOX) {
             int[] exact = allocVoxelShapeBoxes(st);
-            int slot = exact != null ? exact[0] : 5;
+            int fallback = (block instanceof TorchBlock || path.contains("lantern") || path.contains("candle")) ? 4 : 5;
+            int slot = exact != null ? exact[0] : fallback;
             int cnt = exact != null ? exact[1] : 1;
             if (fillAllMeta) {
                 for (int m = 0; m < 16; m++) setBoxRef(id, m, slot, cnt);
@@ -498,17 +452,179 @@ public final class BlockAtlas121 {
                 setBoxRef(id, meta, slot, cnt);
             }
         }
-
         tableDirty = true;
     }
 
+    /** Extracts exact 6-face tiles (DOWN, UP, NORTH, SOUTH, WEST, EAST), including Chest/EnderChest/Shulker entity sheets! */
+    private int[] extractSixFaceTiles(BlockState st, Block block, String ns, String path, int emission, int mat, int shape, int flags) {
+        if (block instanceof ChestBlock || block instanceof EnderChestBlock || block instanceof ShulkerBoxBlock) {
+            int[] special = extractEntityBlockTiles(st, block, path);
+            if (special != null) return special;
+        }
+
+        boolean translucent = (flags & FLAG_TRANSLUCENT) != 0;
+        int[] out = new int[6];
+        int fallbackTile = -1;
+
+        for (int f = 0; f < 6; f++) {
+            TextureAtlasSprite sp = findExactFaceSprite(st, SIX_DIRS[f]);
+            if (sp != null && sp.contents() != null) {
+                int t = allocOrReuseSpriteTile(sp, translucent);
+                if (t >= 0) {
+                    out[f] = t;
+                    if (fallbackTile < 0) fallbackTile = t;
+                    continue;
+                }
+            }
+            out[f] = -1;
+        }
+
+        if (fallbackTile < 0) {
+            TextureAtlasSprite any = findAnySprite(st);
+            if (any != null) fallbackTile = allocOrReuseSpriteTile(any, translucent);
+        }
+        if (fallbackTile < 0) {
+            fallbackTile = nextTile < GRID_COLS * GRID_COLS - 1 ? nextTile++ : 1;
+            int rgb = deriveBlockColorRgb(st, ns, path, emission, mat);
+            int cA = (translucent ? 0x88000000 : 0xFF000000) | rgb;
+            paintTileFallback(fallbackTile, cA, darkenArgb(cA, 0.84f), (flags & FLAG_CUTOUT) != 0 && shape == SHAPE_CUBE);
+            pendingTiles.add(fallbackTile);
+        }
+        for (int f = 0; f < 6; f++) {
+            if (out[f] < 0) out[f] = fallbackTile;
+        }
+        return out;
+    }
+
+    /**
+     * Extracts real Chest / Trapped Chest / Ender Chest / Shulker Box face tiles directly from Minecraft's
+     * 64x64 entity texture sheets so chests show their wood frame, dark lid seam, and front metallic latch!
+     */
+    private int[] extractEntityBlockTiles(BlockState st, Block block, String path) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getResourceManager() == null) return null;
+            String texPath;
+            boolean isShulker = block instanceof ShulkerBoxBlock;
+            if (block instanceof EnderChestBlock) texPath = "textures/entity/chest/ender.png";
+            else if (path.contains("trapped")) texPath = "textures/entity/chest/trapped.png";
+            else if (isShulker) texPath = "textures/entity/shulker/shulker.png";
+            else texPath = "textures/entity/chest/normal.png";
+
+            ResourceLocation rl = ResourceLocation.withDefaultNamespace(texPath);
+            var opt = mc.getResourceManager().getResource(rl);
+            if (opt.isEmpty()) return null;
+
+            int topTile, sideTile, frontTile;
+            try (InputStream in = opt.get().open(); NativeImage img = NativeImage.read(in)) {
+                int w = img.getWidth(), h = img.getHeight();
+                if (w < 64 || h < 64) return null;
+                topTile = nextTile++;
+                sideTile = nextTile++;
+                frontTile = nextTile++;
+                if (isShulker) {
+                    blitSubRectToTile(img, 16, 0, 16, 16, topTile);
+                    blitSubRectToTile(img, 0, 16, 16, 16, sideTile);
+                    blitSubRectToTile(img, 16, 16, 16, 16, frontTile);
+                } else {
+                    // Vanilla 64x64 chest sheet: top lid (14,0,14x14), side lid (0,14,14x5)+base (0,33,14x10), front lid (42,14,14x5)+base (42,33,14x10)+latch (1,1,2x4)
+                    blitSubRectToTile(img, 14, 0, 14, 14, topTile);
+                    blitChestSideToTile(img, 0, sideTile, false);
+                    blitChestSideToTile(img, 42, frontTile, true);
+                }
+            }
+
+            Direction facing = st.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
+                    ? st.getValue(BlockStateProperties.HORIZONTAL_FACING)
+                    : (st.hasProperty(BlockStateProperties.FACING) ? st.getValue(BlockStateProperties.FACING) : Direction.NORTH);
+            int[] out = {topTile, topTile, sideTile, sideTile, sideTile, sideTile};
+            int faceIdx = switch (facing) {
+                case DOWN -> 0;
+                case UP -> 1;
+                case NORTH -> 2;
+                case SOUTH -> 3;
+                case WEST -> 4;
+                case EAST -> 5;
+            };
+            out[faceIdx] = frontTile;
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void blitSubRectToTile(NativeImage img, int sx0, int sy0, int sw, int sh, int tile) {
+        int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+        int ty = (tile >> GRID_SHIFT) * TILE_PX;
+        for (int y = 0; y < TILE_PX; y++) {
+            int sy = Math.min(img.getHeight() - 1, sy0 + (y * sh) / TILE_PX);
+            for (int x = 0; x < TILE_PX; x++) {
+                int sx = Math.min(img.getWidth() - 1, sx0 + (x * sw) / TILE_PX);
+                int abgr = img.getPixelRGBA(sx, sy);
+                atlas[(ty + y) * ATLAS_W + (tx + x)] = 0xFF000000 | ((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >>> 16) & 0xFF);
+            }
+        }
+        pendingTiles.add(tile);
+    }
+
+    private void blitChestSideToTile(NativeImage img, int sx0, int tile, boolean drawLatch) {
+        int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+        int ty = (tile >> GRID_SHIFT) * TILE_PX;
+        for (int y = 0; y < TILE_PX; y++) {
+            // Top 5 rows = lid (y 14..19), bottom 11 rows = base (y 33..43)
+            int sy = y < 5 ? (14 + y) : (33 + Math.min(9, ((y - 5) * 10) / 11));
+            for (int x = 0; x < TILE_PX; x++) {
+                int sx = Math.min(img.getWidth() - 1, sx0 + (x * 14) / TILE_PX);
+                int abgr = img.getPixelRGBA(sx, sy);
+                int argb = 0xFF000000 | ((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >>> 16) & 0xFF);
+                if (y == 5) argb = darkenArgb(argb, 0.45f); // crisp dark lid seam
+                atlas[(ty + y) * ATLAS_W + (tx + x)] = argb;
+            }
+        }
+        if (drawLatch) {
+            // Metallic latch centered on front face (x=7..8, y=4..7) sampled from chest sheet (1,1)
+            int abgr = img.getPixelRGBA(1, 1);
+            int latch = 0xFF000000 | ((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >>> 16) & 0xFF);
+            int latchDark = darkenArgb(latch, 0.72f);
+            for (int y = 4; y <= 7; y++) {
+                for (int x = 7; x <= 8; x++) {
+                    atlas[(ty + y) * ATLAS_W + (tx + x)] = (y == 7) ? latchDark : latch;
+                }
+            }
+        }
+        pendingTiles.add(tile);
+    }
+
+    private int allocOrReuseSpriteTile(TextureAtlasSprite sp, boolean translucent) {
+        if (sp == null || sp.contents() == null) return -1;
+        ResourceLocation name = sp.contents().name();
+        if (name != null && "missingno".equals(name.getPath())) return -1;
+        ResourceLocation cacheKey = translucent && name != null
+                ? ResourceLocation.fromNamespaceAndPath(name.getNamespace(), name.getPath() + "_tr")
+                : name;
+        if (cacheKey != null) {
+            Integer existing = spriteTileCache.get(cacheKey);
+            if (existing != null) return existing;
+        }
+        if (nextTile >= GRID_COLS * GRID_COLS - 1) return -1;
+        int tile = nextTile++;
+        if (!writeSpriteToTile(sp, tile, 0xFFFFFF, translucent)) {
+            nextTile--;
+            return -1;
+        }
+        if (cacheKey != null) spriteTileCache.put(cacheKey, tile);
+        return tile;
+    }
+
     private boolean refreshRealSprite(BlockState st, Direction dir, int tile, int tintRgb, boolean translucent) {
-        TextureAtlasSprite sp = findFaceSprite(st, dir);
+        TextureAtlasSprite sp = findExactFaceSprite(st, dir);
+        if (sp == null) sp = findAnySprite(st);
         return sp != null && writeSpriteToTile(sp, tile, tintRgb, translucent);
     }
 
     private void refreshRealSpriteOpaque(BlockState st, Direction dir, int tile) {
-        TextureAtlasSprite sp = findFaceSprite(st, dir);
+        TextureAtlasSprite sp = findExactFaceSprite(st, dir);
+        if (sp == null) sp = findAnySprite(st);
         if (sp != null && writeSpriteToTile(sp, tile, 0xFFFFFF, false)) {
             int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
             int ty = (tile >> GRID_SHIFT) * TILE_PX;
@@ -516,8 +632,7 @@ public final class BlockAtlas121 {
                 for (int x = 0; x < TILE_PX; x++) {
                     int idx = (ty + y) * ATLAS_W + (tx + x);
                     int c = atlas[idx];
-                    if ((c >>> 24) < 128) atlas[idx] = 0xFF3E6B2C;
-                    else atlas[idx] = 0xFF000000 | (c & 0xFFFFFF);
+                    atlas[idx] = ((c >>> 24) < 128) ? 0xFF3E6B2C : (0xFF000000 | (c & 0xFFFFFF));
                 }
             }
             pendingTiles.add(tile);
@@ -536,7 +651,8 @@ public final class BlockAtlas121 {
         } catch (Throwable ignored) {}
     }
 
-    private static TextureAtlasSprite findFaceSprite(BlockState st, Direction dir) {
+    /** Finds the exact BakedQuad sprite facing `dir` (checks both culled-face quads AND unculled general quads by quad.getDirection()!). */
+    private static TextureAtlasSprite findExactFaceSprite(BlockState st, Direction dir) {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.getBlockRenderer() == null) return null;
@@ -546,6 +662,24 @@ public final class BlockAtlas121 {
             if (quads != null && !quads.isEmpty() && quads.get(0).getSprite() != null) {
                 return quads.get(0).getSprite();
             }
+            List<BakedQuad> general = model.getQuads(st, null, MODEL_RNG, ModelData.EMPTY, null);
+            if (general != null && !general.isEmpty()) {
+                for (BakedQuad q : general) {
+                    if (q.getDirection() == dir && q.getSprite() != null) return q.getSprite();
+                }
+            }
+            return null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static TextureAtlasSprite findAnySprite(BlockState st) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getBlockRenderer() == null) return null;
+            BakedModel model = mc.getBlockRenderer().getBlockModel(st);
+            if (model == null) return null;
             List<BakedQuad> general = model.getQuads(st, null, MODEL_RNG, ModelData.EMPTY, null);
             if (general != null && !general.isEmpty() && general.get(0).getSprite() != null) {
                 return general.get(0).getSprite();
@@ -565,25 +699,19 @@ public final class BlockAtlas121 {
             int sh = Math.max(1, sc.height());
             int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
             int ty = (tile >> GRID_SHIFT) * TILE_PX;
-
-            int tr = (tintRgb >> 16) & 0xFF;
-            int tg = (tintRgb >> 8) & 0xFF;
-            int tb = tintRgb & 0xFF;
+            int tr = (tintRgb >> 16) & 0xFF, tg = (tintRgb >> 8) & 0xFF, tb = tintRgb & 0xFF;
 
             for (int y = 0; y < TILE_PX; y++) {
                 int sy = Math.min(sh - 1, (y * sh) / TILE_PX);
                 for (int x = 0; x < TILE_PX; x++) {
                     int sx = Math.min(sw - 1, (x * sw) / TILE_PX);
-                    // NativeImage.getPixelRGBA returns ABGR (r in low byte)
                     int abgr = img.getPixelRGBA(sx, sy);
                     int a = (abgr >>> 24) & 0xFF;
                     int b = (abgr >>> 16) & 0xFF;
                     int g = (abgr >>> 8) & 0xFF;
                     int r = abgr & 0xFF;
                     if (tintRgb != 0xFFFFFF) {
-                        r = (r * tr) / 255;
-                        g = (g * tg) / 255;
-                        b = (b * tb) / 255;
+                        r = (r * tr) / 255; g = (g * tg) / 255; b = (b * tb) / 255;
                     }
                     if (translucent && a > 200) a = 150;
                     atlas[(ty + y) * ATLAS_W + (tx + x)] = (a << 24) | (r << 16) | (g << 8) | b;
@@ -596,7 +724,6 @@ public final class BlockAtlas121 {
         }
     }
 
-    /** Uploads all newly discovered/updated 16x16 tiles directly into VkLive's GPU atlas texture! */
     public void flushPendingTiles(VkLive vk) {
         if (vk == null || pendingTiles.isEmpty()) return;
         int n = pendingTiles.size();
@@ -606,10 +733,7 @@ public final class BlockAtlas121 {
             int tile = pendingTiles.get(i);
             int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
             int ty = (tile >> GRID_SHIFT) * TILE_PX;
-            rects[i * 4] = tx;
-            rects[i * 4 + 1] = ty;
-            rects[i * 4 + 2] = TILE_PX;
-            rects[i * 4 + 3] = TILE_PX;
+            rects[i * 4] = tx; rects[i * 4 + 1] = ty; rects[i * 4 + 2] = TILE_PX; rects[i * 4 + 3] = TILE_PX;
             int dstBase = i * TILE_PX * TILE_PX;
             for (int y = 0; y < TILE_PX; y++) {
                 System.arraycopy(atlas, (ty + y) * ATLAS_W + tx, argb, dstBase + y * TILE_PX, TILE_PX);
@@ -682,12 +806,7 @@ public final class BlockAtlas121 {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
-    public boolean consumeDirty() {
-        boolean d = tableDirty;
-        tableDirty = false;
-        return d;
-    }
-
+    public boolean consumeDirty() { boolean d = tableDirty; tableDirty = false; return d; }
     public int[] blockInfo() { return blockInfo; }
     public float[] blockBoxes() { return blockBoxes; }
     public int[] blockLum() { return blockLum; }

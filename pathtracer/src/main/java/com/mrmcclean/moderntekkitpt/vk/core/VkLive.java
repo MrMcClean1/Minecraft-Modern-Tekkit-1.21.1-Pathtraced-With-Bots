@@ -386,14 +386,66 @@ public final class VkLive extends VkBase {
         waitFrame();
         count = Math.min(count, MAX_MOB_BOXES);
         MobMesher m = new MobMesher(boxes, count, boxEntity);
-        mobQuads = m.g.quads;
+        uploadMobGroup(m.g);
+    }
+
+    /**
+     * Uploads arbitrary real world-space posed entity & block-entity quads directly into the Vulkan mob BLAS.
+     * pos12: 4 vertices * xyz (camera-block-relative); uv8: 4 vertices * (u, v) in [0..64) skin texels;
+     * skin: uSkins layer index (or -1 for solid tint); tint: 0xRRGGBB; overlay: 0xAARRGGBB hurt/flash; ent: entity id.
+     */
+    public void setMobQuads(float[] pos12, float[] uv8, float[] norm3, int[] skin, int[] tint, int[] overlay, int[] ent, int quadCount) {
+        waitFrame();
+        int maxQ = MAX_MOB_BOXES * 6;
+        int n = Math.min(Math.max(0, quadCount), maxQ);
+        ChunkMesher.Group g = MobMesher.REUSED;
+        g.quads = 0;
+        if (n == 0) { mobQuads = 0; return; }
+        float[][] p = new float[4][3], uv = new float[4][2];
+        for (int i = 0; i < n; i++) {
+            int po = i * 12, uo = i * 8, no = i * 3;
+            for (int c = 0; c < 4; c++) {
+                p[c][0] = pos12[po + c * 3];
+                p[c][1] = pos12[po + c * 3 + 1];
+                p[c][2] = pos12[po + c * 3 + 2];
+                uv[c][0] = uv8[uo + c * 2];
+                uv[c][1] = uv8[uo + c * 2 + 1];
+            }
+            float nx = norm3 != null ? norm3[no] : 0f;
+            float ny = norm3 != null ? norm3[no + 1] : 0f;
+            float nz = norm3 != null ? norm3[no + 2] : 0f;
+            float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (len < 1e-4f) {
+                float ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2];
+                float bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2];
+                nx = ay * bz - az * by; ny = az * bx - ax * bz; nz = ax * by - ay * bx;
+                len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (len < 1e-7f) continue;
+            }
+            nx /= len; ny /= len; nz /= len;
+            int idVal = skin[i] >= 0 ? (skin[i] + 1) : 0;
+            g.quad(p, uv, idVal, 0, MobMesher.KIND_MOB, tint[i] & 0xFFFFFF, nx, ny, nz);
+            int qIdx = g.quads - 1;
+            int mobBits = Float.floatToIntBits(ent[i] + 1);
+            int ov = overlay != null ? overlay[i] : 0;
+            for (int t = 0; t < 2; t++) {
+                int to = (qIdx * 2 + t) * ChunkMesher.INTS_PER_TRI;
+                g.tri[to + 3] = ov;
+                g.tri[to + 10] = mobBits;
+            }
+        }
+        uploadMobGroup(g);
+    }
+
+    private void uploadMobGroup(ChunkMesher.Group g) {
+        mobQuads = g.quads;
         if (mobQuads == 0) return;
         long quads = MAX_MOB_BOXES * 6L;
         long ptr = map(mobGeo);
-        MemoryUtil.memFloatBuffer(ptr, mobQuads * 12).put(m.g.v, 0, mobQuads * 12);
-        MemoryUtil.memIntBuffer(ptr + quads * 48, mobQuads * 6).put(m.g.idx, 0, mobQuads * 6);
+        MemoryUtil.memFloatBuffer(ptr, mobQuads * 12).put(g.v, 0, mobQuads * 12);
+        MemoryUtil.memIntBuffer(ptr + quads * 48, mobQuads * 6).put(g.idx, 0, mobQuads * 6);
         long nOff = (quads * 72 + 15) / 16 * 16;
-        MemoryUtil.memIntBuffer(ptr + nOff, mobQuads * 2 * ChunkMesher.INTS_PER_TRI).put(m.g.tri, 0, mobQuads * 2 * ChunkMesher.INTS_PER_TRI);
+        MemoryUtil.memIntBuffer(ptr + nOff, mobQuads * 2 * ChunkMesher.INTS_PER_TRI).put(g.tri, 0, mobQuads * 2 * ChunkMesher.INTS_PER_TRI);
         unmap(mobGeo);
         ByteBuffer t = MemoryUtil.memByteBuffer(map(chunkTable), (INSTANCES + 1) * 16);
         t.putLong(MOB_INDEX * 16, mobGeoAddr + nOff);

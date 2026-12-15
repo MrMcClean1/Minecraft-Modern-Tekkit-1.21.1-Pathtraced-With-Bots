@@ -17,7 +17,7 @@ final class MobMesher {
      * The mob mesh is rebuilt every frame something moves: one group kept for the whole game, so its arrays stay at
      * the size they grew to (a new one each frame started at 256 quads and doubled its way up, copying as it went).
      */
-    private static final ChunkMesher.Group REUSED = new ChunkMesher.Group();
+    static final ChunkMesher.Group REUSED = new ChunkMesher.Group();
 
     private static final int[][][] CORNER = {
             {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}},
