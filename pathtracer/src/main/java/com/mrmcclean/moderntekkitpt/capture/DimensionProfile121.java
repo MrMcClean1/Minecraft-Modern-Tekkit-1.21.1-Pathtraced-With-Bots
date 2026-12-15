@@ -9,6 +9,7 @@ import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.joml.Vector4f;
 
 /**
  * Computes dimension-accurate sky, fog, sun/moon direction, wetness, cloud altitude,
@@ -43,6 +44,7 @@ public final class DimensionProfile121 {
             ClientLevel level,
             Camera camera,
             Matrix4f projMatrix,
+            Matrix4f modelViewMatrix,
             float partialTick,
             float fovDeg,
             int yOrigin,
@@ -55,24 +57,81 @@ public final class DimensionProfile121 {
             int lightCount
     ) {
         Vec3 pos = camera.getPosition();
-        double wy = pos.y - yOrigin;
-        int bx = (int) Math.floor(pos.x);
-        int by = (int) Math.floor(wy);
-        int bz = (int) Math.floor(pos.z);
+        double camX = pos.x;
+        double camY = pos.y - yOrigin;
+        double camZ = pos.z;
 
         Vector3f look = camera.getLookVector();
         Vector3f left = camera.getLeftVector();
         Vector3f up = camera.getUpVector();
-        // Right = -left
+        float fx = look.x, fy = look.y, fz = look.z;
         float rx = -left.x, ry = -left.y, rz = -left.z;
+        float ux = up.x, uy = up.y, uz = up.z;
+        float tanHalfFov = (float) Math.tan(Math.toRadians(Math.max(30f, Math.min(120f, fovDeg)) * 0.5));
 
-        // Extract exact tanHalfFov from Minecraft's live projection matrix (matches sprint/underwater/zoom FOV pixel-for-pixel!)
-        float tanHalfFov;
-        if (projMatrix != null && projMatrix.m11() > 0.1f) {
+        // Extract EXACT camera basis (forward, right, up), tanHalfFov, and pinhole eye offset directly from
+        // Minecraft's live (projMatrix * modelViewMatrix)! Minecraft applies bobHurt (damage camera roll) and
+        // bobView (walking bob) inside projMatrix, so unprojecting clip-space rays keeps the path-traced world
+        // and Distant Horizons water horizon 100% locked together even when hit by a mob!
+        if (projMatrix != null && modelViewMatrix != null) {
+            try {
+                Matrix4f clipToWorld = new Matrix4f(projMatrix).mul(modelViewMatrix);
+                if (Math.abs(clipToWorld.determinant()) > 1e-8f) {
+                    clipToWorld.invert();
+                    Vector3f c0 = unprojectClip(clipToWorld, 0f, 0f, -1f);
+                    Vector3f c1 = unprojectClip(clipToWorld, 0f, 0f, 0.5f);
+                    Vector3f u0 = unprojectClip(clipToWorld, 0f, 1f, -1f);
+                    Vector3f u1 = unprojectClip(clipToWorld, 0f, 1f, 0.5f);
+                    Vector3f r0 = unprojectClip(clipToWorld, 1f, 0f, -1f);
+                    Vector3f r1 = unprojectClip(clipToWorld, 1f, 0f, 0.5f);
+
+                    Vector3f dFwd = new Vector3f(c1).sub(c0).normalize();
+                    Vector3f dUpRay = new Vector3f(u1).sub(u0).normalize();
+                    Vector3f dRightRay = new Vector3f(r1).sub(r0).normalize();
+
+                    float dotUp = dUpRay.dot(dFwd);
+                    float dotRight = dRightRay.dot(dFwd);
+                    if (dotUp > 0.25f && dotRight > 0.25f) {
+                        Vector3f upPerp = new Vector3f(dUpRay).fma(-dotUp, dFwd);
+                        float upLen = upPerp.length();
+                        Vector3f rightPerp = new Vector3f(dRightRay).fma(-dotRight, dFwd);
+                        float rightLen = rightPerp.length();
+                        float extractedTan = upLen / dotUp;
+                        if (upLen > 1e-4f && rightLen > 1e-4f && extractedTan > 0.05f && extractedTan < 4.0f) {
+                            upPerp.div(upLen);
+                            rightPerp.div(rightLen);
+                            // Re-orthogonalize right = cross(forward, up) preserving handedness
+                            Vector3f orthoRight = new Vector3f(dFwd).cross(upPerp).normalize();
+                            if (orthoRight.dot(rightPerp) < 0f) orthoRight.negate();
+
+                            fx = dFwd.x; fy = dFwd.y; fz = dFwd.z;
+                            rx = orthoRight.x; ry = orthoRight.y; rz = orthoRight.z;
+                            ux = upPerp.x; uy = upPerp.y; uz = upPerp.z;
+                            tanHalfFov = extractedTan;
+
+                            // Exact pinhole origin offset from bobView / bobHurt (near plane distance = |u0 - c0| / tanHalfFov)
+                            float nearDist = u0.distance(c0) / extractedTan;
+                            if (Float.isFinite(nearDist) && nearDist > 0.001f && nearDist < 2.0f) {
+                                float ox = c0.x - fx * nearDist;
+                                float oy = c0.y - fy * nearDist;
+                                float oz = c0.z - fz * nearDist;
+                                if (ox * ox + oy * oy + oz * oz < 1.0f) {
+                                    camX += ox;
+                                    camY += oy;
+                                    camZ += oz;
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        } else if (projMatrix != null && projMatrix.m11() > 0.1f) {
             tanHalfFov = 1.0f / projMatrix.m11();
-        } else {
-            tanHalfFov = (float) Math.tan(Math.toRadians(Math.max(30f, Math.min(120f, fovDeg)) * 0.5));
         }
+
+        int bx = (int) Math.floor(camX);
+        int by = (int) Math.floor(camY);
+        int bz = (int) Math.floor(camZ);
 
         PtSettings121 s = PtSettings121.INSTANCE;
         float traceLimit = s.traceDistance > 0 ? (float) s.traceDistance : (float) rtRadiusBlocks;
@@ -81,14 +140,14 @@ public final class DimensionProfile121 {
         float fogStart = Math.max(40.0f, traceLimit * 0.56f);
         float fogEnd = Math.max(fogStart + 36.0f, traceLimit * 0.98f);
 
-        f[0] = (float) (pos.x - bx);
-        f[1] = (float) (wy - by);
-        f[2] = (float) (pos.z - bz);
+        f[0] = (float) (camX - bx);
+        f[1] = (float) (camY - by);
+        f[2] = (float) (camZ - bz);
         f[3] = tanHalfFov;
 
-        f[4] = look.x; f[5] = look.y; f[6] = look.z; f[7] = maxDist;
-        f[8] = rx;     f[9] = ry;     f[10] = rz;    f[11] = fogStart;
-        f[12] = up.x;  f[13] = up.y;  f[14] = up.z;  f[15] = fogEnd;
+        f[4] = fx; f[5] = fy; f[6] = fz; f[7] = maxDist;
+        f[8] = rx; f[9] = ry; f[10] = rz; f[11] = fogStart;
+        f[12] = ux; f[13] = uy; f[14] = uz; f[15] = fogEnd;
 
         String dim = level.dimension().location().toString();
         float timeOfDay = level.getTimeOfDay(partialTick); // 0=noon, 0.25=sunset, 0.5=midnight, 0.75=sunrise
@@ -162,8 +221,9 @@ public final class DimensionProfile121 {
         boolean isNether = "minecraft:the_nether".equals(dim) || level.dimensionType().hasCeiling();
         boolean isEnd = "minecraft:the_end".equals(dim);
 
-        // Underground cave detection via real Minecraft sky light: eliminate blue daytime valley mist in dark caves
-        // while keeping the exact outdoor sky, valley mist, and god rays untouched on the surface!
+        // Underground cave detection via real Minecraft sky light: eliminate blue daytime valley mist AND
+        // keep unlit caves genuinely dark (making torches, lava, and held lights dramatic!) while keeping
+        // the exact outdoor sky, valley mist, and god rays untouched on the surface!
         BlockPos camBp = BlockPos.containing(pos.x, pos.y, pos.z);
         int camSkyLight = Math.max(
                 level.getBrightness(LightLayer.SKY, camBp),
@@ -174,12 +234,19 @@ public final class DimensionProfile121 {
             fogEnd = Math.max(fogStart + 44.0f, traceLimit * 1.18f);
             f[11] = fogStart;
             f[15] = fogEnd;
-            fr = 0.012f;
-            fg = 0.014f;
-            fb = 0.020f;
+            fr = 0.008f;
+            fg = 0.010f;
+            fb = 0.014f;
             f[20] = fr;
             f[21] = fg;
             f[22] = fb;
+            // True dark underground caves when no torches are placed nearby (torchlight & lava pop!)
+            ambient = 0.0045f;
+            moonGlow = 0f;
+            skyFill = camSkyLight == 0 ? 0.02f : 0.08f;
+            f[31] = ambient;
+            f[32] = moonGlow;
+            f[35] = skyFill;
         }
 
         int effects = 0;
@@ -210,5 +277,11 @@ public final class DimensionProfile121 {
         iv[13] = 0; // uHandEnt
         iv[14] = s.fastLeaves ? 0 : (BlockAtlas121.GRASS_SIDE_OVERLAY_TILE + 1); // uGrassOverlay (Fancy grass side trim)
         iv[15] = (camera.getFluidInCamera() == FogType.WATER) ? 1 : 0; // uCamInWater
+    }
+
+    private static Vector3f unprojectClip(Matrix4f invClip, float ndcX, float ndcY, float ndcZ) {
+        Vector4f v = new Vector4f(ndcX, ndcY, ndcZ, 1f).mul(invClip);
+        float invW = Math.abs(v.w) > 1e-7f ? (1f / v.w) : 1f;
+        return new Vector3f(v.x * invW, v.y * invW, v.z * invW);
     }
 }

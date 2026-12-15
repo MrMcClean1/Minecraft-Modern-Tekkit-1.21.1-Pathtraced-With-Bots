@@ -714,7 +714,7 @@ public final class GlCompositePass {
         GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uKey"), 0.48f);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uAdapt"), s.autoExposure ? 0.45f : 0.0f);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uMinExposure"), s.autoExposure ? 0.14f : 0.58f);
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uMaxExposure"), s.autoExposure ? 1.35f : 0.58f);
+        GL20C.glUniform1f(GL20C.glGetUniformLocation(exposureProg, "uMaxExposure"), s.autoExposure ? 0.85f : 0.58f);
         bindTex(1, hdrTex, GL20C.glGetUniformLocation(exposureProg, "uHdr"), GL11C.GL_LINEAR);
         GL30C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, 6, exposureSsbo);
         GL43C.glDispatchCompute(1, 1, 1);

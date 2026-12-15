@@ -231,7 +231,7 @@ public final class ModernTekkitPT {
                 ? RenderLevelStageEvent.Stage.AFTER_LEVEL
                 : RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS;
         if (event.getStage() == targetStage) {
-            tracer.onFrameEnd(event.getCamera(), event.getProjectionMatrix(), event.getPartialTick().getGameTimeDeltaPartialTick(false));
+            tracer.onFrameEnd(event.getCamera(), event.getProjectionMatrix(), event.getModelViewMatrix(), event.getPartialTick().getGameTimeDeltaPartialTick(false));
             if (tracer.isPathBActive()) {
                 renderTargetedBlockOutline(mc, event);
             }

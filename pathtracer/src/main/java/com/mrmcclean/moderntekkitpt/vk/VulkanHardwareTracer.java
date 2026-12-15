@@ -142,7 +142,7 @@ public final class VulkanHardwareTracer {
         LOG.info("ModernTekkitPT Path B Vulkan RT set: {}", activePathB ? "ON" : "OFF");
     }
 
-    public void onFrameEnd(Camera camera, org.joml.Matrix4f projMatrix, float partialTick) {
+    public void onFrameEnd(Camera camera, org.joml.Matrix4f projMatrix, org.joml.Matrix4f modelViewMatrix, float partialTick) {
         if (!activePathB || liveInitFailed) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || camera == null) return;
@@ -178,20 +178,19 @@ public final class VulkanHardwareTracer {
         float fov = mc.options.fov().get();
         int curFrame = frameCounter++;
         DimensionProfile121.fillCameraAndWorldParams(
-                mc.level, camera, projMatrix, partialTick, fov, yOrigin, rtRadiusBlocks,
+                mc.level, camera, projMatrix, modelViewMatrix, partialTick, fov, yOrigin, rtRadiusBlocks,
                 paramsF, paramsI, rtW, rtH, curFrame, entityCapture.lightCount());
 
         // 4. Trace hardware rays on Vulkan GPU & run full SVGF temporal + A-Trous + auto-exposure + bloom + tonemap!
         try {
             lastTraceMs = vk.trace(paramsF, paramsI, entityCapture.lights());
-            var camPos = camera.getPosition();
             int mcDepthTex = mc.getMainRenderTarget().getDepthTextureId();
             float effectiveRange = s.traceDistance > 0 ? Math.min(rtRadiusBlocks, s.traceDistance) : rtRadiusBlocks;
             float rtFadeEnd = Math.max(48.0f, effectiveRange - 6.0f);
             float rtFadeStart = Math.max(24.0f, rtFadeEnd - 22.0f);
             composite.render(
                     vk.glTextures(), rtW, rtH, fbW, fbH, curFrame & 1,
-                    camPos.x, camPos.y - yOrigin, camPos.z,
+                    paramsI[4] + paramsF[0], paramsI[5] + paramsF[1], paramsI[6] + paramsF[2],
                     paramsF[4], paramsF[5], paramsF[6],
                     paramsF[8], paramsF[9], paramsF[10],
                     paramsF[12], paramsF[13], paramsF[14],
