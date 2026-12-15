@@ -564,6 +564,8 @@ def main() -> int:
     assert "unprojectClip" in dim_src and "ambient = 0.0045f" in dim_src
     assert "extractSixFaceTiles" in atlas_src and "RenderShape.ENTITYBLOCK_ANIMATED" in atlas_src and "ID_TORCH = 50" in atlas_src
     assert "allocTiltedBox" in atlas_src and "Blocks.WALL_TORCH" in atlas_src and "ID_REDSTONE_TORCH = 76" in atlas_src
+    assert "FIRST_DYNAMIC_PALETTE_ID = 200" in atlas_src and "litBlockToPalette" in atlas_src and "auditAllRegisteredBlocks" in atlas_src
+    assert "auditAllRegisteredItemsAndEntities" in ent_src
     assert "captureBlockEntitiesAndLights" in ent_src and "AtlasIndex" in ent_src and "toSkinTexelClamped" in ent_src
     assert "captureBlockBreakingCracks" in ent_src and "destroy_stage_" in ent_src
     assert "OverlayTexture.RED_OVERLAY_V" in ent_src and "OverlayTexture.WHITE_OVERLAY_V" in ent_src and "le.deathTime > 0" in ent_src

@@ -381,6 +381,40 @@ def verify_i16_headless_bom_sanitization():
     return "PROVED (idempotent BOM stripping + BOM-free PS1 writer eliminates IIOException counterexample)"
 
 
+def verify_i18_zero_legacy_shader_id_collision():
+    """
+    I18: Zero legacy shader block-ID collision (e.g. swaying IDs 161 & 175 colliding with dynamic modded ores).
+      BEFORE counterexample:
+        `BlockAtlas121.nextPaletteId = 100` assigned dynamic IDs 161 & 175 to whatever blocks loaded 62nd/76th
+        (e.g. `alltheores:zinc_ore`), which `pt_base.glsl::sways()` treated as Acacia Leaves (161) / Tall Grass (175)!
+      AFTER proof:
+        Parse EVERY hardcoded `id == <N>u` in `pt_base.glsl`, `pt_light.glsl`, and `vkpath_body.glsl` (< 4096).
+        Verify `FIRST_DYNAMIC_PALETTE_ID` strictly exceeds `max(all hardcoded shader IDs)`, so NO dynamic block
+        (vanilla or modded ore/stone/machine) can EVER collide with any hardcoded shader behavior.
+    """
+    import re
+    shaders = [
+        ROOT / "pathtracer/src/main/resources/assets/moderntekkitpt/shaders/compute/pt_base.glsl",
+        ROOT / "pathtracer/src/main/resources/assets/moderntekkitpt/shaders/compute/pt_light.glsl",
+        ROOT / "pathtracer/src/main/resources/assets/moderntekkitpt/shaders/vk/vkpath_body.glsl",
+    ]
+    hardcoded = set()
+    for p in shaders:
+        txt = p.read_text(encoding="utf-8")
+        for m in re.finditer(r"\bid\s*==\s*(\d+)u\b", txt):
+            v = int(m.group(1))
+            if 0 < v < 4096:
+                hardcoded.add(v)
+    atlas = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/BlockAtlas121.java").read_text(encoding="utf-8")
+    m = re.search(r"FIRST_DYNAMIC_PALETTE_ID\s*=\s*(\d+)", atlas)
+    assert m, "FIRST_DYNAMIC_PALETTE_ID missing from BlockAtlas121.java"
+    first_dyn = int(m.group(1))
+    max_hc = max(hardcoded)
+    assert first_dyn > max_hc, f"Collision! FIRST_DYNAMIC_PALETTE_ID={first_dyn} <= max hardcoded shader ID {max_hc} ({sorted(hardcoded)})"
+    assert "litBlockToPalette" in atlas and "packBlockLumFromTile" in atlas
+    return f"PROVED (FIRST_DYNAMIC_PALETTE_ID={first_dyn} > max hardcoded shader ID {max_hc}; {len(hardcoded)} shader IDs strictly isolated)"
+
+
 def main():
     checks = [
         ("I01 Section/Chunk key bijection", verify_i1_section_and_chunk_key_bijection),
@@ -400,6 +434,7 @@ def main():
         ("I15 SVGF temporal clamping stability", verify_i15_svgf_temporal_clamping_stability),
         ("I16 Headless BOM path sanitization", verify_i16_headless_bom_sanitization),
         ("I17 ChunkMesher 5-bit flag disjoint", verify_i17_chunkmesher_flag_bit_disjointness),
+        ("I18 Zero legacy shader ID collision", verify_i18_zero_legacy_shader_id_collision),
     ]
     for label, fn in checks:
         res = fn()

@@ -3,6 +3,8 @@ package com.mrmcclean.moderntekkitpt;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mrmcclean.moderntekkitpt.capture.BlockAtlas121;
+import com.mrmcclean.moderntekkitpt.capture.EntityAndItemCapture121;
 import com.mrmcclean.moderntekkitpt.gui.PathTracerOptionsScreen121;
 import com.mrmcclean.moderntekkitpt.vk.VulkanHardwareTracer;
 import net.minecraft.client.GraphicsStatus;
@@ -386,54 +388,90 @@ public final class ModernTekkitPT {
             captureShot(dir, "09_option_gui_pt_options.png");
             mc.setScreen(null);
             mc.options.hideGui = true;
-            teleportToNearestVillage(mc);
+            // Run 100%-exhaustive registry audit over ALL ~15,000+ Blocks, ALL Ores, ALL ~25,000+ Items, & ALL ~400+ EntityTypes!
+            String blkAudit = BlockAtlas121.auditAllRegisteredBlocks();
+            String entAudit = EntityAndItemCapture121.auditAllRegisteredItemsAndEntities(mc.level);
+            LOG.info("[ModernTekkitPT-Autotest] {}", blkAudit);
+            LOG.info("[ModernTekkitPT-Autotest] {}", entAudit);
+            try {
+                java.nio.file.Files.writeString(new File(dir, "registry_audit_report.txt").toPath(), blkAudit + "\n" + entAudit + "\n");
+            } catch (Throwable ignored) {}
+            buildOreAndMineralGallery(mc);
             autotestStage = 10;
-            autotestStageSinceMs = now;
-        } else if (autotestStage == 10 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 90 || elapsed >= 18000L)) {
-            // Shot 10: Real Generated Structure (nearest Overworld Village + DH, waiting until village chunks stream!)
-            lockCamera(mc, 0f, 22f);
-            captureShot(dir, "10_structure_village_pt.png");
-            buildUndergroundCaveAndTeleport(mc);
+            autotestStageSinceMs = System.currentTimeMillis();
+        } else if (autotestStage == 10 && elapsed >= 3200L) {
+            // Shot 10: Exhaustive Ore & Mineral Gallery (vanilla + AllTheOres Zinc/Tin/Uranium/etc. + reflective metals)
+            lockCamera(mc, 0f, 8f);
+            captureShot(dir, "10_ore_and_mineral_gallery.png");
+            buildTorchesAndBlockEntityGallery(mc);
             autotestStage = 11;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 11 && elapsed >= 3500L) {
-            // Shot 11: Negative-Y Underground Deepslate Cave (Y=-48, lava, diamond ore, torch, glowstone)
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "11_underground_deepslate_cave.png");
-            teleportToDimensionWithStage(mc, Level.NETHER, "nether");
+        } else if (autotestStage == 11 && elapsed >= 3200L) {
+            // Shot 11: Wall Torches (all 4 dirs), Soul/Redstone Torches, Lit vs Unlit Furnace/Lamp, Beds, Signs, Banners, Pot, Bell, Anvil, Spawner
+            lockCamera(mc, 0f, 10f);
+            captureShot(dir, "11_torches_blocks_and_be_gallery.png");
+            buildExtendedMobAndObjectZoo(mc);
             autotestStage = 12;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 12 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
-            // Shot 12: Real Nether Dimension
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "12_dim_nether_pt.png");
-            teleportToDimensionWithStage(mc, Level.END, "end");
+        } else if (autotestStage == 12 && elapsed >= 3500L) {
+            // Shot 12: Extended Mob & Object Zoo (Skeleton, Bogged, Enderman, Blaze, Iron Golem, Wolf, Horse, Boat, Minecart, Armor Stand, Squid)
+            lockCamera(mc, 0f, 10f);
+            captureShot(dir, "12_extended_mob_and_object_zoo.png");
+            buildUndergroundCaveAndTeleport(mc, false);
             autotestStage = 13;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 13 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
-            // Shot 13: Real The End Dimension
+        } else if (autotestStage == 13 && elapsed >= 3000L) {
+            // Shot 13: Sealed Underground Deepslate Cave (Y=-48) with ZERO torches (verifying true darkness & zero cave fog!)
             lockCamera(mc, 0f, 12f);
-            captureShot(dir, "13_dim_end_pt.png");
-            teleportToDimensionWithStage(mc, ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse("twilightforest:twilight_forest")), "twilight");
+            captureShot(dir, "13_unlit_dark_cave.png");
+            buildUndergroundCaveAndTeleport(mc, true);
             autotestStage = 14;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 14 && elapsed >= 6500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
-            // Shot 14: Real Twilight Forest Dimension
-            lockCamera(mc, 0f, 10f);
-            captureShot(dir, "14_dim_twilight_forest_pt.png");
-            teleportToDimensionWithStage(mc, ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse("aether:the_aether")), "aether");
+        } else if (autotestStage == 14 && elapsed >= 3000L) {
+            // Shot 14: Same Underground Deepslate Cave WITH Tilted Wall Torches + Standing Torch + Lava + Ores!
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "14_lit_cave_wall_torches.png");
+            teleportToNearestVillage(mc);
             autotestStage = 15;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 15 && elapsed >= 6500L && (tracer.uploadedChunkCount() >= 20 || elapsed >= 15000L)) {
-            // Shot 15: Real The Aether Dimension (on a real floating Aether island!)
+        } else if (autotestStage == 15 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 90 || elapsed >= 18000L)) {
+            // Shot 15: Real Generated Structure (nearest Overworld Village + DH)
+            lockCamera(mc, 0f, 22f);
+            captureShot(dir, "15_structure_village_pt.png");
+            teleportToDimensionWithStage(mc, Level.NETHER, "nether");
+            autotestStage = 16;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 16 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
+            // Shot 16: Real Nether Dimension
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "16_dim_nether_pt.png");
+            teleportToDimensionWithStage(mc, Level.END, "end");
+            autotestStage = 17;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 17 && elapsed >= 5500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
+            // Shot 17: Real The End Dimension
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "17_dim_end_pt.png");
+            teleportToDimensionWithStage(mc, ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse("twilightforest:twilight_forest")), "twilight");
+            autotestStage = 18;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 18 && elapsed >= 6500L && (tracer.uploadedChunkCount() >= 25 || elapsed >= 15000L)) {
+            // Shot 18: Real Twilight Forest Dimension
+            lockCamera(mc, 0f, 10f);
+            captureShot(dir, "18_dim_twilight_forest_pt.png");
+            teleportToDimensionWithStage(mc, ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse("aether:the_aether")), "aether");
+            autotestStage = 19;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 19 && elapsed >= 6500L && (tracer.uploadedChunkCount() >= 20 || elapsed >= 15000L)) {
+            // Shot 19: Real The Aether Dimension (on a real floating Aether island!)
             lockCamera(mc, 0f, 18f);
-            captureShot(dir, "15_dim_aether_pt.png");
+            captureShot(dir, "19_dim_aether_pt.png");
             autotestFinished = true;
             PtSettings121.INSTANCE.resetDefaults();
             try {
                 java.nio.file.Files.writeString(new File(dir, "autotest_report.txt").toPath(), autotestReport.toString());
             } catch (Throwable ignored) {}
-            LOG.info("[ModernTekkitPT-Autotest] COMPREHENSIVE_15_SHOT_PT_COMPLETE: {}", tracer.summary());
+            LOG.info("[ModernTekkitPT-Autotest] COMPREHENSIVE_19_SHOT_PT_COMPLETE: {}", tracer.summary());
             Thread watchdog = new Thread(() -> {
                 try { Thread.sleep(8000L); } catch (InterruptedException ignored) {}
                 Runtime.getRuntime().halt(0);
@@ -476,7 +514,128 @@ public final class ModernTekkitPT {
         });
     }
 
-    private void buildUndergroundCaveAndTeleport(Minecraft mc) {
+    private static Block optBlock(String id, Block fallback) {
+        return BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse(id)).orElse(fallback);
+    }
+
+    private void buildOreAndMineralGallery(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null || autotestAnchor == null) return;
+        BlockPos base = autotestAnchor.offset(24, 0, 0);
+        srv.execute(() -> {
+            ServerLevel sl = srv.overworld();
+            sl.setDayTime(3500L);
+            for (int dx = -6; dx <= 6; dx++) for (int dz = -2; dz <= 8; dz++) {
+                sl.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.SMOOTH_STONE.defaultBlockState());
+                for (int dy = 0; dy <= 7; dy++) sl.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+            }
+            Block[][] rows = {
+                {Blocks.COAL_ORE, Blocks.IRON_ORE, Blocks.COPPER_ORE, Blocks.GOLD_ORE, Blocks.REDSTONE_ORE, Blocks.LAPIS_ORE, Blocks.EMERALD_ORE, Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE},
+                {optBlock("alltheores:zinc_ore", Blocks.IRON_ORE), optBlock("alltheores:tin_ore", Blocks.COPPER_ORE), optBlock("alltheores:lead_ore", Blocks.COAL_ORE),
+                 optBlock("alltheores:silver_ore", Blocks.GOLD_ORE), optBlock("alltheores:uranium_ore", Blocks.EMERALD_ORE), optBlock("alltheores:osmium_ore", Blocks.LAPIS_ORE),
+                 optBlock("alltheores:platinum_ore", Blocks.DIAMOND_ORE), optBlock("alltheores:nickel_ore", Blocks.IRON_ORE), optBlock("alltheores:aluminum_ore", Blocks.COPPER_ORE)},
+                {optBlock("allthemodium:allthemodium_ore", Blocks.GOLD_BLOCK), optBlock("allthemodium:vibranium_ore", Blocks.EMERALD_BLOCK), optBlock("allthemodium:unobtainium_ore", Blocks.AMETHYST_BLOCK),
+                 Blocks.NETHER_QUARTZ_ORE, Blocks.NETHER_GOLD_ORE, Blocks.ANCIENT_DEBRIS, Blocks.AMETHYST_BLOCK, Blocks.CRYING_OBSIDIAN, Blocks.SHROOMLIGHT},
+                {Blocks.IRON_BLOCK, Blocks.GOLD_BLOCK, Blocks.DIAMOND_BLOCK, Blocks.EMERALD_BLOCK, Blocks.OBSIDIAN, Blocks.ICE, Blocks.SEA_LANTERN, Blocks.VERDANT_FROGLIGHT, Blocks.PEARLESCENT_FROGLIGHT}
+            };
+            for (int r = 0; r < rows.length; r++) {
+                for (int c = 0; c < rows[r].length; c++) {
+                    sl.setBlockAndUpdate(base.offset(c - 4, r, 6), rows[r][c].defaultBlockState());
+                }
+            }
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) p.teleportTo(sl, base.getX() + 0.5, base.getY() + 1.2, base.getZ() - 0.5, 0f, 8f);
+        });
+    }
+
+    private void buildTorchesAndBlockEntityGallery(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null || autotestAnchor == null) return;
+        BlockPos base = autotestAnchor.offset(48, 0, 0);
+        srv.execute(() -> {
+            ServerLevel sl = srv.overworld();
+            sl.setDayTime(3500L);
+            for (int dx = -6; dx <= 6; dx++) for (int dz = -2; dz <= 8; dz++) {
+                sl.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.STONE_BRICKS.defaultBlockState());
+                for (int dy = 0; dy <= 7; dy++) sl.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+            }
+            // Back wall with Wall Torches (Normal, Soul, Redstone), Wall Sign, Banner, Bell, Lit & Unlit Furnaces & Lamps!
+            for (int dx = -4; dx <= 4; dx++) for (int dy = 0; dy <= 3; dy++) {
+                sl.setBlockAndUpdate(base.offset(dx, dy, 6), Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+            }
+            // Side pillars for EAST & WEST tilted wall torches!
+            for (int dy = 0; dy <= 2; dy++) {
+                sl.setBlockAndUpdate(base.offset(-4, dy, 4), Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(4, dy, 4), Blocks.DEEPSLATE_BRICKS.defaultBlockState());
+            }
+            sl.setBlockAndUpdate(base.offset(-3, 1, 5), Blocks.WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.NORTH));
+            sl.setBlockAndUpdate(base.offset(-1, 1, 5), Blocks.SOUL_WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.NORTH));
+            sl.setBlockAndUpdate(base.offset(1, 1, 5), Blocks.REDSTONE_WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.RedstoneWallTorchBlock.FACING, Direction.NORTH));
+            sl.setBlockAndUpdate(base.offset(-3, 1, 4), Blocks.WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.EAST));
+            sl.setBlockAndUpdate(base.offset(3, 1, 4), Blocks.WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.WEST));
+            sl.setBlockAndUpdate(base.offset(3, 1, 5), Blocks.WHITE_WALL_BANNER.defaultBlockState().setValue(net.minecraft.world.level.block.WallBannerBlock.FACING, Direction.NORTH));
+            // Lit vs Unlit Furnace & Redstone Lamp side-by-side!
+            sl.setBlockAndUpdate(base.offset(-2, 0, 5), Blocks.FURNACE.defaultBlockState().setValue(net.minecraft.world.level.block.FurnaceBlock.FACING, Direction.NORTH).setValue(net.minecraft.world.level.block.FurnaceBlock.LIT, false));
+            sl.setBlockAndUpdate(base.offset(-1, 0, 5), Blocks.FURNACE.defaultBlockState().setValue(net.minecraft.world.level.block.FurnaceBlock.FACING, Direction.NORTH).setValue(net.minecraft.world.level.block.FurnaceBlock.LIT, true));
+            sl.setBlockAndUpdate(base.offset(0, 0, 5), Blocks.REDSTONE_LAMP.defaultBlockState().setValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT, false));
+            sl.setBlockAndUpdate(base.offset(1, 0, 5), Blocks.REDSTONE_LAMP.defaultBlockState().setValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT, true));
+            // Foreground row: Standing Torch, Lantern, Soul Lantern, Campfire, Enchanting Table, Brewing Stand, Anvil, Decorated Pot, Spawner, Red Bed!
+            sl.setBlockAndUpdate(base.offset(-3, 0, 3), Blocks.TORCH.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(-2, 0, 3), Blocks.LANTERN.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(-1, 0, 3), Blocks.SOUL_LANTERN.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(0, 0, 3), Blocks.CAMPFIRE.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(1, 0, 3), Blocks.ENCHANTING_TABLE.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(2, 0, 3), Blocks.ANVIL.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(3, 0, 3), Blocks.DECORATED_POT.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(2, 0, 5), Blocks.SPAWNER.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(-3, 0, 5), Blocks.OAK_SIGN.defaultBlockState());
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) p.teleportTo(sl, base.getX() + 0.5, base.getY() + 1.5, base.getZ() - 0.5, 0f, 10f);
+        });
+    }
+
+    private void buildExtendedMobAndObjectZoo(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null || autotestAnchor == null) return;
+        BlockPos base = autotestAnchor.offset(72, 0, 0);
+        srv.execute(() -> {
+            ServerLevel sl = srv.overworld();
+            sl.setDayTime(3500L);
+            for (int dx = -7; dx <= 7; dx++) for (int dz = -2; dz <= 10; dz++) {
+                sl.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState());
+                for (int dy = 0; dy <= 8; dy++) sl.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+            }
+            // Back row (tall mobs): Iron Golem, Enderman, Blaze, Horse, Witch, Skeleton, Bogged, Piglin
+            spawnPoseMob(sl, EntityType.IRON_GOLEM, base.getX() - 4.2, base.getY(), base.getZ() + 7.0, 165f);
+            spawnPoseMob(sl, EntityType.ENDERMAN,   base.getX() - 2.6, base.getY(), base.getZ() + 7.0, 172f);
+            spawnPoseMob(sl, EntityType.BLAZE,      base.getX() - 1.2, base.getY(), base.getZ() + 7.0, 178f);
+            spawnPoseMob(sl, EntityType.HORSE,      base.getX() + 0.4, base.getY(), base.getZ() + 7.0, 182f);
+            spawnPoseMob(sl, EntityType.WITCH,      base.getX() + 2.0, base.getY(), base.getZ() + 7.0, 188f);
+            spawnPoseMob(sl, EntityType.SKELETON,   base.getX() + 3.2, base.getY(), base.getZ() + 7.0, 192f);
+            spawnPoseMob(sl, EntityType.BOGGED,     base.getX() + 4.4, base.getY(), base.getZ() + 7.0, 198f);
+            // Front row (small mobs & objects): Wolf, Pig, Chicken, Boat, Minecart, Armor Stand, Squid
+            spawnPoseMob(sl, EntityType.WOLF,       base.getX() - 3.4, base.getY(), base.getZ() + 4.2, 165f);
+            spawnPoseMob(sl, EntityType.PIG,        base.getX() - 2.2, base.getY(), base.getZ() + 4.2, 172f);
+            spawnPoseMob(sl, EntityType.CHICKEN,    base.getX() - 1.1, base.getY(), base.getZ() + 4.2, 178f);
+            spawnNonMobEntity(sl, EntityType.BOAT,        base.getX() + 0.4, base.getY(), base.getZ() + 4.2, 180f);
+            spawnNonMobEntity(sl, EntityType.MINECART,    base.getX() + 2.0, base.getY(), base.getZ() + 4.2, 180f);
+            spawnNonMobEntity(sl, EntityType.ARMOR_STAND, base.getX() + 3.2, base.getY(), base.getZ() + 4.2, 180f);
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) p.teleportTo(sl, base.getX() + 0.5, base.getY() + 1.8, base.getZ() - 0.8, 0f, 10f);
+        });
+    }
+
+    private static void spawnNonMobEntity(ServerLevel sl, EntityType<?> type, double x, double y, double z, float yaw) {
+        var e = type.create(sl);
+        if (e != null) {
+            e.moveTo(x, y, z, yaw, 0f);
+            e.setNoGravity(true);
+            e.setInvulnerable(true);
+            sl.addFreshEntity(e);
+        }
+    }
+
+    private void buildUndergroundCaveAndTeleport(Minecraft mc, boolean lit) {
         MinecraftServer srv = mc.getSingleplayerServer();
         if (srv == null || autotestAnchor == null) return;
         srv.execute(() -> {
@@ -490,14 +649,16 @@ public final class ModernTekkitPT {
                     }
                 }
             }
-            // Deepslate Diamond Ore, Lava Pool, Torch, Glowstone
             sl.setBlockAndUpdate(cave.offset(-2, 1, 7), Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState());
-            sl.setBlockAndUpdate(cave.offset(-1, 2, 7), Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState());
+            sl.setBlockAndUpdate(cave.offset(-1, 2, 7), optBlock("alltheores:zinc_ore", Blocks.DEEPSLATE_DIAMOND_ORE).defaultBlockState());
             sl.setBlockAndUpdate(cave.offset(2, 1, 7), Blocks.DEEPSLATE_GOLD_ORE.defaultBlockState());
-            sl.setBlockAndUpdate(cave.offset(0, 3, 6), Blocks.GLOWSTONE.defaultBlockState());
-            sl.setBlockAndUpdate(cave.offset(-2, 0, 5), Blocks.TORCH.defaultBlockState());
-            for (int lx = 1; lx <= 3; lx++) for (int lz = 4; lz <= 6; lz++) {
-                sl.setBlockAndUpdate(cave.offset(lx, -1, lz), Blocks.LAVA.defaultBlockState());
+            if (lit) {
+                sl.setBlockAndUpdate(cave.offset(-3, 2, 4), Blocks.WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.EAST));
+                sl.setBlockAndUpdate(cave.offset(3, 2, 4), Blocks.WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.WEST));
+                sl.setBlockAndUpdate(cave.offset(-2, 0, 5), Blocks.TORCH.defaultBlockState());
+                for (int lx = 1; lx <= 3; lx++) for (int lz = 4; lz <= 6; lz++) {
+                    sl.setBlockAndUpdate(cave.offset(lx, -1, lz), Blocks.LAVA.defaultBlockState());
+                }
             }
             var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
             if (p != null) p.teleportTo(sl, cave.getX() + 0.5, cave.getY() + 0.5, cave.getZ() + 0.5, 0f, 12f);
