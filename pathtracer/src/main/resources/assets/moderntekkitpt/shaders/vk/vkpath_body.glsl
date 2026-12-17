@@ -134,8 +134,14 @@ vec4 mobTexel(Tri t, vec2 uv, out vec3 linearColour) {
 vec4 texel(Tri t, vec2 bary, vec3 wp) {
     vec2 uv = t.uv0 * (1.0 - bary.x - bary.y) + t.uv1 * bary.x + t.uv2 * bary.y;
     uint k = kindOf(t);
-    // Waving plants (Effects): wp is the hit point (camera block at the origin), nudged into the block hit
-    if (!isMobKind(k)) uv += swayUV(t.a.x & 4095u, ivec3(floor(wp)) + uCamBlock, fract(wp.y));
+    // Waving plants (Effects): use triangle UV height (1.0 - uv.y) for cross plants so the top edge y=1.0 never wraps
+    // fract(wp.y) back to 0.0, and discard swayed UVs that slide outside [0, 1] instead of stretching the edge pixel!
+    if (!isMobKind(k)) {
+        float hFrac = (k == KIND_CROSS) ? clamp(1.0 - uv.y, 0.0, 1.0) : fract(wp.y);
+        ivec3 swayCell = ivec3(floor(wp - vec3(0.0, k == KIND_CROSS ? 0.005 : 0.0, 0.0))) + uCamBlock;
+        uv += swayUV(t.a.x & 4095u, swayCell, hFrac);
+        if (k == KIND_CROSS && (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0)) return vec4(0.0);
+    }
     if (k == KIND_MOB) { vec3 c; vec4 m = mobTexel(t, uv, c); return vec4(pow(c, vec3(1.0 / 2.2)), m.a); }
     if (k == KIND_MOB_ATLAS) {
         vec4 tex = atlas((t.a.x >> 16), uv);

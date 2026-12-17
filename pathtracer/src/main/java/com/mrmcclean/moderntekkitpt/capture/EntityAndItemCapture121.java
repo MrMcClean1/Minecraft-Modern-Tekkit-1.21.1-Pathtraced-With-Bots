@@ -37,9 +37,12 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.CampfireBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.AABB;
@@ -128,10 +131,12 @@ public final class EntityAndItemCapture121 {
     private final float[] skinVScale = new float[MAX_SKIN_LAYERS];
     private final Map<ResourceLocation, Integer> entitySkinMap = new HashMap<>(256);
     private final Map<Item, Integer> itemSkinMap = new HashMap<>(256);
+    private final Map<Item, Boolean> itemIs3dCubeMap = new IdentityHashMap<>(256);
     private final Map<TextureAtlasSprite, Integer> spriteSkinMap = new IdentityHashMap<>(256);
     private final Map<TextureAtlas, AtlasIndex> atlasIndexCache = new IdentityHashMap<>(16);
     private final Map<RenderType, RenderTypeInfo> rtInfoCache = new HashMap<>(128);
     private final int[] destroyStageSkins = new int[]{-2, -2, -2, -2, -2, -2, -2, -2, -2, -2};
+    private int campfireFireSkin = -2, soulCampfireFireSkin = -2;
     private int skinCount = 0;
     private boolean skinsDirty = false;
 
@@ -167,10 +172,13 @@ public final class EntityAndItemCapture121 {
     public void invalidateSkins() {
         entitySkinMap.clear();
         itemSkinMap.clear();
+        itemIs3dCubeMap.clear();
         spriteSkinMap.clear();
         atlasIndexCache.clear();
         rtInfoCache.clear();
         Arrays.fill(destroyStageSkins, -2);
+        campfireFireSkin = -2;
+        soulCampfireFireSkin = -2;
         captureSource.clearConsumers();
         skinCount = 0;
         skinsDirty = false;
@@ -597,7 +605,7 @@ public final class EntityAndItemCapture121 {
         int skin = resolveItemSkin(level, stack);
 
         if (skin >= 0) {
-            if (stack.getItem() instanceof BlockItem) {
+            if (isDropped3dBlockItem(level, stack)) {
                 emitTexturedCubeQuads((float) x, (float) y + 0.22f + bob, (float) z, 0.125f, 0.125f, 0.125f, spin, skin, 0xFFFFFF, entId);
             } else {
                 emitSpriteQuad((float) x, (float) y + 0.24f + bob, (float) z, 0.18f, 0.18f, spin, skin, entId);
@@ -608,6 +616,44 @@ public final class EntityAndItemCapture121 {
 
         int lum = itemEmission(stack);
         if (lum > 0) addLight((float) x, (float) y + 0.25f + bob, (float) z, lum);
+    }
+
+    /**
+     * Returns true ONLY for full 3D block items (stone, planks, diamond block, chests, machines) so flat BlockItems
+     * like torches, flowers, saplings, lanterns, rails, ladders, signs, doors, and carpets spin as clean 2D sprites
+     * instead of hollow 6-sided wireframe cubes!
+     */
+    private boolean isDropped3dBlockItem(ClientLevel level, ItemStack stack) {
+        Item item = stack.getItem();
+        if (!(item instanceof BlockItem bi)) return false;
+        Boolean cached = itemIs3dCubeMap.get(item);
+        if (cached != null) return cached;
+        boolean is3d = false;
+        try {
+            Block b = bi.getBlock();
+            if (!(b instanceof BaseTorchBlock || b instanceof BushBlock || b instanceof LanternBlock
+                    || b instanceof CandleBlock || b instanceof CrossCollisionBlock || b instanceof DoorBlock
+                    || b instanceof TrapDoorBlock || b instanceof SignBlock || b instanceof LadderBlock
+                    || b instanceof BaseRailBlock || b instanceof CarpetBlock || b instanceof VineBlock
+                    || b instanceof CampfireBlock || b instanceof ButtonBlock || b instanceof LeverBlock
+                    || b instanceof PressurePlateBlock || b instanceof WebBlock || b instanceof TripWireHookBlock
+                    || b instanceof BellBlock || b instanceof BannerBlock || b instanceof BedBlock
+                    || b instanceof FlowerPotBlock || b instanceof RedStoneWireBlock || b instanceof DiodeBlock)) {
+                Minecraft mc = Minecraft.getInstance();
+                var model = (mc != null && mc.getItemRenderer() != null)
+                        ? mc.getItemRenderer().getModel(stack, level, null, 0) : null;
+                if (model != null && model.isGui3d()) {
+                    BlockState ds = b.defaultBlockState();
+                    VoxelShape vs = ds.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                    if (vs != null && !vs.isEmpty()) {
+                        AABB a = vs.bounds();
+                        is3d = (a.getXsize() >= 0.45 && a.getYsize() >= 0.35 && a.getZsize() >= 0.45);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        itemIs3dCubeMap.put(item, is3d);
+        return is3d;
     }
 
     private void emitSpriteQuad(float wx, float wy, float wz, float hx, float hy, float yaw, int skin, int entId) {
@@ -901,6 +947,22 @@ public final class EntityAndItemCapture121 {
                         }
                     }
 
+                    // Lit Campfires: emit crisp crossed flame quads over the 3D crossed wooden logs!
+                    if (be instanceof CampfireBlockEntity && st.hasProperty(BlockStateProperties.LIT)
+                            && st.getValue(BlockStateProperties.LIT) && quadCount < MAX_QUADS - 8) {
+                        boolean isSoul = BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath().contains("soul");
+                        int fSkin = loadCampfireFireSkin(isSoul);
+                        if (fSkin >= 0) {
+                            float bx = bp.getX() - originBx, by = (bp.getY() - yOrigin) - originBy, bz = bp.getZ() - originBz;
+                            float x0 = bx + 0.16f, x1 = bx + 0.84f, y0 = by + 0.16f, y1 = by + 1.02f, z0 = bz + 0.16f, z1 = bz + 0.84f;
+                            int glowTint = isSoul ? 0x99F8FF : 0xFFE8A0;
+                            addRawQuad(x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y1, z0, 0f, 63.99f, 63.99f, 63.99f, 63.99f, 0f, 0f, 0f, 0f, 1f, 0f, fSkin, glowTint, 0, 0);
+                            addRawQuad(x1, y0, z1, x0, y0, z0, x0, y1, z0, x1, y1, z1, 63.99f, 63.99f, 0f, 63.99f, 0f, 0f, 63.99f, 0f, 0f, 1f, 0f, fSkin, glowTint, 0, 0);
+                            addRawQuad(x0, y0, z1, x1, y0, z0, x1, y1, z0, x0, y1, z1, 0f, 63.99f, 63.99f, 63.99f, 63.99f, 0f, 0f, 0f, 0f, 1f, 0f, fSkin, glowTint, 0, 0);
+                            addRawQuad(x1, y0, z0, x0, y0, z1, x0, y1, z1, x1, y1, z0, 63.99f, 63.99f, 0f, 63.99f, 0f, 0f, 63.99f, 0f, 0f, 1f, 0f, fSkin, glowTint, 0, 0);
+                        }
+                    }
+
                     if (berDisp != null && quadCount < MAX_QUADS - 64) {
                         try {
                             BlockEntityRenderer<BlockEntity> ber = (BlockEntityRenderer<BlockEntity>) berDisp.getRenderer(be);
@@ -1039,6 +1101,26 @@ public final class EntityAndItemCapture121 {
             }
         } catch (Throwable ignored) {}
         destroyStageSkins[stage] = layer;
+        return layer;
+    }
+
+    private int loadCampfireFireSkin(boolean soul) {
+        int cur = soul ? soulCampfireFireSkin : campfireFireSkin;
+        if (cur != -2) return cur;
+        int layer = -1;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && skinCount < MAX_SKIN_LAYERS) {
+                var atlasTex = mc.getTextureAtlas(net.minecraft.world.inventory.InventoryMenu.BLOCK_ATLAS);
+                ResourceLocation rl = ResourceLocation.withDefaultNamespace(soul ? "block/soul_campfire_fire" : "block/campfire_fire");
+                TextureAtlasSprite sp = atlasTex.apply(rl);
+                if (sp != null && sp.contents() != null && !"missingno".equals(sp.contents().name().getPath())) {
+                    layer = loadSpriteIntoSkinAtlasCached(sp);
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (soul) soulCampfireFireSkin = layer;
+        else campfireFireSkin = layer;
         return layer;
     }
 
