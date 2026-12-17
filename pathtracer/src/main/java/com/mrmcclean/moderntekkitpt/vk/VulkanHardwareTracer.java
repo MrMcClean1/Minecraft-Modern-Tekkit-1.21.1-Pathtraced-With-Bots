@@ -43,6 +43,8 @@ public final class VulkanHardwareTracer {
 
     private final float[] paramsF = new float[52];
     private final int[] paramsI = new int[16];
+    private final float[] mergedLights = new float[256 * 4];
+    private int lastMergedLightCount = 0;
 
     private VkLive vk = null;
     private int vkWidth = 0;
@@ -179,11 +181,22 @@ public final class VulkanHardwareTracer {
         int curFrame = frameCounter++;
         DimensionProfile121.fillCameraAndWorldParams(
                 mc.level, camera, projMatrix, modelViewMatrix, partialTick, fov, yOrigin, rtRadiusBlocks,
-                paramsF, paramsI, rtW, rtH, curFrame, entityCapture.lightCount());
+                paramsF, paramsI, rtW, rtH, curFrame, 0);
+
+        // Merge dynamic lights (held torch first!) + nearest static world block lights (placed torches, wall torches,
+        // lanterns, glowstone, sea lanterns, lava, shroomlights, campfires, lit furnaces, modded lamps) in camera-block-relative space!
+        int dynLights = Math.min(entityCapture.lightCount(), 64);
+        if (dynLights > 0) System.arraycopy(entityCapture.lights(), 0, mergedLights, 0, dynLights * 4);
+        var camPos = camera.getPosition();
+        int totalLights = worldCapture.collectNearestLights(
+                camPos.x, camPos.y - yOrigin, camPos.z, paramsI[4], paramsI[5], paramsI[6],
+                mergedLights, dynLights, 256);
+        paramsI[3] = totalLights;
+        lastMergedLightCount = totalLights;
 
         // 4. Trace hardware rays on Vulkan GPU & run full SVGF temporal + A-Trous + auto-exposure + bloom + tonemap!
         try {
-            lastTraceMs = vk.trace(paramsF, paramsI, entityCapture.lights());
+            lastTraceMs = vk.trace(paramsF, paramsI, mergedLights);
             int mcDepthTex = mc.getMainRenderTarget().getDepthTextureId();
             float effectiveRange = s.traceDistance > 0 ? Math.min(rtRadiusBlocks, s.traceDistance) : rtRadiusBlocks;
             float rtFadeEnd = Math.max(48.0f, effectiveRange - 6.0f);
@@ -291,6 +304,6 @@ public final class VulkanHardwareTracer {
                 "PathB=%s, GPU=%s, hwRT=%s, SER=%s, Chunks=%d, Palette=%d, Skins=%d, Entities=%d, Lights=%d, GPU=%.2fms",
                 activePathB, deviceName, hwRtSupported, serSupported,
                 worldCapture.uploadedSectionCount(), atlas.paletteSize(),
-                entityCapture.skinLayerCount(), entityCapture.quadCount(), entityCapture.lightCount(), lastTraceMs);
+                entityCapture.skinLayerCount(), entityCapture.quadCount(), lastMergedLightCount, lastTraceMs);
     }
 }

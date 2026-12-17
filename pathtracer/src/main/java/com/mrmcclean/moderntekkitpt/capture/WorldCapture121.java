@@ -57,6 +57,10 @@ public final class WorldCapture121 {
     private final Map<Long, Integer> chunkToSlot = new HashMap<>(512);
     private final Map<Long, Long> chunkFingerprints = new HashMap<>(512);
     private final long[] slotToChunk = new long[VkLive.SLOTS];
+    private final int[][] slotLights = new int[VkLive.SLOTS][];
+    private final int[] scratchLights = new int[64 * 4];
+    private final float[] lightDistBuf = new float[512];
+    private final int[] lightCandBuf = new int[512 * 4];
     private int nextSlot = 0;
     private int rollingDirtyCursor = 0;
 
@@ -81,6 +85,7 @@ public final class WorldCapture121 {
                 if (slotToChunk[s] != Long.MIN_VALUE) {
                     vk.dropChunk(s);
                     slotToChunk[s] = Long.MIN_VALUE;
+                    slotLights[s] = null;
                 }
             }
         }
@@ -206,6 +211,7 @@ public final class WorldCapture121 {
 
         LevelChunkSection[] sections = chunk.getSections();
         int minSecY = level.getMinSection();
+        int chunkLightCount = 0;
         for (int s = 0; s < sections.length; s++) {
             LevelChunkSection sec = sections[s];
             if (sec == null || sec.hasOnlyAir()) continue;
@@ -228,12 +234,88 @@ public final class WorldCapture121 {
                             if ((colIdx & 1) == 0) colMeta[byteIdx] = (byte) ((colMeta[byteIdx] & 0xF0) | m4);
                             else colMeta[byteIdx] = (byte) ((colMeta[byteIdx] & 0x0F) | (m4 << 4));
                         }
+                        int em = (packed >>> 24) & 0xF;
+                        if (em > 0 && chunkLightCount < 64) {
+                            // Thin large lava pools when a chunk already has 24+ lights so torches/lanterns are never evicted
+                            if (pid == BlockAtlas121.ID_LAVA && chunkLightCount >= 24 && ((x + z) & 1) != 0) continue;
+                            int lo = chunkLightCount * 4;
+                            scratchLights[lo] = baseX + x;
+                            scratchLights[lo + 1] = ly;
+                            scratchLights[lo + 2] = baseZ + z;
+                            scratchLights[lo + 3] = pid;
+                            chunkLightCount++;
+                        }
                     }
                 }
             }
         }
+        slotLights[slot] = chunkLightCount > 0 ? Arrays.copyOf(scratchLights, chunkLightCount * 4) : null;
 
         if (vk != null) vk.setChunk(slot, cx, cz, colIds, colMeta, colGrass, colFoliage);
+    }
+
+    /**
+     * Collects the nearest static emissive world blocks (Torches, Wall Torches, Soul/Redstone Torches, Lanterns,
+     * Glowstone, Sea Lanterns, Lava, Shroomlights, Campfires, Lit Furnaces, Modded Lamps) in camera-block-relative
+     * coordinates, sorted closest-first so `pt_light.glsl`'s `lightsSteady` (0..15) and RIS sampler light caves cleanly!
+     */
+    public int collectNearestLights(double camX, double camLocalY, double camZ, int camBx, int camBy, int camBz,
+                                    float[] dst, int startCount, int maxTotal) {
+        int avail = Math.min(maxTotal, dst.length / 4) - startCount;
+        if (avail <= 0) return startCount;
+        int ccx = camBx >> 4, ccz = camBz >> 4;
+        int candCount = 0;
+        for (int dx = -3; dx <= 3 && candCount < 512; dx++) {
+            for (int dz = -3; dz <= 3 && candCount < 512; dz++) {
+                Integer slot = chunkToSlot.get(packChunkKey(ccx + dx, ccz + dz));
+                if (slot == null) continue;
+                int[] sl = slotLights[slot];
+                if (sl == null) continue;
+                for (int i = 0; i < sl.length && candCount < 512; i += 4) {
+                    int wx = sl[i], ly = sl[i + 1], wz = sl[i + 2], pid = sl[i + 3];
+                    float ddx = (float) ((wx + 0.5) - camX);
+                    float ddy = (float) ((ly + 0.45) - camLocalY);
+                    float ddz = (float) ((wz + 0.5) - camZ);
+                    float d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                    if (d2 > 42.0f * 42.0f) continue;
+                    int o = candCount * 4;
+                    lightCandBuf[o] = wx - camBx;
+                    lightCandBuf[o + 1] = ly - camBy;
+                    lightCandBuf[o + 2] = wz - camBz;
+                    lightCandBuf[o + 3] = pid;
+                    lightDistBuf[candCount] = d2;
+                    candCount++;
+                }
+            }
+        }
+        if (candCount == 0) return startCount;
+        int take = Math.min(avail, candCount);
+        // Partial selection sort for the top `min(take, 24)` closest lights (guarantees nearest 16 torches in lights[0..15]!)
+        int sortTop = Math.min(take, 24);
+        for (int i = 0; i < sortTop; i++) {
+            int best = i;
+            float bestD = lightDistBuf[i];
+            for (int j = i + 1; j < candCount; j++) {
+                if (lightDistBuf[j] < bestD) { bestD = lightDistBuf[j]; best = j; }
+            }
+            if (best != i) {
+                float td = lightDistBuf[i]; lightDistBuf[i] = lightDistBuf[best]; lightDistBuf[best] = td;
+                int oi = i * 4, ob = best * 4;
+                for (int k = 0; k < 4; k++) {
+                    int tv = lightCandBuf[oi + k]; lightCandBuf[oi + k] = lightCandBuf[ob + k]; lightCandBuf[ob + k] = tv;
+                }
+            }
+        }
+        int outIdx = startCount;
+        for (int i = 0; i < take; i++) {
+            int oi = i * 4, oo = outIdx * 4;
+            dst[oo] = lightCandBuf[oi];
+            dst[oo + 1] = lightCandBuf[oi + 1];
+            dst[oo + 2] = lightCandBuf[oi + 2];
+            dst[oo + 3] = lightCandBuf[oi + 3];
+            outIdx++;
+        }
+        return outIdx;
     }
 
     /**
@@ -290,6 +372,7 @@ public final class WorldCapture121 {
         if (oldKey != Long.MIN_VALUE) {
             chunkToSlot.remove(oldKey);
             chunkFingerprints.remove(oldKey);
+            slotLights[s] = null;
             if (vk != null) vk.dropChunk(s);
         }
         slotToChunk[s] = key;

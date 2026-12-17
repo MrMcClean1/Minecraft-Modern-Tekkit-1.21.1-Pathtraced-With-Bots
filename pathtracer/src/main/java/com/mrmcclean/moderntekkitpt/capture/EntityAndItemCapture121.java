@@ -254,10 +254,12 @@ public final class EntityAndItemCapture121 {
             }
         }
 
-        // Dynamic Held Light (torches, lanterns, glowstone, lava buckets, modded emissives)
+        // Dynamic Held Light (torches, lanterns, glowstone, lava buckets, modded emissives) — placed first in uLights!
         if (localPlayer != null && s.heldLights != PtSettings121.HELD_OFF) {
             int heldLum = Math.max(itemEmission(localPlayer.getMainHandItem()), itemEmission(localPlayer.getOffhandItem()));
-            if (heldLum > 0) addLight((float) camPos.x, (float) (camPos.y - yOrigin), (float) camPos.z, heldLum);
+            if (heldLum > 0) {
+                addLight((float) camPos.x - 0.5f, (float) (camPos.y - yOrigin) - 0.55f, (float) camPos.z - 0.5f, BlockAtlas121.ID_TORCH);
+            }
         }
 
         // Real 3D BlockEntityRenderers (Single & Double Chests, Trapped & Ender Chests, Shulker Boxes, Beds,
@@ -1094,8 +1096,11 @@ public final class EntityAndItemCapture121 {
     public void addLight(float x, float y, float z, float blockIdOrStrength) {
         if (lightCount >= MAX_LIGHTS) return;
         int o = lightCount * 4;
-        lights[o] = x; lights[o + 1] = y; lights[o + 2] = z;
-        lights[o + 3] = (blockIdOrStrength > 0f && blockIdOrStrength <= 15.5f) ? BlockAtlas121.ID_GLOWSTONE : blockIdOrStrength;
+        // pt_light.glsl samples lights[k].xyz in camera-block-relative coordinates (matching p = camO + d * h.t)!
+        lights[o] = x - originBx;
+        lights[o + 1] = y - originBy;
+        lights[o + 2] = z - originBz;
+        lights[o + 3] = (blockIdOrStrength > 0f && blockIdOrStrength <= 15.5f) ? BlockAtlas121.ID_TORCH : blockIdOrStrength;
         lightCount++;
     }
 
