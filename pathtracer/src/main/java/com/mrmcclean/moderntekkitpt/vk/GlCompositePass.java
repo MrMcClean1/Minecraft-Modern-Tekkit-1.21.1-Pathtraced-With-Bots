@@ -74,6 +74,7 @@ public final class GlCompositePass {
                     return;
                 }
                 vec3 n = octDecode(g.xy);
+                bool isPlant = g.w < 0.9;
                 vec3 pos = rayDir(vec2(px), uCamForward, uCamRight, uCamUp, uTanHalfFov) * g.z;
                 vec3 prevPos = pos + uEyeDelta;
 
@@ -106,9 +107,15 @@ public final class GlCompositePass {
                         if (q.x < 0 || q.y < 0 || q.x >= uResolution.x || q.y >= uResolution.y) continue;
                         vec4 pg = imageLoad(uPrevGeom, q);
                         if (pg.w < 0.5) continue;
+                        bool prevPlant = pg.w < 0.9;
+                        if (isPlant != prevPlant) continue;
                         if (dot(octDecode(pg.xy), n) < 0.9) continue;
-                        vec3 qPos = rayDir(vec2(q), uPrevForward, uPrevRight, uPrevUp, uPrevTanHalfFov) * pg.z;
-                        if (abs(dot(qPos - prevPos, n)) > tol) continue;
+                        if (isPlant) {
+                            if (abs(pg.z - g.z) > tol * 3.0) continue;
+                        } else {
+                            vec3 qPos = rayDir(vec2(q), uPrevForward, uPrevRight, uPrevUp, uPrevTanHalfFov) * pg.z;
+                            if (abs(dot(qPos - prevPos, n)) > tol) continue;
+                        }
                         float w = ((i & 1) == 1 ? f.x : 1.0 - f.x) * ((i >> 1) == 1 ? f.y : 1.0 - f.y);
                         vec4 acc = imageLoad(uPrevAccum, q);
                         prevSum += acc.rgb * w;
@@ -137,7 +144,7 @@ public final class GlCompositePass {
                         for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
                             ivec2 q = clamp(px + ivec2(dx, dy), ivec2(0), uResolution - 1);
                             vec4 qg = imageLoad(uGeom, q);
-                            if (qg.w < 0.5 || dot(octDecode(qg.xy), n) < 0.9) continue;
+                            if (qg.w < 0.5 || (qg.w < 0.9) != isPlant || dot(octDecode(qg.xy), n) < 0.9) continue;
                             float ql = luminance(max(imageLoad(uLight, q).rgb, vec3(0.0)));
                             nm += vec2(ql, ql * ql);
                             nnw += 1.0;
@@ -168,7 +175,7 @@ public final class GlCompositePass {
                     for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
                         ivec2 q = clamp(px + ivec2(dx, dy), ivec2(0), uResolution - 1);
                         vec4 qg = imageLoad(uGeom, q);
-                        if (qg.w < 0.5 || dot(octDecode(qg.xy), n) < 0.9) continue;
+                        if (qg.w < 0.5 || (qg.w < 0.9) != isPlant || dot(octDecode(qg.xy), n) < 0.9) continue;
                         float ql = luminance(max(imageLoad(uLight, q).rgb, vec3(0.0)));
                         m += vec2(ql, ql * ql);
                         ws += 1.0;
@@ -233,6 +240,7 @@ public final class GlCompositePass {
                     float lumScale = 4.0 * sqrt(max(var, 0.0)) + 1e-3;
                     float planeTol = (0.03 + 0.004 * g.z) * float(uStep);
 
+                    bool isPlant = g.w < 0.9;
                     vec3 sum = c.rgb;
                     float vsum = c.a;
                     float wsum = 1.0;
@@ -242,9 +250,14 @@ public final class GlCompositePass {
                         if (q.x < 0 || q.y < 0 || q.x >= uResolution.x || q.y >= uResolution.y) continue;
                         vec4 qg = imageLoad(uGeom, q);
                         if (qg.w < 0.5) continue;
+                        bool qPlant = qg.w < 0.9;
+                        if (isPlant != qPlant) continue;
                         vec4 qc = imageLoad(uIn, q);
                         float wn = pow(max(dot(octDecode(qg.xy), n), 0.0), 64.0);
-                        float wz = exp(-abs(dot(rayDir(q) * qg.z - pos, n)) / planeTol);
+                        // Cross-plants are vertical quads with synthetic (0,1,0) normal: use depth weight instead of horizontal plane distance!
+                        float wz = isPlant
+                                ? exp(-abs(qg.z - g.z) / (planeTol * 3.5))
+                                : exp(-abs(dot(rayDir(q) * qg.z - pos, n)) / planeTol);
                         float wl = exp(-abs(luminance(qc.rgb) - l) / lumScale);
                         float h = (dx == 0 ? 1.0 : 0.5) * (dy == 0 ? 1.0 : 0.5);
                         float w = h * wn * wz * wl;

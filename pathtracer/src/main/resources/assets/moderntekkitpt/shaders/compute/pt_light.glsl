@@ -48,7 +48,7 @@ vec3 cinematicSkyBase(vec3 d) {
     vec3 overcast = mix(overcastZen, overcastHor, pow(1.0 - up, 1.8));
     col = mix(col, overcast, clamp(uRain * 0.92, 0.0, 0.92));
 
-    if (d.y < 0.0) col = mix(col, horizon * (1.0 - 0.35 * uRain), clamp(-d.y * 4.0, 0.0, 1.0));
+    if (d.y < 0.0) col = mix(col, horizon * 0.96, smoothstep(0.0, -0.22, d.y));
     return col;
 }
 
@@ -105,7 +105,7 @@ void volumetricClouds(vec3 roW, vec3 d, inout vec3 skyCol) {
         }
         t += dt;
     }
-    float distFade = exp(-t0 / 1300.0);
+    float distFade = exp(-t0 / 1300.0) * smoothstep(0.015, 0.085, d.y);
     float cloudAlpha = (1.0 - trans) * distFade;
     if (cloudAlpha > 1e-4) {
         vec3 cloudCol = accum / max(1.0 - trans, 1e-4);
@@ -217,7 +217,7 @@ float cloudCover(vec3 p, vec3 l) {
 // Direct light from the sun or moon at point p (relative to uCamBlock) with normal n. soft: the ray goes to a random
 // point of a sun about 1 degree across (soft but defined shadows); otherwise straight at its centre (steady light,
 // for reflections and the later bounces, which aren't denoised or don't need the softness).
-vec3 sunAt(vec3 p, vec3 n, float maxT, bool soft) {
+vec3 sunAt(vec3 p, vec3 n, float maxT, bool soft, bool isPlant) {
     vec3 result = vec3(0.0);
     bool day = uSunDir.y > -0.1;
     vec3 dir = day ? uSunDir : -uSunDir;
@@ -225,7 +225,10 @@ vec3 sunAt(vec3 p, vec3 n, float maxT, bool soft) {
     float cosN = dot(n, dir);
     if (cosN > 0.0 && max(light.r, light.b) > 0.0) {
         vec3 l = soft ? coneSample(dir, 0.99985) : dir;
-        Hit s = traceShadow(p + n * 1e-3, l, maxT);
+        // Cross-quad plants have synthetic vertical normal (0,1,0) parallel to their vertical quad:
+        // offset along the outgoing ray direction l so sunlit/backlit grass never self-intersects!
+        vec3 ro = isPlant ? (p + l * 0.018) : (p + n * 1e-3);
+        Hit s = traceShadow(ro, l, maxT);
         // "In between" sunset look: with the sun low, a real sun barely lights flat ground
         // (cos 78 deg = 0.2), while Beta keeps it at full daylight. Flattening the angle
         // falloff while the sun is low lifts that 0.2 to ~0.46; at midday it's untouched.
@@ -234,7 +237,8 @@ vec3 sunAt(vec3 p, vec3 n, float maxT, bool soft) {
     }
     return result;
 }
-vec3 sunAndMoon(vec3 p, vec3 n, float maxT) { return sunAt(p, n, maxT, true); }
+vec3 sunAndMoon(vec3 p, vec3 n, float maxT, bool isPlant) { return sunAt(p, n, maxT, true, isPlant); }
+vec3 sunAndMoon(vec3 p, vec3 n, float maxT) { return sunAt(p, n, maxT, true, false); }
 
 // Light from one torch / lava / glowstone block, picked from the light list.
 // The list is sorted nearest-first, and candidates are drawn with a strong bias toward
@@ -247,7 +251,7 @@ float pickProb(int k, int n) { // probability that index k comes out of floor(n 
     return max(a - b, 1e-6);
 }
 
-vec3 blockLights(vec3 p, vec3 n) {
+vec3 blockLights(vec3 p, vec3 n, bool isPlant) {
     if (uLightCount <= 0) return vec3(0.0);
     const int M = 8;
     float wSum = 0.0;
@@ -272,17 +276,19 @@ vec3 blockLights(vec3 p, vec3 n) {
     float dist = length(toL);
     vec3 l = toL / dist;
     vec3 contrib = chosenCol * max(dot(n, l), 0.0) / (max(dist * dist, 0.25) + 1.0);
-    Hit s = traceShadow(p + n * 1e-3, l, max(dist - 0.6, 0.0)); // stop a little short of the light block itself
+    vec3 ro = isPlant ? (p + l * 0.018) : (p + n * 1e-3);
+    Hit s = traceShadow(ro, l, max(dist - 0.6, 0.0)); // stop a little short of the light block itself
     if (s.hit) return vec3(0.0);
     // RIS estimate: f(x) / p_hat(x) * (sum of weights / M)
     return contrib * s.transmit * (wSum / float(M)) / chosenPHat;
 }
+vec3 blockLights(vec3 p, vec3 n) { return blockLights(p, n, false); }
 
 // M9: steady light for reflections. A mirror shows its reflection sharp and undenoised, so the light at
 // the reflected spot must not flicker: the sun without the soft-shadow jitter, and the two torches (of the 16
 // nearest) that give the most there, each with a shadow ray, instead of a random pick.
-vec3 sunSteady(vec3 p, vec3 n) { return sunAt(p, n, 128.0, false); }
-vec3 lightsSteady(vec3 p, vec3 n) {
+vec3 sunSteady(vec3 p, vec3 n, bool isPlant) { return sunAt(p, n, 128.0, false, isPlant); }
+vec3 lightsSteady(vec3 p, vec3 n, bool isPlant) {
     int best[2] = int[](-1, -1);
     float bw[2] = float[](0.0, 0.0);
     for (int k = 0; k < min(uLightCount, 16); k++) {
@@ -302,7 +308,8 @@ vec3 lightsSteady(vec3 p, vec3 n) {
         vec3 toL = L.xyz + vec3(0.5, 0.45, 0.5) - p;
         float dist = length(toL);
         vec3 l = toL / dist;
-        Hit s = traceShadow(p + n * 1e-3, l, max(dist - 0.6, 0.0));
+        vec3 ro = isPlant ? (p + l * 0.018) : (p + n * 1e-3);
+        Hit s = traceShadow(ro, l, max(dist - 0.6, 0.0));
         if (!s.hit) sum += emission(uint(L.w)) * max(dot(n, l), 0.0) / (max(dist * dist, 0.25) + 1.0) * s.transmit;
     }
     return sum;
@@ -312,13 +319,15 @@ vec3 lightsSteady(vec3 p, vec3 n) {
 // bounce from there. Lights up rooms and caves the way light spills round corners. Ray lengths 96, 48, 32 blocks; the
 // first bounce's sun ray is soft, the later ones steady. One loop, so the tracer is inlined once for all the bounces
 // (one function per bounce made the OpenGL shader too big for NVIDIA's compiler: "too many instructions").
-vec3 bounceLight(vec3 p, vec3 n) {
+vec3 bounceLight(vec3 p, vec3 n, bool isPlant) {
     gSolidLeaves = true; // the bounces and their sun rays: leaves as solid blocks
     vec3 total = vec3(0.0), through = vec3(1.0); // light gathered so far, and what the surfaces so far pass on
     int levels = (uDebugMask & 4) != 0 ? 0 : clamp(uBounces, 1, 3);
+    bool curPlant = isPlant;
     for (int lvl = 0; lvl < levels; lvl++) {
         vec3 dir = cosineSample(n);
-        Hit b = traceRay(p + n * 1e-3, dir, lvl == 0 ? 96.0 : lvl == 1 ? 48.0 : 32.0, false);
+        vec3 ro = curPlant ? (p + dir * 0.018) : (p + n * 1e-3);
+        Hit b = traceRay(ro, dir, lvl == 0 ? 96.0 : lvl == 1 ? 48.0 : 32.0, false);
         if (!b.hit) {
             // Beta's sky blue is very saturated; as light on the ground it reads too blue
             // (grey-blue sand at sunset), so the light it casts is partly desaturated.
@@ -329,16 +338,17 @@ vec3 bounceLight(vec3 p, vec3 n) {
             total += through * sky;
             break;
         }
-        vec3 bp = p + n * 1e-3 + dir * b.t, bn = b.n;
+        vec3 bp = ro + dir * b.t, bn = b.n;
         if (!b.plant && dot(bn, dir) > 0.0) bn = -bn;
-        vec3 sun = lvl > 0 || (uDebugMask & 8) == 0 ? sunAt(bp, bn, 128.0, lvl == 0) : vec3(0.0);
+        vec3 sun = lvl > 0 || (uDebugMask & 8) == 0 ? sunAt(bp, bn, 128.0, lvl == 0, b.plant) : vec3(0.0);
         total += through * (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * sun) * b.transmit;
         through *= b.albedo * b.transmit;
-        p = bp; n = bn;
+        p = bp; n = bn; curPlant = b.plant;
     }
     gSolidLeaves = false;
     return total;
 }
+vec3 bounceLight(vec3 p, vec3 n) { return bounceLight(p, n, false); }
 
 #ifdef PT_PROBE
 // Light probes (OpenGL only), one 64-thread group each, every sample a different direction:
@@ -380,7 +390,7 @@ vec3 reflectedLight(vec3 p, vec3 r) {
     vec3 bp = p + r * b.t, bn = b.n;
     if (!b.plant && dot(bn, r) > 0.0) bn = -bn;
     vec3 sky = skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * 0.6;
-    vec3 L = sunSteady(bp, bn) + lightsSteady(bp, bn) + sky + vec3(uAmbient);
+    vec3 L = sunSteady(bp, bn, b.plant) + lightsSteady(bp, bn, b.plant) + sky + vec3(uAmbient);
     vec3 glow = emission(b.id) * b.albedo * 1.5 * b.glow;
     if (b.id == 10u || b.id == 11u) return b.albedo * uLavaGlow * b.transmit; // lava: only its own glow
     return (b.albedo * L + glow) * b.transmit;
@@ -602,8 +612,8 @@ void main() {
         wp = camO + d * h.waterT + wn * 0.01;
         wR = reflect(d, wn);
         if (wR.y < 0.02) { wn = vec3(0.0, 1.0, 0.0); wR = reflect(d, wn); }
-        if (fxOn(FX_WAVES)) { // Effects: water waves tilt the surface; a ray bent below it keeps the flat one
-            vec3 ww = waveNormal(wp.xz + vec2(uCamBlock.xz));
+        if (fxOn(FX_WAVES)) { // Effects: water waves tilt the surface; distance/angle-faded so far lakes never Moire stripe
+            vec3 ww = waveNormal(wp.xz + vec2(uCamBlock.xz), h.waterT, max(-d.y, 0.0));
             vec3 r2 = reflect(d, ww);
             if (r2.y > 0.02) { wn = ww; wR = r2; }
         }
@@ -651,7 +661,7 @@ void main() {
                 break;
             }
         }
-        vec3 directSun = (uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0);
+        vec3 directSun = (uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0, h.plant) : vec3(0.0);
         if (fxOn(FX_CINEMATIC) && h.water && uSunDir.y > 0.05) {
             // Animated underwater sunlight caustics on submerged sand/stone beds
             vec3 wp = p + vec3(uCamBlock);
@@ -659,9 +669,9 @@ void main() {
             float caust = waterCaustics(wp.xz - uSunDir.xz * (depth * 0.35 / max(uSunDir.y, 0.25)));
             directSun *= 0.72 + 0.95 * caust * exp(-depth * 0.10);
         }
-        vec3 direct = directSun + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
+        vec3 direct = directSun + ((uDebugMask & 2) == 0 ? blockLights(p, n, h.plant) : vec3(0.0));
 
-        vec3 indirect = bounceLight(p, n);
+        vec3 indirect = bounceLight(p, n, h.plant);
 
         // Foliage subsurface translucency (sunlit backlit leaves & grass glow warm green)
         if (fxOn(FX_CINEMATIC) && (h.plant || h.id == 18u || h.id == 161u) && uSunDir.y > 0.02) {
@@ -717,7 +727,7 @@ void main() {
                 }
             }
         }
-        geom = vec4(octEncode(gn), h.t, 1.0 + float(h.ent)); // w: 0 sky, 1 world, 2+ a mob (which one: its motion)
+        geom = vec4(octEncode(gn), h.t, h.plant ? 0.75 : (1.0 + float(h.ent))); // w: 0 sky, 0.75 cross-plant, 1 world, 2+ mob
 
         float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
         if (fxOn(FX_CINEMATIC_SKY)) {
@@ -727,7 +737,7 @@ void main() {
             float mistDensity = (0.0038 + 0.0052 * valley) * (1.0 + 1.35 * uRain);
             float mist = 1.0 - exp(-h.t * mistDensity);
             float fogMix = max(fog, mist * 0.78);
-            vec3 fogCol = cinematicSkyBase(normalize(vec3(d.x, max(d.y, 0.03), d.z)));
+            vec3 fogCol = cinematicSkyBase(normalize(vec3(d.x, max(d.y, 0.0), d.z)));
             float sunH = clamp(uSunDir.y, -0.2, 1.0);
             vec3 sunMie = mix(vec3(1.0, 0.48, 0.18), vec3(1.0, 0.94, 0.82), smoothstep(0.0, 0.30, sunH));
             fogCol += sunMie * pow(max(dot(d, uSunDir), 0.0), 6.0) * 0.22 * smoothstep(-0.08, 0.12, sunH) * (1.0 - 0.8 * uRain);

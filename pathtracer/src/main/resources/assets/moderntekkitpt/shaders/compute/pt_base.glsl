@@ -105,7 +105,7 @@ vec2 swayUV(uint id, ivec3 worldCell, float height) {
     if (!fxOn(FX_WAVING) || !sways(id)) return vec2(0.0);
     float ph = float(worldCell.x) * 0.71 + float(worldCell.z) * 0.93 + float(worldCell.y) * 0.37;
     float s = sin(uTime * 1.6 + ph) * 0.65 + sin(uTime * 2.7 + ph * 1.9) * 0.35;
-    float amp = (0.6 + uWind) * ((id == 18u || id == 161u) ? 0.03 : 0.07 * clamp(height, 0.0, 1.0));
+    float amp = (0.55 + 0.75 * uWind) * ((id == 18u || id == 161u) ? 0.024 : 0.042 * clamp(height, 0.0, 1.0));
     return vec2(s * amp, (id == 18u || id == 161u) ? cos(uTime * 1.2 + ph) * amp * 0.6 : 0.0);
 }
 
@@ -149,16 +149,20 @@ float waterCaustics(vec2 xz) {
     return clamp(ridge, 0.0, 1.0);
 }
 
-// Water waves: three travelling ripples summed; Cinematic mode adds a smooth fine ripple band without sub-pixel aliasing.
-vec3 waveNormal(vec2 xz) {
+// Water waves: three travelling ripples summed; distance & grazing-angle attenuation prevents far horizontal Moire striping.
+vec3 waveNormal(vec2 xz, float dist, float cosView) {
+    // Smooth Nyquist anti-aliasing: fade fine ripples before they drop below 1 pixel on distant/grazing water
+    float lodMid  = smoothstep(95.0, 18.0, dist) * smoothstep(0.03, 0.22, cosView);
+    float lodFine = smoothstep(55.0, 10.0, dist) * smoothstep(0.08, 0.35, cosView);
+    float lodBase = smoothstep(160.0, 28.0, dist) * smoothstep(0.015, 0.14, cosView);
     vec2 g = vec2(0.0);
     const vec2 D0 = vec2(0.8, 0.6), D1 = vec2(-0.5, 0.86), D2 = vec2(0.2, -0.98);
-    g += D0 * 0.045 * cos(dot(D0, xz) * 1.9 + uTime * 1.5);
-    g += D1 * 0.035 * cos(dot(D1, xz) * 3.1 + uTime * 2.2);
-    g += D2 * 0.020 * cos(dot(D2, xz) * 5.3 + uTime * 3.1);
+    g += D0 * (0.042 * lodBase) * cos(dot(D0, xz) * 1.9 + uTime * 1.5);
+    g += D1 * (0.032 * lodMid)  * cos(dot(D1, xz) * 3.1 + uTime * 2.2);
+    g += D2 * (0.018 * lodFine) * cos(dot(D2, xz) * 5.3 + uTime * 3.1);
     if (fxOn(FX_CINEMATIC)) {
         const vec2 D3 = vec2(-0.92, -0.39);
-        g += D3 * 0.012 * cos(dot(D3, xz) * 7.6 + uTime * 3.8);
+        g += D3 * (0.010 * lodFine) * cos(dot(D3, xz) * 7.6 + uTime * 3.8);
         g *= 0.85;
     }
     g *= 0.7 + uWind;

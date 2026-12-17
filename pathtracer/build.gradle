@@ -57,7 +57,41 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 21
 }
 
+tasks.register('compileVkShaders') {
+    group = 'build'
+    description = 'Recompiles vkpath.comp and vkpath_ser.rgen into SPIR-V whenever glslang is available'
+    def vkDir = file('src/main/resources/assets/moderntekkitpt/shaders/vk')
+    def incDir = file('src/main/resources/assets/moderntekkitpt/shaders/compute')
+    inputs.files(fileTree(vkDir) { exclude '*.spv' })
+    inputs.dir(incDir)
+    outputs.files(new File(vkDir, 'vkpath.spv'), new File(vkDir, 'vkpath_ser.spv'))
+    doLast {
+        def candidates = [
+            rootProject.file('../glslang-16.6.0/bin/glslang.exe'),
+            file('/usr/bin/glslangValidator'),
+            file('/usr/bin/glslang')
+        ]
+        def compiler = candidates.find { it.exists() }
+        if (compiler != null) {
+            [
+                ['vkpath.comp', 'vkpath.spv'],
+                ['vkpath_ser.rgen', 'vkpath_ser.spv']
+            ].each { pair ->
+                def proc = new ProcessBuilder(
+                        compiler.absolutePath, '-V', '--target-env', 'vulkan1.2',
+                        "-I${incDir.absolutePath}", "-I${vkDir.absolutePath}",
+                        '-o', new File(vkDir, pair[1]).absolutePath,
+                        new File(vkDir, pair[0]).absolutePath
+                ).inheritIO().start()
+                int rc = proc.waitFor()
+                if (rc != 0) throw new GradleException("glslang failed for ${pair[0]} (exit=${rc})")
+            }
+        }
+    }
+}
+
 tasks.named('processResources') {
+    dependsOn 'compileVkShaders'
     def rustDll = rootProject.file('rust-core/target/release/rust_core.dll')
     if (rustDll.exists()) {
         from(rustDll) {

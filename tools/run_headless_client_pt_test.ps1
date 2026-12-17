@@ -48,6 +48,38 @@ $trigger = Join-Path $mcDir "moderntekkitpt_autotest.txt"
 $payload = if ($Visible) { "VISIBLE|$OutDir" } else { $OutDir }
 [System.IO.File]::WriteAllText($trigger, $payload, (New-Object System.Text.UTF8Encoding($false)))
 
+# Mute Minecraft master volume ONLY for the duration of automated testing, then restore user's original setting
+$optionsTxt = Join-Path $mcDir "options.txt"
+$origMasterLine = $null
+if (Test-Path $optionsTxt) {
+    $optLines = Get-Content -Path $optionsTxt -Encoding UTF8
+    $foundMaster = $false
+    $newLines = foreach ($line in $optLines) {
+        if ($line -match '^soundCategory_master:') {
+            $origMasterLine = $line
+            $foundMaster = $true
+            'soundCategory_master:0.0'
+        } else {
+            $line
+        }
+    }
+    if (-not $foundMaster) { $newLines += 'soundCategory_master:0.0' }
+    [System.IO.File]::WriteAllLines($optionsTxt, $newLines, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "[ClientPTTest] Muted Minecraft master volume for automated test run (will restore on exit)." -ForegroundColor DarkGray
+}
+
+function Restore-TestAudio {
+    if ($origMasterLine -and (Test-Path $optionsTxt)) {
+        try {
+            $cur = Get-Content -Path $optionsTxt -Encoding UTF8
+            $restored = foreach ($line in $cur) {
+                if ($line -match '^soundCategory_master:') { $origMasterLine } else { $line }
+            }
+            [System.IO.File]::WriteAllLines($optionsTxt, $restored, (New-Object System.Text.UTF8Encoding($false)))
+        } catch {}
+    }
+}
+
 $modeLabel = if ($Visible) { "FOREFRONT VISIBLE" } else { "HEADLESS HIDDEN" }
 Write-Host "[ClientPTTest] Triggered 19-shot + 100%-registry-audit $modeLabel RT+DH run -> $OutDir" -ForegroundColor Cyan
 Write-Host "[ClientPTTest] Launching '$InstanceName' via $MultiMcExe ..." -ForegroundColor Cyan
@@ -56,22 +88,26 @@ Start-Process -FilePath $MultiMcExe -ArgumentList @("-l", $InstanceName) -Window
 
 $report = Join-Path $OutDir "autotest_report.txt"
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-while ((Get-Date) -lt $deadline) {
-    if (Test-Path $report) {
-        Start-Sleep -Seconds 3
-        Write-Host "`n[ClientPTTest] PASS - Captured all 19 real player-view screenshots + 100%-registry audit!" -ForegroundColor Green
-        Get-Content $report
-        $regReport = Join-Path $OutDir "registry_audit_report.txt"
-        if (Test-Path $regReport) {
-            Write-Host "`n[ClientPTTest] 100% REGISTRY AUDIT:" -ForegroundColor Cyan
-            Get-Content $regReport
+try {
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path $report) {
+            Start-Sleep -Seconds 3
+            Write-Host "`n[ClientPTTest] PASS - Captured all 19 real player-view screenshots + 100%-registry audit!" -ForegroundColor Green
+            Get-Content $report
+            $regReport = Join-Path $OutDir "registry_audit_report.txt"
+            if (Test-Path $regReport) {
+                Write-Host "`n[ClientPTTest] 100% REGISTRY AUDIT:" -ForegroundColor Cyan
+                Get-Content $regReport
+            }
+            Get-ChildItem -Path (Join-Path $mcDir "saves") -Directory -Filter "pt_autotest_*" -ErrorAction SilentlyContinue |
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            exit 0
         }
-        Get-ChildItem -Path (Join-Path $mcDir "saves") -Directory -Filter "pt_autotest_*" -ErrorAction SilentlyContinue |
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-        exit 0
+        Start-Sleep -Seconds 3
     }
-    Start-Sleep -Seconds 3
-}
 
-Remove-Item -Force $trigger -ErrorAction SilentlyContinue
-throw "[ClientPTTest] Timed out after ${TimeoutSeconds}s waiting for $report"
+    Remove-Item -Force $trigger -ErrorAction SilentlyContinue
+    throw "[ClientPTTest] Timed out after ${TimeoutSeconds}s waiting for $report"
+} finally {
+    Restore-TestAudio
+}

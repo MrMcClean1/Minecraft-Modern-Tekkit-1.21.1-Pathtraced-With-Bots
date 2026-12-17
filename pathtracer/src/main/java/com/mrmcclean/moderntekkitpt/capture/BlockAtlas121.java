@@ -18,6 +18,7 @@ import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.AABB;
@@ -67,7 +68,7 @@ public final class BlockAtlas121 {
     public static final int ID_REDSTONE_TORCH = 76;
     public static final int ID_GLOWSTONE = 89;
     public static final int GRASS_SIDE_OVERLAY_TILE = 38;
-    private int boxStandingTorch = 4, boxWallTorchBase = 5, boxPostFallback = 9;
+    private int boxStandingTorch = 4, boxWallTorchBase = 5, boxPostFallback = 9, boxCampfireBase = 10;
 
     public static final int TINT_NONE = 0;
     public static final int TINT_GRASS = 1;
@@ -145,6 +146,8 @@ public final class BlockAtlas121 {
         registerFixed(Blocks.JACK_O_LANTERN, 91, 91, 91, 91, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFFE89020, 0xFFC26A12, 15);
         registerFixed(Blocks.BIRCH_LEAVES, 161, 161, 161, 161, SHAPE_CUBE, FLAG_CUTOUT, TINT_FOLIAGE, 0x3F, 0xFF5FA242, 0xFF4A8230, 0);
         registerFixed(Blocks.TALL_GRASS, 175, 175, 175, 175, SHAPE_CROSS, FLAG_CUTOUT, TINT_GRASS, 0x3F, 0xFF5FA83C, 0xFF4D8E2E, 0);
+        paintTileFallback(176, 0xFF5FA83C, 0xFF4D8E2E, true);
+        defineShapeSingleMeta(175, 1, SHAPE_CROSS, FLAG_CUTOUT, TINT_GRASS, 0x3F, new int[]{176, 176, 176, 176, 176, 176});
 
         int liquidBoxBase = allocBox(0f, 0f, 0f, 1f, 0.875f, 1f, 0);
         for (int m = 0; m < 16; m++) {
@@ -172,6 +175,12 @@ public final class BlockAtlas121 {
             setBoxRef(ID_REDSTONE_TORCH, m, ref, 1);
         }
         boxPostFallback = allocBox(0.3125f, 0f, 0.3125f, 0.6875f, 1f, 0.6875f, 0);   // box 9: post/pipe fallback
+        // 5-box 3D crossed-log campfire geometry (4 crossed perimeter logs + center ember bed)
+        boxCampfireBase = allocBox(0.0f, 0.0f, 0.0625f, 1.0f, 0.25f, 0.3125f, 0);    // front log
+        allocBox(0.0f, 0.0f, 0.6875f, 1.0f, 0.25f, 0.9375f, 0);                      // back log
+        allocBox(0.0625f, 0.1875f, 0.0f, 0.3125f, 0.4375f, 1.0f, 0);                 // left crossed log
+        allocBox(0.6875f, 0.1875f, 0.0f, 0.9375f, 0.4375f, 1.0f, 0);                 // right crossed log
+        allocBox(0.25f, 0.0f, 0.25f, 0.75f, 0.125f, 0.75f, 0);                       // center ash/ember bed
     }
 
     public void ensureRealBaseTextures() {
@@ -212,7 +221,8 @@ public final class BlockAtlas121 {
         refreshNamedBlockSprite("minecraft:block/nether_portal", 90);
         refreshRealSprite(Blocks.JACK_O_LANTERN.defaultBlockState(), Direction.NORTH, 91, 0xFFFFFF, false);
         refreshRealSprite(Blocks.BIRCH_LEAVES.defaultBlockState(), Direction.UP, 161, 0xFFFFFF, false);
-        refreshRealSprite(Blocks.TALL_GRASS.defaultBlockState(), Direction.NORTH, 175, 0xFFFFFF, false);
+        refreshNamedBlockSprite("minecraft:block/tall_grass_bottom", 175);
+        refreshNamedBlockSprite("minecraft:block/tall_grass_top", 176);
         tableDirty = true;
     }
 
@@ -370,6 +380,11 @@ public final class BlockAtlas121 {
                     ? wallTorchMeta(st.getValue(BlockStateProperties.HORIZONTAL_FACING)) : 0;
             return (fixedId & 0xFFF) | ((tMeta & 0xF) << 12) | ((mat & 0xFF) << 16) | ((emission & 0xF) << 24);
         }
+        if (block == Blocks.TALL_GRASS) {
+            int tgMeta = (st.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                    && st.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER) ? 1 : 0;
+            return (175 & 0xFFF) | (tgMeta << 12) | ((mat & 0xFF) << 16);
+        }
 
         // Split LIT=true vs LIT=false into separate palette IDs so unlit Furnaces/Campfires/Lamps/Redstone Ore never glow!
         boolean isLitVariant = st.hasProperty(BlockStateProperties.LIT) && st.getValue(BlockStateProperties.LIT);
@@ -413,14 +428,16 @@ public final class BlockAtlas121 {
                 || block instanceof FenceGateBlock || block instanceof SnowLayerBlock
                 || block instanceof ButtonBlock || block instanceof LeverBlock
                 || block instanceof PressurePlateBlock || block instanceof CampfireBlock
-                || block instanceof HopperBlock || block instanceof BedBlock) {
+                || block instanceof HopperBlock || block instanceof BedBlock
+                || block instanceof DoublePlantBlock) {
             return true;
         }
         if (st.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
                 || st.hasProperty(BlockStateProperties.FACING)
                 || st.hasProperty(BlockStateProperties.AXIS)
                 || st.hasProperty(BlockStateProperties.OPEN)
-                || st.hasProperty(BlockStateProperties.LIT)) {
+                || st.hasProperty(BlockStateProperties.LIT)
+                || st.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
             return true;
         }
         String p = BuiltInRegistries.BLOCK.getKey(block).getPath();
@@ -533,10 +550,17 @@ public final class BlockAtlas121 {
         // Extract REAL 16x16 textures for ALL 6 faces
         int[] faceTiles = (block instanceof LanternBlock)
                 ? extractLanternFaceTiles(st, path)
+                : (block instanceof CampfireBlock)
+                ? extractCampfireFaceTiles(path)
                 : extractSixFaceTiles(st, block, ns, path, emission, mat, shape, flags);
         if (faceTiles == null) faceTiles = extractSixFaceTiles(st, block, ns, path, emission, mat, shape, flags);
         if (emission > 0 && id >= FIRST_DYNAMIC_PALETTE_ID) {
-            blockLum[id] = packBlockLumFromTile(faceTiles[2] & 0xFFFF, emission);
+            if (block instanceof CampfireBlock) {
+                int rgb = path.contains("soul") ? 0x3CE0FF : 0xFF9A38;
+                blockLum[id] = (emission & 15) | ((rgb & 0xFFFFFF) << 8);
+            } else {
+                blockLum[id] = packBlockLumFromTile(faceTiles[2] & 0xFFFF, emission);
+            }
         }
 
         // Apply 90-degree UV rotation (ChunkMesher turn=1) on horizontal RotatedPillarBlock (logs/pillars)
@@ -572,6 +596,9 @@ public final class BlockAtlas121 {
                         ? wallTorchMeta(st.getValue(BlockStateProperties.HORIZONTAL_FACING)) : 0;
                 slot = (tm >= 1 && tm <= 4) ? (boxWallTorchBase + (tm - 1)) : boxStandingTorch;
                 cnt = 1;
+            } else if (block instanceof CampfireBlock) {
+                slot = boxCampfireBase;
+                cnt = 5;
             } else {
                 int[] exact = allocVoxelShapeBoxes(st);
                 int fallback = (path.contains("lantern") || path.contains("candle")) ? boxStandingTorch : boxPostFallback;
@@ -619,6 +646,26 @@ public final class BlockAtlas121 {
             pendingTiles.add(sideTile);
             pendingTiles.add(topTile);
             return new int[]{topTile, topTile, sideTile, sideTile, sideTile, sideTile};
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Uses natural oak log bark + cut log ends for 3D crossed-log Campfires instead of the blue-gray ash sheet. */
+    private int[] extractCampfireFaceTiles(String path) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null) return null;
+            var atlasTex = mc.getTextureAtlas(net.minecraft.world.inventory.InventoryMenu.BLOCK_ATLAS);
+            TextureAtlasSprite bark = atlasTex.apply(ResourceLocation.withDefaultNamespace("block/oak_log"));
+            TextureAtlasSprite top = atlasTex.apply(ResourceLocation.withDefaultNamespace("block/oak_log_top"));
+            int barkTile = (bark != null && bark.contents() != null && !"missingno".equals(bark.contents().name().getPath()))
+                    ? allocOrReuseSpriteTile(bark, false) : -1;
+            int endTile = (top != null && top.contents() != null && !"missingno".equals(top.contents().name().getPath()))
+                    ? allocOrReuseSpriteTile(top, false) : barkTile;
+            if (barkTile < 0) return null;
+            int rotBark = barkTile | (1 << 16);
+            return new int[]{barkTile, rotBark, rotBark, rotBark, endTile, endTile};
         } catch (Throwable ignored) {
             return null;
         }
