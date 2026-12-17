@@ -13,6 +13,7 @@ import journeymap.api.v2.common.JourneyMapPlugin;
 import journeymap.api.v2.common.event.ClientEventRegistry;
 import journeymap.api.v2.common.option.BooleanOption;
 import journeymap.api.v2.common.option.OptionCategory;
+import journeymap.api.v2.common.waypoint.Waypoint;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -21,7 +22,9 @@ import net.minecraft.world.level.Level;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Soft-dependency JourneyMap 6.0 (API v2.0.0) client plugin for Modern Tekkit Bots.
@@ -32,6 +35,7 @@ import java.util.List;
 public final class JourneyMapBotPlugin implements IClientPlugin {
     private static final Logger LOG = LoggerFactory.getLogger("ModernTekkitMap");
 
+    private static volatile IClientAPI activeApi;
     private IClientAPI api;
     private BooleanOption optShowBots;
     private BooleanOption optShowLabels;
@@ -45,6 +49,7 @@ public final class JourneyMapBotPlugin implements IClientPlugin {
     @Override
     public void initialize(IClientAPI jmClientApi) {
         this.api = jmClientApi;
+        activeApi = jmClientApi;
         this.botIcon = buildBotMarkerIcon();
 
         ClientEventRegistry.OPTIONS_REGISTRY_EVENT.subscribe(ModernTekkitBots.MOD_ID, event -> {
@@ -60,6 +65,31 @@ public final class JourneyMapBotPlugin implements IClientPlugin {
         ClientEventRegistry.MAPPING_EVENT.subscribe(ModernTekkitBots.MOD_ID, event -> refreshMarkers());
         BotPositionsPayload.setClientUpdateHook(this::refreshMarkers);
         LOG.info("Registered JourneyMap v2 plugin for AI companion bot markers & minimap options.");
+    }
+
+    /** Removes all JourneyMap death markers (both local and server-managed) in one click. */
+    public static int clearAllDeathMarkers() {
+        IClientAPI jm = activeApi;
+        if (jm == null) return 0;
+        int removed = 0;
+        try {
+            List<? extends Waypoint> all = jm.getAllWaypoints();
+            if (all != null) {
+                for (Waypoint wp : new ArrayList<>(all)) {
+                    if (wp == null) continue;
+                    String name = wp.getName() != null ? wp.getName().toLowerCase(Locale.ROOT) : "";
+                    String grp = wp.getGroupId() != null ? wp.getGroupId().toLowerCase(Locale.ROOT) : "";
+                    if (name.startsWith("death") || grp.contains("death")) {
+                        String mid = (wp.getModId() != null && !wp.getModId().isEmpty()) ? wp.getModId() : "journeymap";
+                        jm.removeWaypoint(mid, wp);
+                        removed++;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            LOG.warn("Could not clear JourneyMap death waypoints: {}", t.toString());
+        }
+        return removed;
     }
 
     private void refreshMarkers() {

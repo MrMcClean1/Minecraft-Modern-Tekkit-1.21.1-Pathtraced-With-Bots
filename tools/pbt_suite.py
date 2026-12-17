@@ -338,7 +338,7 @@ def main() -> int:
     # P15: Regression - Camera-block-relative entity boxes & block-ID light emission mapping
     ent_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/capture/EntityAndItemCapture121.java").read_text(encoding="utf-8")
     assert "cx - originBx" in ent_src and "cy - originBy" in ent_src and "cz - originBz" in ent_src
-    assert "BlockAtlas121.ID_GLOWSTONE" in ent_src
+    assert "BlockAtlas121.ID_TORCH" in ent_src
     print("  PASS  15_reg_cam_rel_mobs_and_lights  (uCamBlock-relative boxes + blockLum ID mapping)")
 
     # P16: ATM10 50,000-recipe Rust FFM DAG scale & latency check + Hybrid Client Offload check
@@ -565,6 +565,8 @@ def main() -> int:
     assert "extractSixFaceTiles" in atlas_src and "RenderShape.ENTITYBLOCK_ANIMATED" in atlas_src and "ID_TORCH = 50" in atlas_src
     assert "allocTiltedBox" in atlas_src and "Blocks.WALL_TORCH" in atlas_src and "ID_REDSTONE_TORCH = 76" in atlas_src
     assert "FIRST_DYNAMIC_PALETTE_ID = 200" in atlas_src and "litBlockToPalette" in atlas_src and "auditAllRegisteredBlocks" in atlas_src
+    assert "clampTorchShaftLuminance" in atlas_src and "collectNearestLights" in wc_src
+    assert "lights[o] = x - originBx" in ent_src and "clearAllDeathMarkers" in jm_src
     assert "auditAllRegisteredItemsAndEntities" in ent_src
     assert "captureBlockEntitiesAndLights" in ent_src and "AtlasIndex" in ent_src and "toSkinTexelClamped" in ent_src
     assert "captureBlockBreakingCracks" in ent_src and "destroy_stage_" in ent_src

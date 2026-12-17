@@ -120,16 +120,35 @@ public final class PackOptionsScreen extends Screen {
                 .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
         y += 24;
 
-        // Row 7: Chapter 6 Goals & 6-Era History Museum
+        // Row 7: Chapter 6 Goals, 6-Era History Museum, & 1-Click Clear Death Markers
+        int w3 = (w2 * 2 + gap - 8) / 3;
         addAction(Button.builder(Component.literal("Chapter 6 Goals"), b -> { send("goals", ""); onClose(); })
-                .bounds(left, y, w2, 20).build());
-        addAction(Button.builder(Component.literal("Build 6-Era Museum"), b -> { send("museum_build", ""); onClose(); })
-                .bounds(right, y, w2, 20).build());
+                .bounds(left, y, w3, 20).build());
+        addAction(Button.builder(Component.literal("6-Era Museum"), b -> { send("museum_build", ""); onClose(); })
+                .bounds(left + w3 + 4, y, w3, 20).build());
+        addAction(Button.builder(Component.literal("Clear Death Marks"), b -> {
+            int n = clearDeathMarkersSafe();
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) {
+                mc.player.displayClientMessage(Component.literal(
+                        n > 0 ? "[ModernTekkit] Removed " + n + " JourneyMap death marker(s)!"
+                              : "[ModernTekkit] No JourneyMap death markers found to remove."), false);
+            }
+            onClose();
+        }).bounds(left + 2 * (w3 + 4), y, w3, 20).build());
         y += 26;
 
         // Done
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
                 .bounds(cx - 75, Math.min(y, this.height - 28), 150, 20).build());
+    }
+
+    private static int clearDeathMarkersSafe() {
+        try {
+            return JourneyMapBotPlugin.clearAllDeathMarkers();
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     private Button addAction(Button btn) {

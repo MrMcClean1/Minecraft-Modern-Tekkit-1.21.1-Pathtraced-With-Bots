@@ -159,13 +159,13 @@ public final class BlockAtlas121 {
         // Exact 22.5-degree tilted 2x10x2 wall torches (EAST, WEST, SOUTH, NORTH) mounted snugly on the supporting wall!
         float ct = (float) Math.cos(Math.toRadians(22.5)), st = (float) Math.sin(Math.toRadians(22.5));
         boxWallTorchBase = allocTiltedBox(-0.0625f, 0f, -0.0625f, 0.0625f, 0.625f, 0.0625f,
-                ct, -st, 0f, 0.03f,  st, ct, 0f, 0.22f,  0f, 0f, 1f, 0.50f);         // box 5: wall EAST (+X from x=0)
+                ct, -st, 0f, 0.01f,  st, ct, 0f, 0.20f,  0f, 0f, 1f, 0.50f);         // box 5: wall EAST (+X from x=0)
         allocTiltedBox(-0.0625f, 0f, -0.0625f, 0.0625f, 0.625f, 0.0625f,
-                ct,  st, 0f, 0.97f, -st, ct, 0f, 0.22f,  0f, 0f, 1f, 0.50f);         // box 6: wall WEST (-X from x=1)
+                ct,  st, 0f, 0.99f, -st, ct, 0f, 0.20f,  0f, 0f, 1f, 0.50f);         // box 6: wall WEST (-X from x=1)
         allocTiltedBox(-0.0625f, 0f, -0.0625f, 0.0625f, 0.625f, 0.0625f,
-                1f, 0f, 0f, 0.50f,  0f, ct,  st, 0.22f,  0f, -st, ct, 0.03f);        // box 7: wall SOUTH (+Z from z=0)
+                1f, 0f, 0f, 0.50f,  0f, ct,  st, 0.20f,  0f, -st, ct, 0.01f);        // box 7: wall SOUTH (+Z from z=0)
         allocTiltedBox(-0.0625f, 0f, -0.0625f, 0.0625f, 0.625f, 0.0625f,
-                1f, 0f, 0f, 0.50f,  0f, ct, -st, 0.22f,  0f,  st, ct, 0.97f);        // box 8: wall NORTH (-Z from z=1)
+                1f, 0f, 0f, 0.50f,  0f, ct, -st, 0.20f,  0f,  st, ct, 0.99f);        // box 8: wall NORTH (-Z from z=1)
         for (int m = 0; m < 16; m++) {
             int ref = (m >= 1 && m <= 4) ? (boxWallTorchBase + (m - 1)) : boxStandingTorch;
             setBoxRef(ID_TORCH, m, ref, 1);
@@ -197,12 +197,14 @@ public final class BlockAtlas121 {
         refreshRealSprite(Blocks.IRON_BLOCK.defaultBlockState(), Direction.NORTH, 42, 0xFFFFFF, false);
         refreshRealSprite(Blocks.OBSIDIAN.defaultBlockState(), Direction.NORTH, 49, 0xFFFFFF, false);
         refreshNamedBlockSprite("minecraft:block/torch", 50);
+        clampTorchShaftLuminance(50);
         refreshNamedBlockSprite("minecraft:block/fire_0", 51);
         refreshRealSprite(Blocks.SPAWNER.defaultBlockState(), Direction.NORTH, 52, 0xFFFFFF, false);
         refreshRealSprite(Blocks.DIAMOND_BLOCK.defaultBlockState(), Direction.NORTH, 57, 0xFFFFFF, false);
         refreshNamedBlockSprite("minecraft:block/wheat_stage7", 59);
         refreshNamedBlockSprite("minecraft:block/grass_block_snow", 68);
         refreshNamedBlockSprite("minecraft:block/redstone_torch", 76);
+        clampTorchShaftLuminance(76);
         refreshRealSprite(Blocks.ICE.defaultBlockState(), Direction.NORTH, 79, 0xFFFFFF, true);
         refreshRealSprite(Blocks.SNOW_BLOCK.defaultBlockState(), Direction.NORTH, 80, 0xFFFFFF, false);
         refreshRealSprite(Blocks.SUGAR_CANE.defaultBlockState(), Direction.NORTH, 83, 0xFFFFFF, false);
@@ -700,6 +702,33 @@ public final class BlockAtlas121 {
             }
             pendingTiles.add(tile);
         }
+    }
+
+    /**
+     * Keeps the wooden shaft (rows 8..15) of torch tiles cleanly below vkpath_body.glsl's 0.55 flame-glow threshold
+     * so ONLY the top 2x2 flame tip self-emits (preventing light-tan wood pixels from glowing in zebra stripes!).
+     */
+    private void clampTorchShaftLuminance(int tile) {
+        int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+        int ty = (tile >> GRID_SHIFT) * TILE_PX;
+        for (int y = 8; y < TILE_PX; y++) {
+            for (int x = 0; x < TILE_PX; x++) {
+                int idx = (ty + y) * ATLAS_W + (tx + x);
+                int c = atlas[idx];
+                int a = (c >>> 24) & 0xFF;
+                if (a < 32) continue;
+                int r = (c >>> 16) & 0xFF, g = (c >>> 8) & 0xFF, b = c & 0xFF;
+                int mx = Math.max(r, Math.max(g, b));
+                if (mx > 130) {
+                    float scale = 130.0f / mx;
+                    r = Math.round(r * scale);
+                    g = Math.round(g * scale);
+                    b = Math.round(b * scale);
+                    atlas[idx] = (a << 24) | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+        pendingTiles.add(tile);
     }
 
     private void refreshNamedBlockSprite(String spriteLoc, int tile) {
