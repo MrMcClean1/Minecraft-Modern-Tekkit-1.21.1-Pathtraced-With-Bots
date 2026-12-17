@@ -254,7 +254,7 @@ public final class EntityAndItemCapture121 {
             }
         }
 
-        // Dynamic Held Light (torches, lanterns, glowstone, lava buckets, modded emissives) — placed first in uLights!
+        // Dynamic Held Light (torches, lanterns, glowstone, lava buckets, modded emissives) - placed first in uLights!
         if (localPlayer != null && s.heldLights != PtSettings121.HELD_OFF) {
             int heldLum = Math.max(itemEmission(localPlayer.getMainHandItem()), itemEmission(localPlayer.getOffhandItem()));
             if (heldLum > 0) {
