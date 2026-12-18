@@ -102,6 +102,8 @@ public final class ModernTekkitPT {
     private final VulkanHardwareTracer tracer = new VulkanHardwareTracer();
     private final String autotestOut;
     private final boolean autotestVisible;
+    private final boolean autotestPackMode;
+    private java.util.List<String> savedResourcePacks = null;
     private boolean autotestStartedWorld = false;
     private boolean autotestWindowConfigured = false;
     private boolean autotestFinished = false;
@@ -115,11 +117,17 @@ public final class ModernTekkitPT {
         container.registerConfig(ModConfig.Type.CLIENT, PtConfig.SPEC);
         java.nio.file.Path gameDir = FMLPaths.GAMEDIR.get();
         String rawTrigger = resolveAutotestOut(gameDir);
-        if (rawTrigger.startsWith("VISIBLE|")) {
+        if (rawTrigger.startsWith("PACKTEST|")) {
             this.autotestVisible = true;
+            this.autotestPackMode = true;
+            this.autotestOut = rawTrigger.substring("PACKTEST|".length()).trim();
+        } else if (rawTrigger.startsWith("VISIBLE|")) {
+            this.autotestVisible = true;
+            this.autotestPackMode = false;
             this.autotestOut = rawTrigger.substring("VISIBLE|".length()).trim();
         } else {
             this.autotestVisible = false;
+            this.autotestPackMode = false;
             this.autotestOut = rawTrigger;
         }
 
@@ -282,12 +290,22 @@ public final class ModernTekkitPT {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
         // Allow stage 9 (open PathTracerOptionsScreen121) to run while a GUI screen is open!
-        if (mc.screen != null && autotestStage != 9) return;
+        if (mc.screen != null && (autotestPackMode || autotestStage != 9)) return;
+        if (mc.getOverlay() != null) {
+            // Keep resetting stage timer while resource-pack reload overlay is active so settle time starts AFTER reload completes!
+            if (autotestPackMode) autotestStageSinceMs = System.currentTimeMillis();
+            return;
+        }
         if (autotestStage == 0 && mc.level.getChunkSource().getLoadedChunksCount() < 49) return;
 
         File dir = new File(autotestOut);
         if (autotestOut.endsWith(".png")) dir = dir.getParentFile() != null ? dir.getParentFile() : new File(".");
         dir.mkdirs();
+
+        if (autotestPackMode) {
+            stepNostalgiaPackTest(mc, dir);
+            return;
+        }
 
         long now = System.currentTimeMillis();
         if (autotestStage == 0) {
@@ -480,6 +498,216 @@ public final class ModernTekkitPT {
             watchdog.start();
             mc.stop();
         }
+    }
+
+    /** Dedicated live Alpha 1.1.2_01 + Beta 1.6.6 hot-reload & Path-Tracing visual verification test! */
+    private void stepNostalgiaPackTest(Minecraft mc, File dir) {
+        long now = System.currentTimeMillis();
+        if (autotestStage == 0) {
+            mc.options.pauseOnLostFocus = false;
+            mc.options.hideGui = false;
+            mc.gui.getChat().clearMessages(false);
+            savedResourcePacks = new java.util.ArrayList<>(mc.getResourcePackRepository().getSelectedIds());
+            tracer.setEnabled(true);
+            buildNostalgiaPackShowcase(mc);
+            setPlayerHeldItem(mc, new ItemStack(Items.TORCH, 1));
+            switchNostalgiaPack(mc, "file/Alpha-1.1.2_01-1.21.1.zip");
+            autotestStage = 1;
+            autotestStageSinceMs = now;
+            return;
+        }
+        // Keep chat clear & camera steadily aimed during all pack-test stages
+        mc.gui.getChat().clearMessages(false);
+        if (autotestStage == 1 || autotestStage == 3 || autotestStage == 4 || autotestStage == 6) {
+            lockCamera(mc, 0f, 12f);
+        } else if (autotestStage == 2 || autotestStage == 5) {
+            lockCamera(mc, 0f, 18f);
+        }
+        if (tracer.isReloadPending()) {
+            autotestStageSinceMs = now;
+            return;
+        }
+        long elapsed = now - autotestStageSinceMs;
+        if (autotestStage == 1 && elapsed >= 4500L && tracer.uploadedChunkCount() >= 40) {
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "01_alpha_pt_showcase.png");
+            teleportToPackOverworldVista(mc);
+            autotestStage = 2;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 2 && elapsed >= 4500L) {
+            lockCamera(mc, 0f, 18f);
+            captureShot(dir, "02_alpha_pt_overworld.png");
+            teleportToPackShowcasePos(mc);
+            tracer.setEnabled(false);
+            autotestStage = 3;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 3 && elapsed >= 3000L) {
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "03_alpha_vanilla_compare.png");
+            tracer.setEnabled(true);
+            switchNostalgiaPack(mc, "file/Beta-1.6.6-1.21.1.zip");
+            autotestStage = 4;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 4 && elapsed >= 4500L && tracer.uploadedChunkCount() >= 40) {
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "04_beta166_pt_showcase.png");
+            teleportToPackOverworldVista(mc);
+            autotestStage = 5;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 5 && elapsed >= 4500L) {
+            lockCamera(mc, 0f, 18f);
+            captureShot(dir, "05_beta166_pt_overworld.png");
+            teleportToPackShowcasePos(mc);
+            tracer.setEnabled(false);
+            autotestStage = 6;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 6 && elapsed >= 3000L) {
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "06_beta166_vanilla_compare.png");
+            // Restore original user resource packs cleanly
+            if (savedResourcePacks != null) {
+                mc.getResourcePackRepository().setSelected(savedResourcePacks);
+                mc.options.updateResourcePacks(mc.getResourcePackRepository());
+                mc.options.save();
+            }
+            autotestFinished = true;
+            try {
+                java.nio.file.Files.writeString(new File(dir, "autotest_report.txt").toPath(), autotestReport.toString());
+            } catch (Throwable ignored) {}
+            LOG.info("[ModernTekkitPT-PackTest] ALPHA_BETA_PACK_TEST_COMPLETE: {}", tracer.summary());
+            Thread watchdog = new Thread(() -> {
+                try { Thread.sleep(8000L); } catch (InterruptedException ignored) {}
+                Runtime.getRuntime().halt(0);
+            }, "ModernTekkitPT-PackTestExit");
+            watchdog.setDaemon(true);
+            watchdog.start();
+            mc.stop();
+        }
+    }
+
+    private void switchNostalgiaPack(Minecraft mc, String targetPackId) {
+        var repo = mc.getResourcePackRepository();
+        repo.reload();
+        java.util.List<String> sel = new java.util.ArrayList<>();
+        for (String id : repo.getSelectedIds()) {
+            if (!id.contains("Alpha-1.1.2_01") && !id.contains("Beta-1.6.6")) sel.add(id);
+        }
+        if (repo.getAvailableIds().contains(targetPackId)) {
+            sel.add(targetPackId);
+        } else {
+            LOG.warn("[ModernTekkitPT-PackTest] Pack '{}' not found in available packs: {}", targetPackId, repo.getAvailableIds());
+        }
+        repo.setSelected(sel);
+        mc.options.updateResourcePacks(repo);
+        mc.reloadResourcePacks();
+    }
+
+    private void teleportToPackShowcasePos(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null || autotestAnchor == null) return;
+        srv.execute(() -> {
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) p.teleportTo(srv.overworld(), autotestAnchor.getX() + 0.5, autotestAnchor.getY() + 1.2, autotestAnchor.getZ() - 1.5, 0f, 12f);
+        });
+    }
+
+    private void teleportToPackOverworldVista(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null || autotestAnchor == null) return;
+        srv.execute(() -> {
+            ServerLevel sl = srv.overworld();
+            int vx = autotestAnchor.getX() + 14;
+            int vz = autotestAnchor.getZ() - 8;
+            int topY = sl.getHeight(Heightmap.Types.MOTION_BLOCKING, vx, vz);
+            int camY = Math.max(autotestAnchor.getY() + 10, topY + 6);
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) p.teleportTo(sl, vx + 0.5, camY, vz + 0.5, 0f, 18f);
+        });
+    }
+
+    private void buildNostalgiaPackShowcase(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null) return;
+        srv.execute(() -> {
+            ServerLevel sl = srv.overworld();
+            sl.setDayTime(3000L);
+            sl.setWeatherParameters(24000, 0, false, false);
+            BlockPos sp = sl.getSharedSpawnPos();
+            int topY = sl.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sp.getX(), sp.getZ());
+            autotestAnchor = new BlockPos(sp.getX(), Math.max(66, topY), sp.getZ());
+            BlockPos base = autotestAnchor;
+
+            // Grass meadow platform with oak tree & tall grass + short grass + flowers
+            for (int dx = -8; dx <= 8; dx++) {
+                for (int dz = -3; dz <= 10; dz++) {
+                    sl.setBlockAndUpdate(base.offset(dx, -1, dz), Blocks.GRASS_BLOCK.defaultBlockState());
+                    for (int dy = 0; dy <= 7; dy++) sl.setBlockAndUpdate(base.offset(dx, dy, dz), Blocks.AIR.defaultBlockState());
+                }
+            }
+            // Oak tree on left (-5, 0, 5) + short/tall grass & classic flowers
+            for (int y = 0; y < 4; y++) sl.setBlockAndUpdate(base.offset(-5, y, 5), Blocks.OAK_LOG.defaultBlockState());
+            for (int lx = -7; lx <= -3; lx++) for (int lz = 3; lz <= 7; lz++) for (int ly = 3; ly <= 5; ly++) {
+                if (ly == 5 && (Math.abs(lx + 5) > 1 || Math.abs(lz - 5) > 1)) continue;
+                if (lx == -5 && lz == 5 && ly == 3) continue;
+                sl.setBlockAndUpdate(base.offset(lx, ly, lz), Blocks.OAK_LEAVES.defaultBlockState());
+            }
+            sl.setBlockAndUpdate(base.offset(-4, 0, 2), Blocks.SHORT_GRASS.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(4, 0, 2), Blocks.DANDELION.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(5, 0, 3), Blocks.POPPY.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(-5, 0, 2), Blocks.TALL_GRASS.defaultBlockState().setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER));
+            sl.setBlockAndUpdate(base.offset(-5, 1, 2), Blocks.TALL_GRASS.defaultBlockState().setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+
+            // Back classic block wall (Cobblestone, Mossy Cobble, Bricks, Oak Planks, Stone, Bookshelf, Gold/Iron/Diamond/Coal Ore, Crafting Table, Lit Furnace, Glass)
+            Block[] row0 = {Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE, Blocks.BRICKS, Blocks.OAK_PLANKS, Blocks.STONE, Blocks.CRAFTING_TABLE, Blocks.FURNACE, Blocks.BOOKSHELF, Blocks.GLASS};
+            Block[] row1 = {Blocks.COAL_ORE, Blocks.IRON_ORE, Blocks.GOLD_ORE, Blocks.DIAMOND_ORE, Blocks.REDSTONE_ORE, Blocks.COBBLESTONE, Blocks.BRICKS, Blocks.OAK_PLANKS, Blocks.OAK_LOG};
+            for (int i = 0; i < row0.length; i++) {
+                int x = i - 4;
+                BlockState s0 = row0[i].defaultBlockState();
+                if (row0[i] == Blocks.FURNACE) {
+                    s0 = s0.setValue(net.minecraft.world.level.block.FurnaceBlock.FACING, Direction.NORTH)
+                            .setValue(net.minecraft.world.level.block.FurnaceBlock.LIT, true);
+                }
+                sl.setBlockAndUpdate(base.offset(x, 0, 7), s0);
+                sl.setBlockAndUpdate(base.offset(x, 1, 7), row1[i].defaultBlockState());
+                sl.setBlockAndUpdate(base.offset(x, 2, 7), Blocks.OAK_PLANKS.defaultBlockState());
+            }
+            // Flush ladder on cobblestone + wall torches
+            sl.setBlockAndUpdate(base.offset(-4, 0, 6), Blocks.LADDER.defaultBlockState().setValue(net.minecraft.world.level.block.LadderBlock.FACING, Direction.NORTH));
+            sl.setBlockAndUpdate(base.offset(-4, 1, 6), Blocks.LADDER.defaultBlockState().setValue(net.minecraft.world.level.block.LadderBlock.FACING, Direction.NORTH));
+            sl.setBlockAndUpdate(base.offset(-2, 2, 6), Blocks.WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.NORTH));
+            sl.setBlockAndUpdate(base.offset(2, 2, 6), Blocks.WALL_TORCH.defaultBlockState().setValue(net.minecraft.world.level.block.WallTorchBlock.FACING, Direction.NORTH));
+
+            // Single Chest + properly joined Double Chest (when FACING=NORTH: x=-1 is LEFT, x=0 is RIGHT!)
+            sl.setBlockAndUpdate(base.offset(-3, 0, 4), Blocks.CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH));
+            sl.setBlockAndUpdate(base.offset(-1, 0, 4), Blocks.CHEST.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH)
+                    .setValue(net.minecraft.world.level.block.ChestBlock.TYPE, net.minecraft.world.level.block.state.properties.ChestType.LEFT));
+            sl.setBlockAndUpdate(base.offset(0, 0, 4), Blocks.CHEST.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.ChestBlock.FACING, Direction.NORTH)
+                    .setValue(net.minecraft.world.level.block.ChestBlock.TYPE, net.minecraft.world.level.block.state.properties.ChestType.RIGHT));
+            sl.setBlockAndUpdate(base.offset(2, 0, 4), Blocks.TORCH.defaultBlockState());
+            // Shade canopy block above the Zombie so it doesn't catch fire in daylight during showcase
+            sl.setBlockAndUpdate(base.offset(-2, 4, 6), Blocks.OAK_SLAB.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(-2, 4, 5), Blocks.OAK_SLAB.defaultBlockState());
+
+            // Classic mobs: Zombie (testing BOTH arms & legs!), Creeper, Cow, Sheep, Pig
+            spawnPoseMob(sl, EntityType.ZOMBIE, base.getX() - 2.0, base.getY(), base.getZ() + 5.6, 180f);
+            spawnPoseMob(sl, EntityType.CREEPER, base.getX() - 0.5, base.getY(), base.getZ() + 5.6, 180f);
+            spawnPoseMob(sl, EntityType.COW, base.getX() + 1.2, base.getY(), base.getZ() + 5.6, 180f);
+            spawnPoseMob(sl, EntityType.SHEEP, base.getX() + 2.8, base.getY(), base.getZ() + 5.6, 180f);
+            spawnPoseMob(sl, EntityType.PIG, base.getX() + 3.2, base.getY(), base.getZ() + 3.6, 180f);
+
+            // Dropped items (Torch, Iron Pickaxe, Diamond Sword, Cobblestone)
+            spawnGroundItem(sl, base.getX() - 1.5, base.getY() + 0.1, base.getZ() + 2.5, new ItemStack(Items.TORCH, 1));
+            spawnGroundItem(sl, base.getX() - 0.3, base.getY() + 0.1, base.getZ() + 2.5, new ItemStack(Items.IRON_PICKAXE, 1));
+            spawnGroundItem(sl, base.getX() + 0.9, base.getY() + 0.1, base.getZ() + 2.5, new ItemStack(Items.DIAMOND_SWORD, 1));
+            spawnGroundItem(sl, base.getX() + 2.0, base.getY() + 0.1, base.getZ() + 2.5, new ItemStack(Items.COBBLESTONE, 1));
+
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) {
+                p.teleportTo(sl, base.getX() + 0.5, base.getY() + 1.2, base.getZ() - 1.5, 0f, 12f);
+            }
+        });
     }
 
     private void setWorldTime(Minecraft mc, long time) {

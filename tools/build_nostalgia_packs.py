@@ -40,7 +40,6 @@ ALPHA_BLOCKS = [
     (8, "tnt_side", "tnt_side"),
     (9, "tnt_top", "tnt_top"),
     (10, "tnt_bottom", "tnt_bottom"),
-    (11, "web", "cobweb"),
     (12, "flower_rose", "poppy"),
     (13, "flower_dandelion", "dandelion"),
     (15, "sapling_oak", "oak_sapling"),
@@ -99,6 +98,7 @@ ALPHA_BLOCKS = [
 
 # Extra blocks added between Alpha 1.1.2_01 and Beta 1.6.6 / 1.7.3 (present in b1.7.3/terrain.png)
 BETA_EXTRA_BLOCKS = [
+    (11, "web", "cobweb"),
     (38, "grass_side_overlay", "grass_block_side_overlay"),
     (39, "tallgrass", "short_grass"),
     (46, "dispenser_front_horizontal", "dispenser_front"),
@@ -338,6 +338,144 @@ def make_pack_icon(tile_img: Image.Image) -> Image.Image:
     return tile_img.resize((64, 64), Image.NEAREST)
 
 
+def convert_destroy_stage_alpha(tile_img: Image.Image) -> Image.Image:
+    """Converts Alpha's opaque gray-background multiplicative crack tiles into real alpha-cutout cracks for 1.12+/1.21+."""
+    rgba = tile_img.convert("RGBA")
+    src = rgba.load()
+    # Detect whether this tile already uses real transparency (Beta 1.7.3) vs opaque neutral gray (Alpha 1.1.2_01)
+    alphas = [src[x, y][3] for y in range(rgba.height) for x in range(rgba.width)]
+    if min(alphas) < 64:
+        # Already transparent (Beta): just zero out faint alpha <= 12 noise
+        out = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+        dst = out.load()
+        for y in range(rgba.height):
+            for x in range(rgba.width):
+                r, g, b, a = src[x, y]
+                dst[x, y] = (r, g, b, a) if a >= 16 else (0, 0, 0, 0)
+        return out
+    # Alpha 1.1.2_01: neutral ~128 gray is transparent; darker/lighter crack strokes become opaque alpha
+    out = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+    dst = out.load()
+    for y in range(rgba.height):
+        for x in range(rgba.width):
+            r, g, b, _ = src[x, y]
+            lum = (r + g + b) // 3
+            diff = abs(lum - 128)
+            if diff <= 14:
+                dst[x, y] = (0, 0, 0, 0)
+            else:
+                a = min(255, int(diff * 3.4))
+                c = max(0, min(255, lum))
+                dst[x, y] = (c, c, c, a)
+    return out
+
+
+def upgrade_zombie_64x32_to_64x64(im: Image.Image) -> Image.Image:
+    """Upgrades a classic 64x32 zombie skin to 1.8+/1.21.1 64x64 by populating left leg (16,48) & left arm (32,48)."""
+    canvas = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    canvas.paste(im, (0, 0))
+
+    def copy_limb(src_x: int, src_y: int, dst_x: int, dst_y: int) -> None:
+        # Standard 4x12x4 humanoid limb UV layout: top(4,0), bot(8,0), right(0,4), front(4,4), left(8,4), back(12,4)
+        for fx, fy, fw, fh in [(4, 0, 4, 4), (8, 0, 4, 4), (0, 4, 4, 12), (4, 4, 4, 12), (8, 4, 4, 12), (12, 4, 4, 12)]:
+            face = im.crop((src_x + fx, src_y + fy, src_x + fx + fw, src_y + fy + fh)).transpose(Image.FLIP_LEFT_RIGHT)
+            # Swap left/right side faces when mirroring limb
+            tx = 8 if fx == 0 else (0 if fx == 8 else fx)
+            canvas.paste(face, (dst_x + tx, dst_y + fy))
+
+    copy_limb(0, 16, 16, 48)   # Right leg -> Left leg
+    copy_limb(40, 16, 32, 48)  # Right arm -> Left arm
+    return canvas
+
+
+def build_classic_121_chests(sheet: Image.Image, target_jar: zipfile.ZipFile | None) -> dict[str, Image.Image]:
+    """Synthesizes authentic 1.21.1 64x64 chest sheets (normal, normal_left, normal_right) from classic terrain.png tiles."""
+    top16 = get_tile(sheet, 25).convert("RGBA")
+    side16 = get_tile(sheet, 26).convert("RGBA")
+    front16 = get_tile(sheet, 27).convert("RGBA")
+    dbl_fl = get_tile(sheet, 41).convert("RGBA")
+    dbl_fr = get_tile(sheet, 42).convert("RGBA")
+    dbl_bl = get_tile(sheet, 57).convert("RGBA")
+    dbl_br = get_tile(sheet, 58).convert("RGBA")
+
+    def res(tile: Image.Image, w: int, h: int) -> Image.Image:
+        return tile.resize((w, h), Image.NEAREST)
+
+    def crop_lid(tile: Image.Image, w: int) -> Image.Image:
+        # Minecraft 1.15-1.21.1 chest side UVs are vertically inverted (top of lid sits at y=18, bottom seam at y=14)
+        return tile.crop((0, 0, 16, 5)).resize((w, 5), Image.NEAREST).transpose(Image.FLIP_TOP_BOTTOM)
+
+    def crop_base(tile: Image.Image, w: int) -> Image.Image:
+        # Base sides are also vertically inverted (seam sits at y=42, floor edge at y=33)
+        return tile.crop((0, 6, 16, 16)).resize((w, 10), Image.NEAREST).transpose(Image.FLIP_TOP_BOTTOM)
+
+    def load_van(name: str) -> Image.Image:
+        p = f"assets/minecraft/textures/entity/chest/{name}"
+        if target_jar is not None and p in target_jar.namelist():
+            return read_png(target_jar, p)
+        return Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+
+    # 1. Single chest (normal.png): front is at x=42, sides/back at x=0,14,28; latch preserved at (0..6, 0..5)
+    single = load_van("normal.png").copy()
+    single.paste(res(top16, 14, 14), (28, 0))   # lid top
+    single.paste(res(top16, 14, 14), (14, 19))  # base bottom
+    single.paste(crop_lid(side16, 14), (0, 14))
+    single.paste(crop_lid(side16, 14), (14, 14))
+    single.paste(crop_lid(side16, 14), (28, 14))
+    single.paste(crop_lid(front16, 14), (42, 14))
+    single.paste(crop_base(side16, 14), (0, 33))
+    single.paste(crop_base(side16, 14), (14, 33))
+    single.paste(crop_base(side16, 14), (28, 33))
+    single.paste(crop_base(front16, 14), (42, 33))
+
+    # 2. Double chest left half (normal_left.png): back at x=14, outer side at x=29, front at x=43
+    left = load_van("normal_left.png").copy()
+    left_top = top16.crop((0, 0, 15, 16)).resize((15, 14), Image.NEAREST)
+    left.paste(left_top, (29, 0))
+    left.paste(left_top, (14, 19))
+    left.paste(crop_lid(dbl_bl, 15), (14, 14))
+    left.paste(crop_lid(side16, 14), (29, 14))
+    left.paste(crop_lid(dbl_fl, 15), (43, 14))
+    left.paste(crop_base(dbl_bl, 15), (14, 33))
+    left.paste(crop_base(side16, 14), (29, 33))
+    left.paste(crop_base(dbl_fl, 15), (43, 33))
+
+    # 3. Double chest right half (normal_right.png): outer side at x=0, back at x=14, front at x=43
+    right = load_van("normal_right.png").copy()
+    right_top = top16.crop((1, 0, 16, 16)).resize((15, 14), Image.NEAREST)
+    right.paste(right_top, (29, 0))
+    right.paste(right_top, (14, 19))
+    right.paste(crop_lid(side16, 14), (0, 14))
+    right.paste(crop_lid(dbl_br, 15), (14, 14))
+    right.paste(crop_lid(dbl_fr, 15), (43, 14))
+    right.paste(crop_base(side16, 14), (0, 33))
+    right.paste(crop_base(dbl_br, 15), (14, 33))
+    right.paste(crop_base(dbl_fr, 15), (43, 33))
+
+    return {
+        "assets/minecraft/textures/entity/chest/normal.png": single,
+        "assets/minecraft/textures/entity/chest/normal_left.png": left,
+        "assets/minecraft/textures/entity/chest/normal_right.png": right,
+    }
+
+
+def retint_gray_plant_for_alpha(gray_img: Image.Image, alpha_grass: tuple[int, int, int]) -> Image.Image:
+    """Adjusts grayscale grass/fern blades so multiplying by Alpha's flat colormap yields authentic rich Alpha green."""
+    # Alpha grass_top average RGB is (117, 176, 73) vs max (176, 223, 128); scaling grayscale grass blades
+    # by (0.66, 0.92, 0.56) shifts pale mint tint into Alpha's exact vibrant neon green!
+    out = Image.new("RGBA", gray_img.size, (0, 0, 0, 0))
+    src = gray_img.convert("RGBA").load()
+    dst = out.load()
+    for y in range(gray_img.height):
+        for x in range(gray_img.width):
+            r, g, b, a = src[x, y]
+            if a < 16:
+                dst[x, y] = (0, 0, 0, 0)
+            else:
+                dst[x, y] = (min(255, int(r * 0.68)), min(255, int(g * 0.94)), min(255, int(b * 0.56)), a)
+    return out
+
+
 def build_beta_173_packs(alpha_zf: zipfile.ZipFile, beta_zf: zipfile.ZipFile, out_dir: pathlib.Path) -> list[pathlib.Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     at = read_png(alpha_zf, "terrain.png")
@@ -476,24 +614,36 @@ def build_modern_resource_pack(
             emit(bdir + ("grass_block_top.png" if is_121 else "grass_top.png"), untint(get_tile(at, 0), alpha_grass))
             emit(bdir + ("oak_leaves.png" if is_121 else "leaves_oak.png"), untint(get_tile(at, 52), alpha_leaves))
             emit(bdir + ("birch_leaves.png" if is_121 else "leaves_birch.png"), untint(get_tile(at, 52), alpha_leaves))
+            emit(bdir + ("spruce_leaves.png" if is_121 else "leaves_spruce.png"), untint(get_tile(at, 52), alpha_leaves))
             emit(bdir + ("sugar_cane.png" if is_121 else "reeds.png"), untint(get_tile(at, 73), alpha_grass))
             emit(bdir + ("grass_block_side_overlay.png" if is_121 else "grass_side_overlay.png"), Image.new("RGBA", (16, 16), (0, 0, 0, 0)))
             emit(tbase + "colormap/grass.png", flat_colormap(alpha_grass), check_target=False)
             emit(tbase + "colormap/foliage.png", flat_colormap(alpha_leaves), check_target=False)
+            # Harmonize 1.21 short/tall grass & ferns with Alpha's vibrant neon green colormap
+            if is_121 and target_jar is not None:
+                for gname in ["short_grass.png", "tall_grass_bottom.png", "tall_grass_top.png", "fern.png", "large_fern_bottom.png", "large_fern_top.png"]:
+                    gp = bdir + gname
+                    if gp in valid_targets:
+                        emit(gp, retint_gray_plant_for_alpha(read_png(target_jar, gp), alpha_grass))
 
-        # Wheat stages & block break crack stages
+        # Wheat stages & block break crack stages (with true alpha transparency so mining never turns blocks solid gray!)
         for s in range(8):
             wname = f"wheat_stage{s}.png" if is_121 else f"wheat_stage_{s}.png"
             emit(bdir + wname, get_tile(src_sheet, 88 + s))
         for s in range(10):
-            emit(bdir + f"destroy_stage_{s}.png", get_tile(src_sheet, 240 + s))
+            emit(bdir + f"destroy_stage_{s}.png", convert_destroy_stage_alpha(get_tile(src_sheet, 240 + s)))
+
+        # Authentic classic Single & Double Chest textures for 1.21.1
+        if is_121:
+            for cpath, cimg in build_classic_121_chests(src_sheet, target_jar).items():
+                emit(cpath, cimg, check_target=False)
 
         # 3. Classic items
         for idx, n112, n121 in CLASSIC_ITEMS:
             name = n121 if is_121 else n112
             emit(idir + name + ".png", get_tile(src_items, idx))
 
-        # 4. Classic mobs & sky environment (fit canvas height for 64x32 -> 64x64 zombies when needed)
+        # 4. Classic mobs & sky environment (properly upgrade 64x32 -> 64x64 zombies with left arm & left leg!)
         for src_name, dst_rel in WHOLE_FILES_112:
             if src_name not in src_zf.namelist():
                 continue
@@ -503,7 +653,9 @@ def build_modern_resource_pack(
             im = read_png(src_zf, src_name)
             if target_jar is not None and dst_path in valid_targets:
                 base_im = read_png(target_jar, dst_path)
-                if base_im.size != im.size and base_im.width >= im.width and base_im.height >= im.height:
+                if base_im.size == (64, 64) and im.size == (64, 32) and "zombie" in dst_rel:
+                    im = upgrade_zombie_64x32_to_64x64(im)
+                elif base_im.size != im.size and base_im.width >= im.width and base_im.height >= im.height:
                     canvas = Image.new("RGBA", base_im.size, (0, 0, 0, 0))
                     canvas.paste(im, (0, 0))
                     im = canvas

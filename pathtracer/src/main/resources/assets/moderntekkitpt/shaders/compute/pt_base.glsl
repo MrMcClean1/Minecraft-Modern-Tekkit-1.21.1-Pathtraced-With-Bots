@@ -152,9 +152,9 @@ float waterCaustics(vec2 xz) {
 // Water waves: three travelling ripples summed; distance & grazing-angle attenuation prevents far horizontal Moire striping.
 vec3 waveNormal(vec2 xz, float dist, float cosView) {
     // Smooth Nyquist anti-aliasing: fade fine ripples before they drop below 1 pixel on distant/grazing water
-    float lodMid  = smoothstep(95.0, 18.0, dist) * smoothstep(0.03, 0.22, cosView);
-    float lodFine = smoothstep(55.0, 10.0, dist) * smoothstep(0.08, 0.35, cosView);
-    float lodBase = smoothstep(160.0, 28.0, dist) * smoothstep(0.015, 0.14, cosView);
+    float lodMid  = smoothstep(85.0, 16.0, dist) * smoothstep(0.06, 0.28, cosView);
+    float lodFine = smoothstep(50.0, 10.0, dist) * smoothstep(0.10, 0.38, cosView);
+    float lodBase = smoothstep(140.0, 24.0, dist) * smoothstep(0.04, 0.28, cosView);
     vec2 g = vec2(0.0);
     const vec2 D0 = vec2(0.8, 0.6), D1 = vec2(-0.5, 0.86), D2 = vec2(0.2, -0.98);
     g += D0 * (0.042 * lodBase) * cos(dot(D0, xz) * 1.9 + uTime * 1.5);

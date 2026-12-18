@@ -68,7 +68,7 @@ public final class BlockAtlas121 {
     public static final int ID_REDSTONE_TORCH = 76;
     public static final int ID_GLOWSTONE = 89;
     public static final int GRASS_SIDE_OVERLAY_TILE = 38;
-    private int boxStandingTorch = 4, boxWallTorchBase = 5, boxPostFallback = 9, boxCampfireBase = 10;
+    private int boxStandingTorch = 4, boxWallTorchBase = 5, boxPostFallback = 9, boxCampfireBase = 10, boxLadderBase = 15;
 
     public static final int TINT_NONE = 0;
     public static final int TINT_GRASS = 1;
@@ -181,6 +181,11 @@ public final class BlockAtlas121 {
         allocBox(0.0625f, 0.1875f, 0.0f, 0.3125f, 0.4375f, 1.0f, 0);                 // left crossed log
         allocBox(0.6875f, 0.1875f, 0.0f, 0.9375f, 0.4375f, 1.0f, 0);                 // right crossed log
         allocBox(0.25f, 0.0f, 0.25f, 0.75f, 0.125f, 0.75f, 0);                       // center ash/ember bed
+        // Thin flush wall-mounted ladders (NORTH, SOUTH, WEST, EAST) so ladders never look like thick 3/16 cages
+        boxLadderBase = allocBox(0.0f, 0.0f, 0.96f, 1.0f, 1.0f, 1.0f, 0);            // NORTH (mounted on +Z wall)
+        allocBox(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.04f, 0);                            // SOUTH (mounted on -Z wall)
+        allocBox(0.96f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0);                            // WEST (mounted on +X wall)
+        allocBox(0.0f, 0.0f, 0.0f, 0.04f, 1.0f, 1.0f, 0);                            // EAST (mounted on -X wall)
     }
 
     public void ensureRealBaseTextures() {
@@ -599,6 +604,11 @@ public final class BlockAtlas121 {
             } else if (block instanceof CampfireBlock) {
                 slot = boxCampfireBase;
                 cnt = 5;
+            } else if (block instanceof LadderBlock && st.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+                Direction f = st.getValue(BlockStateProperties.HORIZONTAL_FACING);
+                int idx = (f == Direction.SOUTH) ? 1 : (f == Direction.WEST) ? 2 : (f == Direction.EAST) ? 3 : 0;
+                slot = boxLadderBase + idx;
+                cnt = 1;
             } else {
                 int[] exact = allocVoxelShapeBoxes(st);
                 int fallback = (path.contains("lantern") || path.contains("candle")) ? boxStandingTorch : boxPostFallback;

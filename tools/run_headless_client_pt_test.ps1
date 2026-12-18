@@ -11,7 +11,8 @@ param(
     [string]$InstanceDir = "",
     [string]$OutDir = "",
     [int]$TimeoutSeconds = 480,
-    [switch]$Visible
+    [switch]$Visible,
+    [switch]$PackTest
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,14 +39,15 @@ if (-not (Test-Path $mcDir)) {
 }
 
 if (-not $OutDir) {
-    $OutDir = Join-Path $PSScriptRoot "..\build\forefront-client-pt"
+    $rel = if ($PackTest) { "..\build\nostalgia-pack-pt-test" } else { "..\build\forefront-client-pt" }
+    $OutDir = Join-Path $PSScriptRoot $rel
 }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 Remove-Item -Recurse -Force $OutDir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $trigger = Join-Path $mcDir "moderntekkitpt_autotest.txt"
-$payload = if ($Visible) { "VISIBLE|$OutDir" } else { $OutDir }
+$payload = if ($PackTest) { "PACKTEST|$OutDir" } elseif ($Visible) { "VISIBLE|$OutDir" } else { $OutDir }
 [System.IO.File]::WriteAllText($trigger, $payload, (New-Object System.Text.UTF8Encoding($false)))
 
 # Mute Minecraft master volume ONLY for the duration of automated testing, then restore user's original setting
@@ -80,10 +82,10 @@ function Restore-TestAudio {
     }
 }
 
-$modeLabel = if ($Visible) { "FOREFRONT VISIBLE" } else { "HEADLESS HIDDEN" }
-Write-Host "[ClientPTTest] Triggered 19-shot + 100%-registry-audit $modeLabel RT+DH run -> $OutDir" -ForegroundColor Cyan
+$modeLabel = if ($PackTest) { "ALPHA/BETA PACK LIVE TEST" } elseif ($Visible) { "FOREFRONT VISIBLE" } else { "HEADLESS HIDDEN" }
+Write-Host "[ClientPTTest] Triggered $modeLabel RT+DH run -> $OutDir" -ForegroundColor Cyan
 Write-Host "[ClientPTTest] Launching '$InstanceName' via $MultiMcExe ..." -ForegroundColor Cyan
-$winStyle = if ($Visible) { "Normal" } else { "Minimized" }
+$winStyle = if ($Visible -or $PackTest) { "Normal" } else { "Minimized" }
 Start-Process -FilePath $MultiMcExe -ArgumentList @("-l", $InstanceName) -WindowStyle $winStyle
 
 $report = Join-Path $OutDir "autotest_report.txt"
