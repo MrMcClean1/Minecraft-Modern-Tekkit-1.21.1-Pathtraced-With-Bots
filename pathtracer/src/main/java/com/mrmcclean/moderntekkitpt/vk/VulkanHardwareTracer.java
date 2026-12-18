@@ -182,20 +182,23 @@ public final class VulkanHardwareTracer {
         int yOrigin = worldCapture.currentYOrigin();
         int rtRadiusBlocks = worldCapture.activeRadiusBlocks();
 
-        // 2. Capture live exact-posed entity quads, textured dropped items, dynamic held light, & machine lights
-        entityCapture.captureAll(mc.level, camera, mc.player, yOrigin, partialTick);
-        entityCapture.flushSkins(vk);
-        vk.setMobQuads(
-                entityCapture.quadPos(), entityCapture.quadUv(), entityCapture.quadNorm(), entityCapture.quadSkin(),
-                entityCapture.quadTint(), entityCapture.quadOverlay(), entityCapture.quadEnt(),
-                entityCapture.quadCount());
-
-        // 3. Fill dimension-accurate camera, exact projection FOV, sky, fog, waves, godrays, & weather uniforms
+        // 2. Fill dimension-accurate camera, exact projection FOV, sky, fog, waves, godrays, & weather uniforms FIRST
+        //    so EntityAndItemCapture121, BlockEntityRenderers (chests!), third-person player, & world lights ALL share
+        //    the EXACT same integer uCamBlock (paramsI[4..6]) even when bobView/bobHurt crosses an integer boundary!
         float fov = mc.options.fov().get();
         int curFrame = frameCounter++;
         DimensionProfile121.fillCameraAndWorldParams(
                 mc.level, camera, projMatrix, modelViewMatrix, partialTick, fov, yOrigin, rtRadiusBlocks,
                 paramsF, paramsI, rtW, rtH, curFrame, 0);
+
+        // 3. Capture live exact-posed entity quads, third-person player, BlockEntity chests, cracks & dynamic lights
+        //    using the EXACT uCamBlock origin computed above (eliminates 1-block chest & F5 player jumps while walking!)
+        entityCapture.captureAll(mc.level, camera, mc.player, yOrigin, partialTick, paramsI[4], paramsI[5], paramsI[6]);
+        entityCapture.flushSkins(vk);
+        vk.setMobQuads(
+                entityCapture.quadPos(), entityCapture.quadUv(), entityCapture.quadNorm(), entityCapture.quadSkin(),
+                entityCapture.quadTint(), entityCapture.quadOverlay(), entityCapture.quadEnt(),
+                entityCapture.quadCount());
 
         // Merge dynamic lights (held torch first!) + nearest static world block lights (placed torches, wall torches,
         // lanterns, glowstone, sea lanterns, lava, shroomlights, campfires, lit furnaces, modded lamps) in camera-block-relative space!

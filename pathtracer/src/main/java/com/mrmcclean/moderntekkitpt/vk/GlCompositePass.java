@@ -75,6 +75,7 @@ public final class GlCompositePass {
                 }
                 vec3 n = octDecode(g.xy);
                 bool isPlant = g.w < 0.9;
+                bool isEnt = g.w >= 1.5;
                 vec3 pos = rayDir(vec2(px), uCamForward, uCamRight, uCamUp, uTanHalfFov) * g.z;
                 vec3 prevPos = pos + uEyeDelta;
 
@@ -108,7 +109,8 @@ public final class GlCompositePass {
                         vec4 pg = imageLoad(uPrevGeom, q);
                         if (pg.w < 0.5) continue;
                         bool prevPlant = pg.w < 0.9;
-                        if (isPlant != prevPlant) continue;
+                        bool prevEnt = pg.w >= 1.5;
+                        if (isPlant != prevPlant || isEnt != prevEnt) continue;
                         if (dot(octDecode(pg.xy), n) < 0.9) continue;
                         if (isPlant) {
                             if (abs(pg.z - g.z) > tol * 3.0) continue;
@@ -133,7 +135,7 @@ public final class GlCompositePass {
                 float len;
                 if (wSum > 0.01) {
                     prevSum /= wSum; momSum /= wSum; lenSum /= wSum; fastSum /= wSum;
-                    len = min(lenSum + 1.0, uMaxHistory);
+                    len = min(lenSum + 1.0, isEnt ? min(uMaxHistory, 4.0) : uMaxHistory);
                     float a = 1.0 / len;
                     accum = mix(prevSum, cur, a);
                     mom = mix(momSum, vec2(l, l * l), max(a, 0.2));

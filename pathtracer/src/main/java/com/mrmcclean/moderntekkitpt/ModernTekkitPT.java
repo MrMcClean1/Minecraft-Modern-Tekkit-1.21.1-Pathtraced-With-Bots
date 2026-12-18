@@ -500,17 +500,19 @@ public final class ModernTekkitPT {
         }
     }
 
-    /** Dedicated live Alpha 1.1.2_01 + Beta 1.6.6 hot-reload & Path-Tracing visual verification test! */
+    /** Comprehensive 10-shot live Alpha 1.1.2_01 + Beta 1.6.6 test (1st-person, F5 3rd-person back/front, moving chests, night/torches, overworld, vanilla compare)! */
     private void stepNostalgiaPackTest(Minecraft mc, File dir) {
         long now = System.currentTimeMillis();
         if (autotestStage == 0) {
             mc.options.pauseOnLostFocus = false;
             mc.options.hideGui = false;
+            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             mc.gui.getChat().clearMessages(false);
             savedResourcePacks = new java.util.ArrayList<>(mc.getResourcePackRepository().getSelectedIds());
             tracer.setEnabled(true);
             buildNostalgiaPackShowcase(mc);
             setPlayerHeldItem(mc, new ItemStack(Items.TORCH, 1));
+            equipClassicTestArmor(mc);
             switchNostalgiaPack(mc, "file/Alpha-1.1.2_01-1.21.1.zip");
             autotestStage = 1;
             autotestStageSinceMs = now;
@@ -518,9 +520,10 @@ public final class ModernTekkitPT {
         }
         // Keep chat clear & camera steadily aimed during all pack-test stages
         mc.gui.getChat().clearMessages(false);
-        if (autotestStage == 1 || autotestStage == 3 || autotestStage == 4 || autotestStage == 6) {
+        if (autotestStage == 1 || autotestStage == 2 || autotestStage == 3 || autotestStage == 4 || autotestStage == 5
+                || autotestStage == 6 || autotestStage == 7 || autotestStage == 9 || autotestStage == 10) {
             lockCamera(mc, 0f, 12f);
-        } else if (autotestStage == 2 || autotestStage == 5) {
+        } else if (autotestStage == 8) {
             lockCamera(mc, 0f, 18f);
         }
         if (tracer.isReloadPending()) {
@@ -529,41 +532,84 @@ public final class ModernTekkitPT {
         }
         long elapsed = now - autotestStageSinceMs;
         if (autotestStage == 1 && elapsed >= 4500L && tracer.uploadedChunkCount() >= 40) {
+            // Shot 01: Alpha 1.1.2_01 1st-person full showcase
             lockCamera(mc, 0f, 12f);
             captureShot(dir, "01_alpha_pt_showcase.png");
-            teleportToPackOverworldVista(mc);
+            // Switch to 3rd-person BACK (F5) and nudge right onto an integer block boundary while bobbing to stress chest & player alignment!
+            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            movePlayerOntoBoundary(mc, 0.015, 0.0, -0.015);
             autotestStage = 2;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 2 && elapsed >= 4500L) {
-            lockCamera(mc, 0f, 18f);
-            captureShot(dir, "02_alpha_pt_overworld.png");
-            teleportToPackShowcasePos(mc);
-            tracer.setEnabled(false);
+        } else if (autotestStage == 2 && elapsed >= 3000L) {
+            // Shot 02: Alpha 1.1.2_01 3rd-person BACK (F5) with classic armor, held torch & chests on integer boundary
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "02_alpha_pt_third_person_back.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+            movePlayerOntoBoundary(mc, -0.015, 0.0, 0.015);
             autotestStage = 3;
             autotestStageSinceMs = now;
         } else if (autotestStage == 3 && elapsed >= 3000L) {
+            // Shot 03: Alpha 1.1.2_01 3rd-person FRONT (F5 x2) facing player + classic armor + chests behind
             lockCamera(mc, 0f, 12f);
-            captureShot(dir, "03_alpha_vanilla_compare.png");
-            tracer.setEnabled(true);
-            switchNostalgiaPack(mc, "file/Beta-1.6.6-1.21.1.zip");
+            captureShot(dir, "03_alpha_pt_third_person_front.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+            teleportToPackShowcasePos(mc);
+            setWorldTime(mc, 18000L);
             autotestStage = 4;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 4 && elapsed >= 4500L && tracer.uploadedChunkCount() >= 40) {
+        } else if (autotestStage == 4 && elapsed >= 3000L) {
+            // Shot 04: Alpha 1.1.2_01 Midnight + held torch + placed wall/standing torches + classic chests
             lockCamera(mc, 0f, 12f);
-            captureShot(dir, "04_beta166_pt_showcase.png");
-            teleportToPackOverworldVista(mc);
+            captureShot(dir, "04_alpha_pt_night_torches.png");
+            setWorldTime(mc, 3000L);
+            tracer.setEnabled(false);
             autotestStage = 5;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 5 && elapsed >= 4500L) {
-            lockCamera(mc, 0f, 18f);
-            captureShot(dir, "05_beta166_pt_overworld.png");
-            teleportToPackShowcasePos(mc);
-            tracer.setEnabled(false);
+        } else if (autotestStage == 5 && elapsed >= 2500L) {
+            // Shot 05: Alpha 1.1.2_01 Vanilla reference
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "05_alpha_vanilla_compare.png");
+            tracer.setEnabled(true);
+            switchNostalgiaPack(mc, "file/Beta-1.6.6-1.21.1.zip");
             autotestStage = 6;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 6 && elapsed >= 3000L) {
+        } else if (autotestStage == 6 && elapsed >= 4500L && tracer.uploadedChunkCount() >= 40) {
+            // Shot 06: Beta 1.6.6 live hot-reload 1st-person showcase
             lockCamera(mc, 0f, 12f);
-            captureShot(dir, "06_beta166_vanilla_compare.png");
+            captureShot(dir, "06_beta166_pt_showcase.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            movePlayerOntoBoundary(mc, 0.015, 0.0, -0.015);
+            autotestStage = 7;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 7 && elapsed >= 3000L) {
+            // Shot 07: Beta 1.6.6 3rd-person BACK (F5) with classic armor + chests on integer boundary
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "07_beta166_pt_third_person_back.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+            teleportToPackOverworldVista(mc);
+            autotestStage = 8;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 8 && elapsed >= 4000L) {
+            // Shot 08: Beta 1.6.6 Overworld biome grass, leaves & vista
+            lockCamera(mc, 0f, 18f);
+            captureShot(dir, "08_beta166_pt_overworld.png");
+            teleportToPackShowcasePos(mc);
+            setWorldTime(mc, 18000L);
+            autotestStage = 9;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 9 && elapsed >= 3000L) {
+            // Shot 09: Beta 1.6.6 Midnight + torches + chests
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "09_beta166_pt_night_torches.png");
+            setWorldTime(mc, 3000L);
+            tracer.setEnabled(false);
+            autotestStage = 10;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 10 && elapsed >= 2500L) {
+            // Shot 10: Beta 1.6.6 Vanilla reference
+            lockCamera(mc, 0f, 12f);
+            captureShot(dir, "10_beta166_vanilla_compare.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             // Restore original user resource packs cleanly
             if (savedResourcePacks != null) {
                 mc.getResourcePackRepository().setSelected(savedResourcePacks);
@@ -574,7 +620,7 @@ public final class ModernTekkitPT {
             try {
                 java.nio.file.Files.writeString(new File(dir, "autotest_report.txt").toPath(), autotestReport.toString());
             } catch (Throwable ignored) {}
-            LOG.info("[ModernTekkitPT-PackTest] ALPHA_BETA_PACK_TEST_COMPLETE: {}", tracer.summary());
+            LOG.info("[ModernTekkitPT-PackTest] ALPHA_BETA_10_SHOT_TEST_COMPLETE: {}", tracer.summary());
             Thread watchdog = new Thread(() -> {
                 try { Thread.sleep(8000L); } catch (InterruptedException ignored) {}
                 Runtime.getRuntime().halt(0);
@@ -583,6 +629,31 @@ public final class ModernTekkitPT {
             watchdog.start();
             mc.stop();
         }
+    }
+
+    private void equipClassicTestArmor(Minecraft mc) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null) return;
+        srv.execute(() -> {
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) {
+                p.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+                p.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+                p.setItemSlot(net.minecraft.world.entity.EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+                p.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+            }
+        });
+    }
+
+    private void movePlayerOntoBoundary(Minecraft mc, double dx, double dy, double dz) {
+        MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv == null || autotestAnchor == null) return;
+        srv.execute(() -> {
+            var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+            if (p != null) {
+                p.teleportTo(srv.overworld(), autotestAnchor.getX() + dx, autotestAnchor.getY() + 1.0 + dy, autotestAnchor.getZ() - 1.0 + dz, 0f, 12f);
+            }
+        });
     }
 
     private void switchNostalgiaPack(Minecraft mc, String targetPackId) {
