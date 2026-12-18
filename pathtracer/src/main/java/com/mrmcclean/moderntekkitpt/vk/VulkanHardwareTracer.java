@@ -59,6 +59,7 @@ public final class VulkanHardwareTracer {
     private String deviceName = "unknown";
     private boolean activePathB = false;
     private boolean liveInitFailed = false;
+    private volatile boolean pendingResourceReload = false;
     private int spirvBytes = 0;
 
     public void init() {
@@ -148,6 +149,19 @@ public final class VulkanHardwareTracer {
         if (!activePathB || liveInitFailed) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || camera == null) return;
+
+        // Apply deferred resource-pack reload immediately on the main render thread!
+        // ResourceManagerReloadListener runs on the render thread after BLOCK_ATLAS & GrassColor/FoliageColor finish applying.
+        if (pendingResourceReload) {
+            pendingResourceReload = false;
+            // Clear Minecraft's per-chunk biome grass/foliage tint cache so newly loaded colormap/grass.png & foliage.png apply immediately!
+            mc.level.clearTintCaches();
+            atlas.invalidateForReload();
+            atlas.ensureRealBaseTextures();
+            entityCapture.invalidateSkins();
+            closeVk();
+            LOG.info("ModernTekkitPT completed full Vulkan atlas, skin & colormap reload for active resource packs.");
+        }
 
         PtSettings121 s = PtSettings121.INSTANCE;
         s.onDimension(mc.level.dimension().location().toString());
@@ -267,10 +281,9 @@ public final class VulkanHardwareTracer {
     }
 
     public void onResourceReload() {
-        atlas.invalidateForReload();
-        entityCapture.invalidateSkins();
-        worldCapture.reset(vk);
-        LOG.info("ModernTekkitPT reloaded Vulkan block atlas, entity skins & colormaps for active resource packs.");
+        // Defer GPU atlas/skin/chunk rebuild to main render thread once Minecraft finishes stitching the new BLOCK_ATLAS
+        pendingResourceReload = true;
+        LOG.info("ModernTekkitPT scheduled full Vulkan atlas, entity skin & colormap reload for active resource packs.");
     }
 
     public void onWorldUnload() {
@@ -297,6 +310,7 @@ public final class VulkanHardwareTracer {
     public boolean isSerSupported() { return serSupported; }
     public String deviceName() { return deviceName; }
     public int uploadedChunkCount() { return worldCapture.uploadedSectionCount(); }
+    public boolean isReloadPending() { return pendingResourceReload; }
     public void invalidateHistory() { composite.invalidateHistory(); }
 
     public String summary() {
