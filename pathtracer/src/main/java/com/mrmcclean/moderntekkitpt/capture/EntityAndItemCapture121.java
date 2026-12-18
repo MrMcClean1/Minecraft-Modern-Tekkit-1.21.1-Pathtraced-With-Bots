@@ -206,14 +206,16 @@ public final class EntityAndItemCapture121 {
 
     public int skinLayerCount() { return skinCount; }
 
-    public void captureAll(ClientLevel level, Camera camera, Player localPlayer, int yOrigin, float partialTick) {
+    public void captureAll(ClientLevel level, Camera camera, Player localPlayer, int yOrigin, float partialTick,
+                           int camOriginBx, int camOriginBy, int camOriginBz) {
         boxCount = 0;
         quadCount = 0;
         lightCount = 0;
         if (level == null || camera == null) return;
 
         Vec3 camPos = camera.getPosition();
-        setCameraBlockOrigin((int) Math.floor(camPos.x), (int) Math.floor(camPos.y - yOrigin), (int) Math.floor(camPos.z));
+        // MUST match DimensionProfile121's exact uCamBlock (paramsI[4..6]) including bobView/bobHurt offset!
+        setCameraBlockOrigin(camOriginBx, camOriginBy, camOriginBz);
         double timeSec = (level.getGameTime() + partialTick) / 20.0;
 
         PtSettings121 s = PtSettings121.INSTANCE;
@@ -266,7 +268,15 @@ public final class EntityAndItemCapture121 {
         if (localPlayer != null && s.heldLights != PtSettings121.HELD_OFF) {
             int heldLum = Math.max(itemEmission(localPlayer.getMainHandItem()), itemEmission(localPlayer.getOffhandItem()));
             if (heldLum > 0) {
-                addLight((float) camPos.x - 0.5f, (float) (camPos.y - yOrigin) - 0.55f, (float) camPos.z - 0.5f, BlockAtlas121.ID_TORCH);
+                if (camera.isDetached()) {
+                    // Third-person (F5): anchor held torch light to the player's body/hand, not 4 blocks behind at the camera!
+                    double px = localPlayer.xo + (localPlayer.getX() - localPlayer.xo) * partialTick;
+                    double py = (localPlayer.yo + (localPlayer.getY() - localPlayer.yo) * partialTick) - yOrigin;
+                    double pz = localPlayer.zo + (localPlayer.getZ() - localPlayer.zo) * partialTick;
+                    addLight((float) px - 0.5f, (float) py + 0.75f, (float) pz - 0.5f, BlockAtlas121.ID_TORCH);
+                } else {
+                    addLight((float) camPos.x - 0.5f, (float) (camPos.y - yOrigin) - 0.55f, (float) camPos.z - 0.5f, BlockAtlas121.ID_TORCH);
+                }
             }
         }
 

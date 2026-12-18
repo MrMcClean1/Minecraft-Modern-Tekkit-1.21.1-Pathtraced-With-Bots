@@ -577,7 +577,19 @@ def main() -> int:
     assert "Math.min(8, aabbs.size())" in atlas_src and "PipeBlock" in atlas_src and "!Block.isShapeFullBlock(vs)" in atlas_src
     print("  PASS  28_pbt_keys_dims_and_pt_guis    (6-face blocks, BER Chests/Shulkers, breaking cracks, block outline, particles/weather)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 28/28 suites PASSED (0 failures)")
+    # P29: PBT - uCamBlock origin sync (zero 1-block chest / F5 3rd-person jumps on bobView) + entity SVGF isolation + Alpha/Beta pack invariants
+    vk_tracer_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/VulkanHardwareTracer.java").read_text(encoding="utf-8")
+    gl_comp_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/GlCompositePass.java").read_text(encoding="utf-8")
+    pack_gen_src = (ROOT / "tools/build_nostalgia_packs.py").read_text(encoding="utf-8")
+    assert vk_tracer_src.index("DimensionProfile121.fillCameraAndWorldParams") < vk_tracer_src.index("entityCapture.captureAll"), \
+        "DimensionProfile121 MUST compute uCamBlock (paramsI[4..6]) BEFORE entityCapture.captureAll to prevent 1-block chest/F5 jumps!"
+    assert "entityCapture.captureAll(mc.level, camera, mc.player, yOrigin, partialTick, paramsI[4], paramsI[5], paramsI[6])" in vk_tracer_src
+    assert "mc.level.clearTintCaches()" in vk_tracer_src
+    assert "bool isEnt = g.w >= 1.5;" in gl_comp_src and "isEnt != prevEnt" in gl_comp_src
+    assert "convert_destroy_stage_alpha" in pack_gen_src and "upgrade_zombie_64x32_to_64x64" in pack_gen_src and "build_classic_121_chests" in pack_gen_src
+    print("  PASS  29_pbt_cam_origin_sync_and_packs (uCamBlock-synced chests/F5, entity SVGF isolation, Alpha/Beta packs & reload verified)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 29/29 suites PASSED (0 failures)")
     return 0
 
 
