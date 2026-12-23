@@ -633,11 +633,23 @@ public final class CompanionManager {
                 || g.startsWith("survive") || g.startsWith("pure_ai")) {
             return true;
         }
-        // Also engage 0.8b fluid combat/evasion whenever a hostile mob is within 6 blocks
+        // Smart variable threat-aware engagement range: incoming fireballs/projectiles (<=28m), melee (8m),
+        // ranged/explosive (16m), bosses (32m), and long-range flyers/artillery like Ghasts/Blazes/Dragons (up to 64m-100m with LOS).
         ServerLevel lvl = bot.player.serverLevel();
         if (!lvl.isLoaded(bot.player.blockPosition())) return false;
-        var box = bot.player.getBoundingBox().inflate(6.0, 3.0, 6.0);
-        return !lvl.getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, box, e -> e.isAlive()).isEmpty();
+        double maxR = Math.max(BotConfig.MICRO_AI_LONG_RANGE.get(),
+                Math.max(BotConfig.MICRO_AI_BOSS_RANGE.get(), BotConfig.MICRO_AI_RANGED_RANGE.get()));
+        double vertR = Math.min(36.0, Math.max(12.0, maxR * 0.5));
+        var box = bot.player.getBoundingBox().inflate(maxR, vertR, maxR);
+        for (var e : lvl.getEntities(bot.player, box, ent -> ent.isAlive())) {
+            if (PureAiController.isIncomingProjectile(bot.player, e)) {
+                return true;
+            }
+            if (e instanceof net.minecraft.world.entity.LivingEntity le && PureAiController.isThreatInRange(bot.player, le)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void tickPureAiBot(MinecraftServer server, BotState bot, boolean overnight) {

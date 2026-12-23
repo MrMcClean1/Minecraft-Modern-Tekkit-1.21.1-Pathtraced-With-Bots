@@ -13,8 +13,12 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
@@ -287,11 +291,28 @@ public final class PureAiController {
             sb.append("TARGETS:").append(targetsLine).append('\n');
         }
 
-        // Nearest 6 entities within 14 blocks
-        AABB box = new AABB(feet).inflate(14.0, 6.0, 14.0);
-        List<Entity> nearby = level.getEntities(agent, box, e ->
-                (e instanceof LivingEntity || e instanceof ItemEntity) && e.isAlive());
-        nearby.sort(Comparator.comparingDouble(e -> e.distanceToSqr(agent)));
+        // Smart variable threat radar: incoming projectiles/fireballs (<=28m), melee (8m), ranged (16m), bosses (32m),
+        // and long-range artillery/flyers like Ghasts/Blazes/Dragons up to microAiLongRange (64m-100m with LOS).
+        double longRange = BotConfig.MICRO_AI_LONG_RANGE.get();
+        double scanRadius = Math.max(14.0, Math.min(80.0, longRange));
+        double vertRadius = Math.min(36.0, Math.max(12.0, scanRadius * 0.5));
+        AABB box = new AABB(feet).inflate(scanRadius, vertRadius, scanRadius);
+        List<Entity> nearby = level.getEntities(agent, box, e -> {
+            if (!e.isAlive()) return false;
+            if (isIncomingProjectile(agent, e)) return true;
+            if (e instanceof ItemEntity) return e.distanceToSqr(agent) <= 14.0 * 14.0;
+            if (e instanceof LivingEntity le) {
+                if (isHostileThreat(le)) return isThreatInRange(agent, le);
+                return e.distanceToSqr(agent) <= 14.0 * 14.0;
+            }
+            return false;
+        });
+        nearby.sort(Comparator.comparingDouble(e -> {
+            double d = e.distanceToSqr(agent);
+            if (isIncomingProjectile(agent, e)) return d * 0.05; // Highest priority: dodge/deflect fireballs!
+            if (e instanceof LivingEntity le && (isBossThreat(le) || isLongRangeArtillery(le))) return d * 0.25;
+            return d;
+        }));
         sb.append("ENTITIES:");
         if (nearby.isEmpty()) {
             sb.append(" none");
@@ -304,7 +325,18 @@ public final class PureAiController {
                 double dist = Math.sqrt(ex * ex + ez * ez);
                 double angTo = Math.toDegrees(Math.atan2(-ex, ez));
                 double rel = Mth.wrapDegrees((float) (angTo - yaw));
-                String tag = (e instanceof Monster) ? "!" : (e instanceof ItemEntity ? "$" : "");
+                String tag;
+                if (isIncomingProjectile(agent, e)) {
+                    tag = "!!";
+                } else if (e instanceof LivingEntity le && (isBossThreat(le) || isLongRangeArtillery(le))) {
+                    tag = "!!";
+                } else if (e instanceof LivingEntity le && isHostileThreat(le)) {
+                    tag = "!";
+                } else if (e instanceof ItemEntity) {
+                    tag = "$";
+                } else {
+                    tag = "";
+                }
                 String ename = (e instanceof ItemEntity ie)
                         ? ("drop:" + shortItemName(ie.getItem()))
                         : BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
@@ -324,6 +356,109 @@ public final class PureAiController {
             }
         }
         return sb.toString();
+    }
+
+    /** True for any hostile entity including FlyingMob/Ghast/Phantom/Slime/Shulker/EnderDragon (Enemy) and bosses. */
+    public static boolean isHostileThreat(LivingEntity le) {
+        if (le == null || le instanceof ServerPlayer) return false;
+        return le instanceof Enemy || le instanceof Monster || isBossThreat(le);
+    }
+
+    /** Dynamic threat classification for variable combat engagement ranges (bosses, long-range artillery, ranged, melee). */
+    public static boolean isBossThreat(LivingEntity le) {
+        if (le == null || le instanceof ServerPlayer) return false;
+        if (le.getMaxHealth() >= 60.0f) return true;
+        var key = BuiltInRegistries.ENTITY_TYPE.getKey(le.getType());
+        if (key == null) return false;
+        String p = key.getPath().toLowerCase(Locale.ROOT);
+        return p.contains("boss") || p.contains("wither") || p.contains("ender_dragon")
+                || p.contains("warden") || p.contains("hydra") || p.contains("naga")
+                || p.contains("lich") || p.contains("valkyrie_queen") || p.contains("slider")
+                || p.contains("sun_spirit") || p.contains("leviathan") || p.contains("ignis");
+    }
+
+    /** Long-range artillery / flying snipers (Ghast 64-100m, Blaze 48m, Dragon, Wither, or any hostile with FOLLOW_RANGE >= 48). */
+    public static boolean isLongRangeArtillery(LivingEntity le) {
+        if (le == null || le instanceof ServerPlayer) return false;
+        var key = BuiltInRegistries.ENTITY_TYPE.getKey(le.getType());
+        if (key != null) {
+            String p = key.getPath().toLowerCase(Locale.ROOT);
+            if (p.contains("ghast") || p.contains("ender_dragon") || p.contains("wither")
+                    || p.contains("blaze") || p.contains("phantom") || p.contains("wyvern")
+                    || p.contains("dragon") || p.contains("valkyrie") || p.contains("sun_spirit")
+                    || p.contains("harpy") || p.contains("artillery")) {
+                return true;
+            }
+        }
+        if (le instanceof Enemy) {
+            var fr = le.getAttribute(Attributes.FOLLOW_RANGE);
+            if (fr != null && fr.getValue() >= 48.0) return true;
+        }
+        return false;
+    }
+
+    public static boolean isRangedOrExplosive(LivingEntity le) {
+        if (le == null) return false;
+        var key = BuiltInRegistries.ENTITY_TYPE.getKey(le.getType());
+        if (key == null) return false;
+        String p = key.getPath().toLowerCase(Locale.ROOT);
+        return p.contains("skeleton") || p.contains("creeper") || p.contains("blaze")
+                || p.contains("ghast") || p.contains("pillager") || p.contains("witch")
+                || p.contains("evoker") || p.contains("shulker") || p.contains("guardian")
+                || p.contains("breeze") || p.contains("bogged") || p.contains("stray")
+                || p.contains("archer") || p.contains("mage");
+    }
+
+    /** Detects incoming hostile projectiles (Ghast fireballs, Blaze fireballs, Wither skulls, arrows, shulker bullets) heading toward the bot. */
+    public static boolean isIncomingProjectile(ServerPlayer agent, Entity e) {
+        if (!(e instanceof Projectile proj) || !e.isAlive() || e.onGround()) return false;
+        if (proj.getOwner() == agent) return false;
+        double d2 = e.distanceToSqr(agent);
+        if (d2 > 28.0 * 28.0 || d2 < 0.04) return false;
+        Vec3 vel = e.getDeltaMovement();
+        if (vel.lengthSqr() < 0.004) return false;
+        Vec3 toBot = agent.getEyePosition().subtract(e.position());
+        double dot = vel.normalize().dot(toBot.normalize());
+        return dot > 0.35;
+    }
+
+    /** Computes variable combat range per entity based on threat class, FOLLOW_RANGE attribute, and live aggro. */
+    public static double requiredCombatRange(ServerPlayer agent, LivingEntity le) {
+        double longMax = BotConfig.MICRO_AI_LONG_RANGE.get();
+        double base;
+        if (isLongRangeArtillery(le)) {
+            double fr = longMax;
+            var attr = le.getAttribute(Attributes.FOLLOW_RANGE);
+            if (attr != null && attr.getValue() >= 32.0) fr = attr.getValue();
+            base = Math.min(longMax, Math.max(BotConfig.MICRO_AI_BOSS_RANGE.get(), fr));
+        } else if (isBossThreat(le)) {
+            base = BotConfig.MICRO_AI_BOSS_RANGE.get();
+        } else if (isRangedOrExplosive(le)) {
+            base = BotConfig.MICRO_AI_RANGED_RANGE.get();
+        } else {
+            base = BotConfig.MICRO_AI_COMBAT_RANGE.get();
+        }
+        // Active aggro / recent attacker escalation: if this mob is targeting or just hurt the bot, scale up to its follow range
+        boolean targetingBot = (le instanceof Mob m && m.getTarget() == agent)
+                || (agent != null && agent.getLastHurtByMob() == le);
+        if (targetingBot) {
+            double fr = 24.0;
+            var attr = le.getAttribute(Attributes.FOLLOW_RANGE);
+            if (attr != null && attr.getValue() > fr) fr = attr.getValue();
+            base = Math.min(longMax, Math.max(base, fr));
+        }
+        return base;
+    }
+
+    /** Smart threat check: beyond rangedRange (16m), requires line of sight or recent damage so mobs behind thick walls don't false-trigger. */
+    public static boolean isThreatInRange(ServerPlayer agent, LivingEntity le) {
+        if (agent == null || le == null || !isHostileThreat(le)) return false;
+        double req = requiredCombatRange(agent, le);
+        double d2 = agent.distanceToSqr(le);
+        if (d2 > req * req) return false;
+        double closeR = BotConfig.MICRO_AI_RANGED_RANGE.get();
+        if (d2 <= closeR * closeR) return true;
+        return agent.getLastHurtByMob() == le || agent.hasLineOfSight(le);
     }
 
     private static String computeNextProgressionStep(ServerPlayer agent, PureAiState state) {
@@ -791,9 +926,19 @@ public final class PureAiController {
 
     private static boolean performRawAttack(ServerLevel level, FakePlayer bot) {
         bot.swing(InteractionHand.MAIN_HAND);
-        // 1. Check living entity in front within 3.5 blocks
+        // 1a. Deflect incoming fireballs / attackable projectiles within 4.5 blocks in front!
         Vec3 eye = bot.getEyePosition();
         Vec3 look = bot.getLookAngle();
+        AABB projBox = bot.getBoundingBox().expandTowards(look.scale(4.5)).inflate(1.2);
+        for (Projectile proj : level.getEntitiesOfClass(Projectile.class, projBox, e -> e.isAlive() && e.getOwner() != bot)) {
+            Vec3 to = proj.position().subtract(eye).normalize();
+            if (to.dot(look) > 0.45) {
+                bot.attack(proj);
+                return true;
+            }
+        }
+
+        // 1b. Check living entity in front within 3.5 blocks
         AABB reachBox = bot.getBoundingBox().expandTowards(look.scale(3.5)).inflate(1.0);
         LivingEntity bestMob = null;
         double bestDist = Double.MAX_VALUE;

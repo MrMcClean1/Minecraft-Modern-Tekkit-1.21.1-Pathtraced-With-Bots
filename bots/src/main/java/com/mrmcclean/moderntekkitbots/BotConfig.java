@@ -29,6 +29,10 @@ public final class BotConfig {
     // Pure-AI Raw Motor Control, Verified Replay Recorder & Overnight Server Training
     public static final ModConfigSpec.BooleanValue PURE_AI_MODE_DEFAULT;
     public static final ModConfigSpec.BooleanValue SELECTIVE_MICRO_AI;
+    public static final ModConfigSpec.DoubleValue MICRO_AI_COMBAT_RANGE;
+    public static final ModConfigSpec.DoubleValue MICRO_AI_RANGED_RANGE;
+    public static final ModConfigSpec.DoubleValue MICRO_AI_BOSS_RANGE;
+    public static final ModConfigSpec.DoubleValue MICRO_AI_LONG_RANGE;
     public static final ModConfigSpec.ConfigValue<String> PURE_AI_MODEL;
     public static final ModConfigSpec.IntValue PURE_AI_DECISION_INTERVAL_TICKS;
     public static final ModConfigSpec.BooleanValue REPLAY_RECORDING_ENABLED;
@@ -112,8 +116,16 @@ public final class BotConfig {
         b.push("pure_ai_learning");
         PURE_AI_MODE_DEFAULT = b.comment("Drive companion bots 100% from raw AI motor outputs online (default false: 3-Layer Hybrid with selective 0.8B micro-AI is recommended; overnight still uses Pure-AI automatically).")
                 .define("pureAiModeDefault", false);
-        SELECTIVE_MICRO_AI = b.comment("Chain-of-Action 3-Layer Hybrid: in normal Hybrid mode, hand off close-range combat (hostile within 6m) and idle/explore micro-foraging to minecraft-qwen:0.8b while 4B + Rust FFM + NeoForge Capabilities handle pathing, crafting, and machines (default true).")
+        SELECTIVE_MICRO_AI = b.comment("Chain-of-Action 3-Layer Hybrid: in normal Hybrid mode, hand off dynamic-range combat and idle/explore micro-foraging to minecraft-qwen:0.8b while 4B + Rust FFM + NeoForge Capabilities handle pathing, crafting, and machines (default true).")
                 .define("selectiveMicroAi", true);
+        MICRO_AI_COMBAT_RANGE = b.comment("Dynamic combat engagement range (blocks) for standard melee hostiles (default 8.0).")
+                .defineInRange("microAiCombatRange", 8.0, 4.0, 32.0);
+        MICRO_AI_RANGED_RANGE = b.comment("Dynamic combat engagement range (blocks) for mid-range ranged/explosive hostiles like skeletons, creepers, witches, shulkers (default 16.0).")
+                .defineInRange("microAiRangedRange", 16.0, 6.0, 48.0);
+        MICRO_AI_BOSS_RANGE = b.comment("Dynamic combat engagement range (blocks) for bosses and high-HP threats (maxHealth >= 60, e.g. Warden, Twilight/Aether/Cataclysm bosses; default 32.0).")
+                .defineInRange("microAiBossRange", 32.0, 12.0, 64.0);
+        MICRO_AI_LONG_RANGE = b.comment("Max variable combat range (blocks) for long-range artillery/flyers (Ghasts, Blazes, Dragons, Withers, high-follow-range mobs) and active attackers with line of sight (default 64.0, up to 100.0).")
+                .defineInRange("microAiLongRange", 64.0, 24.0, 100.0);
         PURE_AI_MODEL = b.comment("Fast lightweight model used for Pure-AI raw motor control (e.g. atm10-pureai:0.8b or minecraft-qwen:0.8b; falls back to ollama.model).")
                 .define("pureAiModel", "minecraft-qwen:0.8b");
         PURE_AI_DECISION_INTERVAL_TICKS = b.comment("Minimum server ticks between Pure-AI motor decisions when players are online (10 = 2 Hz).")
