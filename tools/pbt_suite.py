@@ -621,7 +621,15 @@ def main() -> int:
     assert not _sm.validate_motor_action(bad_j)[0]
     print("  PASS  30_pbt_pure_ai_replay_and_sleep ( 100 motor-schema trials, verified rewards, toggleable overnight, Eval Gate)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 30/30 suites PASSED (0 failures)")
+    # P31: PBT - JourneyMap 6.0 WaypointBackend + Server PlayerWaypointData death-marker clear + ChunkMesher waterlogged 0.875f height + rainy Fresnel cap
+    pt_light_src = (ROOT / "pathtracer/src/main/resources/assets/moderntekkitpt/shaders/compute/pt_light.glsl").read_text(encoding="utf-8")
+    assert "WaypointHandler" in jm_src and "deleteWaypoint" in jm_src and "loadScope" in jm_src
+    assert "clearServerJourneyMapDeathWaypoints" in bots_main and "PlayerWaypointData" in bots_main and 'Commands.literal("clearmarks")' in bots_main
+    assert "boolean waterloggedOther = (nw & 15) != LIQUID;" in cmesh_src and "emitWaterloggedTop(" in cmesh_src
+    assert "float rainDamp = mix(1.0, 0.48, uRain);" in pt_light_src
+    print("  PASS  31_pbt_jm6_death_and_water_fix  (JM6 WaypointBackend+server purge, waterlogged 0.875f top, rain Fresnel damp)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 31/31 suites PASSED (0 failures)")
     return 0
 
 

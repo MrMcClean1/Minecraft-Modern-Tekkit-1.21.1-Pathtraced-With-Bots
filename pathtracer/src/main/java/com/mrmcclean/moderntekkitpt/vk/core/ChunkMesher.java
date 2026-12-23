@@ -151,8 +151,12 @@ final class ChunkMesher {
                 if (sameLiquid(id, bx, y + 1, bz)) return 1f;
                 if (sameLiquid(id, bx, y, bz)) {
                     int n = id(bx, y, bz), m = meta(bx, y, bz);
-                    float h = boxes[(info[(n * 16 + m) * 9 + 7] >>> 4) * 20 + 5];
-                    float w = (m == 0 || m >= 8) ? 10f : 1f;
+                    int nw = info[(n * 16 + m) * 9];
+                    // Waterlogged non-liquid blocks (seagrass, kelp, coral, stairs, slabs) have full still-water height 0.875f;
+                    // previously reading boxes[0 + 5] returned 0.0f and dropped ocean surfaces into jagged vertical spikes!
+                    boolean waterloggedOther = (nw & 15) != LIQUID;
+                    float h = waterloggedOther ? 0.875f : boxes[(info[(n * 16 + m) * 9 + 7] >>> 4) * 20 + 5];
+                    float w = (waterloggedOther || m == 0 || m >= 8) ? 10f : 1f;
                     sum += h * w;
                     total += w;
                 } else if (!solidCube(bx, y, bz)) {
@@ -348,6 +352,9 @@ final class ChunkMesher {
                             }
                             cutout.quad(p, uv, id, tile, KIND_CROSS, t, 0, 1, 0); // lit as if facing up, like the OpenGL tracer
                         }
+                        if (((word >> 16) & FLAG_WATERLOGGED) != 0 && !sameLiquid(9, x, y + 1, z)) {
+                            emitWaterloggedTop(x, y, z, p, uv, grass, foliage);
+                        }
                     } else if (shape == BOX) {
                         int n = info[entry * 9 + 7] & 15, first = info[entry * 9 + 7] >>> 4;
                         boolean boxUvFlag = ((word >> 16) & 2) != 0, pipeUv = ((word >> 16) & 8) != 0;
@@ -406,8 +413,30 @@ final class ChunkMesher {
                                 bg.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage, entry), nx, ny, nz);
                             }
                         }
+                        if (((word >> 16) & FLAG_WATERLOGGED) != 0 && !sameLiquid(9, x, y + 1, z)) {
+                            emitWaterloggedTop(x, y, z, p, uv, grass, foliage);
+                        }
                     }
                 }
+    }
+
+    /** Emits a seamless top water surface quad over waterlogged seagrass/kelp/submerged boxes in the top water layer. */
+    private void emitWaterloggedTop(int x, int y, int z, float[][] p, float[][] uv, int[] grass, int[] foliage) {
+        int waterEntry = 9 * 16;
+        int wWord = info[waterEntry * 9];
+        int wTile = info[waterEntry * 9 + 2] & 0xFFFF;
+        float h00 = fluidCorner(9, x, y, z);
+        float h01 = fluidCorner(9, x, y, z + 1);
+        float h11 = fluidCorner(9, x + 1, y, z + 1);
+        float h10 = fluidCorner(9, x + 1, y, z);
+        float[] ch = {h00, h01, h11, h10};
+        for (int c = 0; c < 4; c++) {
+            p[c][0] = x + CORNER[1][c][0];
+            p[c][1] = y + ch[c];
+            p[c][2] = z + CORNER[1][c][2];
+            uv[c] = faceUV(1, CORNER[1][c][0], ch[c], CORNER[1][c][2]);
+        }
+        clear.quad(p, uv, 9, wTile, KIND_FACE, tint(wWord, 1, x, z, grass, foliage, waterEntry), 0f, 1f, 0f);
     }
 
     /** Inverse of the 3 x 3 matrix with rows m0, m1, m2 (xyz), row-major. */

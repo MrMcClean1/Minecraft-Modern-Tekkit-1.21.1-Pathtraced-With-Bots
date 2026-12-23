@@ -255,8 +255,54 @@ public final class ModernTekkitBots {
             case "restock_container" -> sp.displayClientMessage(Component.literal(ChestOrganizer.restockFromContainer(sp)), true);
             case "deposit_all" -> sp.displayClientMessage(Component.literal(ChestOrganizer.depositAll(sp)), true);
             case "organize_chests" -> sp.sendSystemMessage(Component.literal("[Organizer] " + ChestOrganizer.organizeNearbyChests(sp.serverLevel(), sp.blockPosition(), 8)));
+            case "clear_death_marks" -> {
+                int removed = clearServerJourneyMapDeathWaypoints(sp);
+                if (removed > 0) {
+                    sp.sendSystemMessage(Component.literal("[ModernTekkit] Purged " + removed + " server JourneyMap death marker(s) for " + sp.getName().getString() + "."));
+                }
+            }
             default -> {}
         }
+    }
+
+    /**
+     * Server-side JourneyMap 6.0 death-waypoint cleanup fallback (soft reflection, zero hard dependency).
+     * Removes stuck death markers stored in `world/data/journeymap/player_waypoints.dat` for the calling player.
+     */
+    @SuppressWarnings("unchecked")
+    private static int clearServerJourneyMapDeathWaypoints(ServerPlayer sp) {
+        int removed = 0;
+        try {
+            Class<?> pwdCls = Class.forName("journeymap.common.nbt.PlayerWaypointData");
+            Object pwd = pwdCls.getMethod("getPlayerWaypointData").invoke(null);
+            if (pwd == null) return 0;
+            var field = pwdCls.getDeclaredField("waypointsByPlayer");
+            field.setAccessible(true);
+            Object mapObj = field.get(pwd);
+            if (mapObj instanceof java.util.Map<?, ?> byPlayer) {
+                Object innerObj = byPlayer.get(sp.getUUID().toString());
+                if (innerObj instanceof java.util.Map<?, ?> wpMap) {
+                    java.util.List<Object> keysToRemove = new java.util.ArrayList<>();
+                    for (var e : wpMap.entrySet()) {
+                        Object wp = e.getValue();
+                        if (wp == null) continue;
+                        String name = String.valueOf(wp.getClass().getMethod("getName").invoke(wp)).toLowerCase(java.util.Locale.ROOT);
+                        String grp = String.valueOf(wp.getClass().getMethod("getGroupId").invoke(wp)).toLowerCase(java.util.Locale.ROOT);
+                        if (name.startsWith("death") || grp.contains("death")) {
+                            keysToRemove.add(e.getKey());
+                        }
+                    }
+                    for (Object k : keysToRemove) {
+                        wpMap.remove(k);
+                        removed++;
+                    }
+                    if (removed > 0) {
+                        pwdCls.getMethod("setDirty").invoke(pwd);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return removed;
     }
 
     private void onServerStarted(ServerStartedEvent event) {
@@ -604,6 +650,16 @@ public final class ModernTekkitBots {
         d.register(Commands.literal("goals").executes(ctx -> {
             ServerPlayer p = ctx.getSource().getPlayerOrException();
             ctx.getSource().sendSuccess(() -> Component.literal(PackGoals.summary(p)), false);
+            return 1;
+        }));
+
+        // /clearmarks (removes stuck server-side JourneyMap 6.0 death waypoints for the player)
+        d.register(Commands.literal("clearmarks").executes(ctx -> {
+            ServerPlayer p = ctx.getSource().getPlayerOrException();
+            int n = clearServerJourneyMapDeathWaypoints(p);
+            ctx.getSource().sendSuccess(() -> Component.literal(
+                    n > 0 ? "[ModernTekkit] Purged " + n + " server JourneyMap death marker(s)! (Rejoin or press Clear Death Marks in ; menu to refresh client map.)"
+                          : "[ModernTekkit] No server JourneyMap death markers found for you."), false);
             return 1;
         }));
 

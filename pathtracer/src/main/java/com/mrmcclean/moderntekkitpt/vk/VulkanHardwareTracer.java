@@ -217,7 +217,7 @@ public final class VulkanHardwareTracer {
             int mcDepthTex = mc.getMainRenderTarget().getDepthTextureId();
             float effectiveRange = s.traceDistance > 0 ? Math.min(rtRadiusBlocks, s.traceDistance) : rtRadiusBlocks;
             float rtFadeEnd = Math.max(48.0f, effectiveRange - 6.0f);
-            float rtFadeStart = Math.max(24.0f, rtFadeEnd - 22.0f);
+            float rtFadeStart = Math.max(24.0f, rtFadeEnd - 36.0f);
             composite.render(
                     vk.glTextures(), rtW, rtH, fbW, fbH, curFrame & 1,
                     paramsI[4] + paramsF[0], paramsI[5] + paramsF[1], paramsI[6] + paramsF[2],

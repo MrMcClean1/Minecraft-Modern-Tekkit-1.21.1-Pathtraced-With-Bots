@@ -759,9 +759,9 @@ void main() {
         float skyVis = open < 0.5 ? 0.03 : mix(0.15, 1.0, open * open / 9.0);
         vec3 sunW = iWSun >= 0 && (fxHits & (1u << uint(iWSun))) == 0u ? sunLight() * dot(sn, uSunDir) : vec3(0.0);
         vec3 torch = iWTorch >= 0 && (fxHits & (1u << uint(iWTorch))) == 0u ? wTorch : vec3(0.0);
-        vec3 wCol = fxOn(FX_CINEMATIC) ? mix(h.waterColor, vec3(0.04, 0.14, 0.17), 0.58) : h.waterColor;
+        vec3 wCol = fxOn(FX_CINEMATIC) ? mix(h.waterColor, vec3(0.03, 0.12, 0.22), 0.55) : h.waterColor;
         vec3 surf = wCol * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * faceShade * skyVis
-                                    + sunW + torch) * (fxOn(FX_CINEMATIC) ? 0.34 : 0.26);
+                                    + sunW + torch) * (fxOn(FX_CINEMATIC) ? 0.36 : 0.26);
         // (Beta's water texture is nearly pure blue; any brighter and the blue channel
         //  overflows, the tone mapper blends it toward white, and it turns lilac.)
         albedo *= 1.0 - a;
@@ -770,10 +770,12 @@ void main() {
         // M9: the water (or ice) surface reflects, a lot at a glancing angle, little straight down (traced above)
         if (rW >= 0) {
             // the light on the water sets how well it mirrors: bright (open sky, sun, a torch beside it) it is a clear
-            // mirror, in a dark cave it is a dull black pool; lava is opaque and glows, so it never mirrors
+            // mirror, in a dark cave it is a dull black pool; rain-pocked water scatters grazing sky glare so oceans
+            // stay rich blue-teal instead of turning milky white against Distant Horizons LOD water!
             float wLit = clamp(max(skyVis * (0.25 + 0.75 * uDaylight), dot(sunW, vec3(0.3, 0.6, 0.1)) + 2.0 * dot(torch, vec3(0.3, 0.6, 0.1))), 0.0, 1.0);
-            float f0 = fxOn(FX_CINEMATIC) ? 0.035 : 0.02;
-            float F = fresnel(f0, dot(-d, wn)) * mix(0.3, 1.0, sqrt(wLit));
+            float f0 = fxOn(FX_CINEMATIC) ? 0.03 : 0.02;
+            float rainDamp = mix(1.0, 0.48, uRain);
+            float F = min(fresnel(f0, dot(-d, wn)) * mix(0.3, 1.0, sqrt(wLit)) * rainDamp, mix(0.72, 0.42, uRain));
             vec3 R = RW;
             if (fxOn(FX_CINEMATIC) && dot(sunW, vec3(1.0)) > 0.02) {
                 vec3 hv = normalize(uSunDir - d);

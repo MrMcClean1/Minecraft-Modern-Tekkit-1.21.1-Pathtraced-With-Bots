@@ -67,27 +67,96 @@ public final class JourneyMapBotPlugin implements IClientPlugin {
         LOG.info("Registered JourneyMap v2 plugin for AI companion bot markers & minimap options.");
     }
 
-    /** Removes all JourneyMap death markers (both local and server-managed) in one click. */
+    /**
+     * Removes all JourneyMap 6.0 death markers across BOTH client-local and server-managed scopes
+     * (including multiplayer `player_waypoints.dat` death points that JourneyMap hides from IClientAPI.removeWaypoint).
+     */
     public static int clearAllDeathMarkers() {
-        IClientAPI jm = activeApi;
-        if (jm == null) return 0;
         int removed = 0;
+
+        // 1. Official JourneyMap 6.0 WaypointBackend path (handles multiplayer server-synced & local death waypoints!)
         try {
-            List<? extends Waypoint> all = jm.getAllWaypoints();
-            if (all != null) {
-                for (Waypoint wp : new ArrayList<>(all)) {
-                    if (wp == null) continue;
-                    String name = wp.getName() != null ? wp.getName().toLowerCase(Locale.ROOT) : "";
-                    String grp = wp.getGroupId() != null ? wp.getGroupId().toLowerCase(Locale.ROOT) : "";
-                    if (name.startsWith("death") || grp.contains("death")) {
-                        String mid = (wp.getModId() != null && !wp.getModId().isEmpty()) ? wp.getModId() : "journeymap";
-                        jm.removeWaypoint(mid, wp);
-                        removed++;
+            Class<?> handlerCls = Class.forName("journeymap.client.waypoint.WaypointHandler");
+            Object handler = handlerCls.getMethod("getInstance").invoke(null);
+            if (handler != null) {
+                Object backend = handlerCls.getMethod("getBackend").invoke(handler);
+                if (backend != null) {
+                    Class<?> backendCls = backend.getClass();
+                    java.util.LinkedHashSet<Object> scopes = new java.util.LinkedHashSet<>();
+                    try {
+                        Object defScope = backendCls.getMethod("getDefaultScope").invoke(backend);
+                        if (defScope != null) scopes.add(defScope);
+                    } catch (Throwable ignored) {}
+                    try {
+                        Object avail = backendCls.getMethod("getAvailableScopes").invoke(backend);
+                        if (avail instanceof Iterable<?> it) {
+                            for (Object desc : it) {
+                                if (desc == null) continue;
+                                Object sc = desc.getClass().getMethod("scope").invoke(desc);
+                                if (sc != null) scopes.add(sc);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+
+                    Class<?> scopeCls = Class.forName("journeymap.common.waypoint.WaypointScope");
+                    var loadScopeM = backendCls.getMethod("loadScope", scopeCls);
+                    var deleteWpM = backendCls.getMethod("deleteWaypoint", scopeCls, String.class);
+
+                    for (Object sc : scopes) {
+                        Object snap = loadScopeM.invoke(backend, sc);
+                        if (snap == null) continue;
+                        Object wpsObj = snap.getClass().getMethod("waypoints").invoke(snap);
+                        if (wpsObj instanceof java.util.Map<?, ?> wpMap) {
+                            List<String> toDelete = new ArrayList<>();
+                            for (var entry : wpMap.entrySet()) {
+                                Object wp = entry.getValue();
+                                if (wp == null) continue;
+                                String name = String.valueOf(wp.getClass().getMethod("getName").invoke(wp)).toLowerCase(Locale.ROOT);
+                                String grp = String.valueOf(wp.getClass().getMethod("getGroupId").invoke(wp)).toLowerCase(Locale.ROOT);
+                                String origin = "";
+                                try {
+                                    Object origObj = wp.getClass().getMethod("getOrigin").invoke(wp);
+                                    if (origObj != null) origin = origObj.toString().toLowerCase(Locale.ROOT);
+                                } catch (Throwable ignored) {}
+                                if (name.startsWith("death") || grp.contains("death") || origin.contains("death")) {
+                                    String guid = String.valueOf(entry.getKey());
+                                    if (guid != null && !guid.isEmpty()) toDelete.add(guid);
+                                }
+                            }
+                            for (String guid : toDelete) {
+                                deleteWpM.invoke(backend, sc, guid);
+                                removed++;
+                            }
+                        }
                     }
                 }
             }
         } catch (Throwable t) {
-            LOG.warn("Could not clear JourneyMap death waypoints: {}", t.toString());
+            LOG.debug("JourneyMap WaypointBackend death clear skipped: {}", t.toString());
+        }
+
+        // 2. Also clear via public IClientAPI v2 for any mod-created death markers
+        IClientAPI jm = activeApi;
+        if (jm != null) {
+            try {
+                List<? extends Waypoint> all = jm.getAllWaypoints();
+                if (all != null) {
+                    for (Waypoint wp : new ArrayList<>(all)) {
+                        if (wp == null) continue;
+                        String name = wp.getName() != null ? wp.getName().toLowerCase(Locale.ROOT) : "";
+                        String grp = wp.getGroupId() != null ? wp.getGroupId().toLowerCase(Locale.ROOT) : "";
+                        if (name.startsWith("death") || grp.contains("death")) {
+                            String mid = (wp.getModId() != null && !wp.getModId().isEmpty()) ? wp.getModId() : "journeymap";
+                            try {
+                                jm.removeWaypoint(mid, wp);
+                                removed++;
+                            } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                LOG.debug("JourneyMap IClientAPI death clear skipped: {}", t.toString());
+            }
         }
         return removed;
     }

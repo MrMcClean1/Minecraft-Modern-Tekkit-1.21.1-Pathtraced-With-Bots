@@ -149,11 +149,12 @@ public final class PackOptionsScreen extends Screen {
                 .bounds(left + w3 + 4, y, w3, 20).build());
         addAction(Button.builder(Component.literal("Clear Death Marks"), b -> {
             int n = clearDeathMarkersSafe();
+            send("clear_death_marks", "");
             Minecraft mc = Minecraft.getInstance();
             if (mc.player != null) {
                 mc.player.displayClientMessage(Component.literal(
                         n > 0 ? "[ModernTekkit] Removed " + n + " JourneyMap death marker(s)!"
-                              : "[ModernTekkit] No JourneyMap death markers found to remove."), false);
+                              : "[ModernTekkit] Requested server & client JourneyMap death marker cleanup."), false);
             }
             onClose();
         }).bounds(left + 2 * (w3 + 4), y, w3, 20).build());
