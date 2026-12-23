@@ -8,6 +8,8 @@ import com.mrmcclean.moderntekkitbots.ffi.RustCore;
 import com.mrmcclean.moderntekkitbots.machine.MachineDoctor;
 import com.mrmcclean.moderntekkitbots.net.BotPositionsPayload;
 import com.mrmcclean.moderntekkitbots.think.OllamaAgent;
+import com.mrmcclean.moderntekkitbots.think.PureAiController;
+import com.mrmcclean.moderntekkitbots.think.ReplayRecorder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -59,6 +61,8 @@ public final class CompanionManager {
         public long nextPlanTick = 0;
         public String lastQuietLog = "";
         public long lastQuietTick = -10000;
+        public final PureAiController.PureAiState pureAi = new PureAiController.PureAiState();
+        public ReplayRecorder.StateSnapshot lastPlannerSnapshot = null;
 
         BotState(String name, FakePlayer player) {
             this.name = name;
@@ -66,9 +70,16 @@ public final class CompanionManager {
         }
     }
 
+    private static final class HumanDemoTracker {
+        ReplayRecorder.StateSnapshot lastSnapshot;
+        String lastObs = "";
+    }
+
     private final Map<String, BotState> bots = new ConcurrentHashMap<>();
+    private final Map<UUID, HumanDemoTracker> humanDemoTrackers = new ConcurrentHashMap<>();
     private final Map<Long, Long> sectionUploadTick = new HashMap<>(512);
     private final BotRoster roster;
+    private final ReplayRecorder replayRecorder;
     private long navHandle = 0;
     private long plannerHandle = 0;
     private long memHandle = 0;
@@ -78,14 +89,64 @@ public final class CompanionManager {
     private volatile boolean silentUnlessSpokenTo = true;
     private volatile boolean showBotsInTabList = true;
     private volatile boolean showBotsOnMinimap = true;
+    private volatile boolean pureAiMode = false;
+    private volatile boolean overnightTrainingEnabled = false;
 
-    public CompanionManager(Path configDir) {
+    public CompanionManager(Path configDir, Path gameDir) {
         this.roster = new BotRoster(configDir);
+        this.replayRecorder = new ReplayRecorder(gameDir);
     }
 
     public boolean isSilentUnlessSpokenTo() { return silentUnlessSpokenTo; }
     public boolean isShowBotsInTabList() { return showBotsInTabList; }
     public boolean isShowBotsOnMinimap() { return showBotsOnMinimap; }
+    public boolean isPureAiMode() { return pureAiMode; }
+    public boolean isAutoLearnEnabled() { return replayRecorder.isEnabled(); }
+    public boolean isOvernightTrainingEnabled() { return overnightTrainingEnabled; }
+
+    public void setPureAiMode(MinecraftServer server, boolean enabled) {
+        this.pureAiMode = enabled;
+        for (BotState b : bots.values()) {
+            if (enabled) {
+                b.currentPath.clear();
+                b.pathIndex = 0;
+                if (b.pureAi.anchorOrigin == null) {
+                    b.pureAi.anchorOrigin = b.player.blockPosition();
+                }
+            } else {
+                b.pureAi.activeAction = null;
+                b.pureAi.ticksRemaining = 0;
+            }
+        }
+        syncPositionsToAll(server);
+    }
+
+    public void setAutoLearnEnabled(MinecraftServer server, boolean enabled) {
+        replayRecorder.setEnabled(enabled);
+        syncPositionsToAll(server);
+    }
+
+    public void setOvernightTrainingEnabled(MinecraftServer server, boolean enabled) {
+        this.overnightTrainingEnabled = enabled;
+        if (enabled) {
+            for (BotState b : bots.values()) {
+                if (b.pureAi.anchorOrigin == null) {
+                    b.pureAi.anchorOrigin = b.player.blockPosition();
+                }
+            }
+        }
+        syncPositionsToAll(server);
+    }
+
+    public Path triggerSleepCycle(String reason) {
+        return replayRecorder.writeSleepTrigger(reason);
+    }
+
+    public String learningStatusSummary() {
+        return "PureAI=" + (pureAiMode ? "ON" : "OFF")
+                + " | OvernightServerTrain=" + (overnightTrainingEnabled ? "ON" : "OFF")
+                + " | " + replayRecorder.statusSummary();
+    }
 
     public void setSilentUnlessSpokenTo(MinecraftServer server, boolean silent) {
         this.silentUnlessSpokenTo = silent;
@@ -107,6 +168,9 @@ public final class CompanionManager {
         this.silentUnlessSpokenTo = BotConfig.BOT_SILENT_UNLESS_SPOKEN_TO.get();
         this.showBotsInTabList = BotConfig.SHOW_BOTS_IN_TAB_LIST.get();
         this.showBotsOnMinimap = BotConfig.SHOW_BOTS_ON_MINIMAP.get();
+        this.pureAiMode = BotConfig.PURE_AI_MODE_DEFAULT.get();
+        this.overnightTrainingEnabled = BotConfig.OVERNIGHT_TRAINING_ENABLED.get();
+        this.replayRecorder.start();
         if (BotConfig.USE_RUST_FFM.get() && RustCore.isAvailable()) {
             navHandle = RustCore.navCreate();
             plannerHandle = RustCore.plannerCreate();
@@ -120,7 +184,9 @@ public final class CompanionManager {
 
     public void onServerStopping() {
         persistActiveBotPositions();
+        replayRecorder.shutdown();
         bots.clear();
+        humanDemoTrackers.clear();
         sectionUploadTick.clear();
         persistentSpawned = false;
         RustCore.navDestroy(navHandle);
@@ -171,6 +237,7 @@ public final class CompanionManager {
         FakePlayer fp = FakePlayerFactory.get(level, new GameProfile(uuid, name));
         fp.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0f, 0f);
         BotState state = new BotState(name, fp);
+        state.pureAi.anchorOrigin = pos.immutable();
         bots.put(name.toLowerCase(Locale.ROOT), state);
 
         if (roster.get(name).isEmpty()) {
@@ -246,7 +313,10 @@ public final class CompanionManager {
             String dim = b.player.serverLevel().dimension().location().toString();
             list.add(new BotPositionsPayload.BotMarker(b.name, dim, bp.getX(), bp.getY(), bp.getZ(), b.activeGoal));
         }
-        return new BotPositionsPayload(silentUnlessSpokenTo, showBotsInTabList, showBotsOnMinimap, list);
+        int flags = (pureAiMode ? BotPositionsPayload.FLAG_PURE_AI : 0)
+                | (replayRecorder.isEnabled() ? BotPositionsPayload.FLAG_AUTO_LEARN : 0)
+                | (overnightTrainingEnabled ? BotPositionsPayload.FLAG_OVERNIGHT : 0);
+        return new BotPositionsPayload(silentUnlessSpokenTo, showBotsInTabList, showBotsOnMinimap, flags, list);
     }
 
     public void syncPositionsToAll(MinecraftServer server) {
@@ -275,19 +345,125 @@ public final class CompanionManager {
         if (hasRealPlayers && serverTick % 40 == 0 && !bots.isEmpty()) {
             syncPositionsToAll(server);
         }
+        if (hasRealPlayers && serverTick % 20 == 0 && replayRecorder.isEnabled() && BotConfig.RECORD_PLAYER_DEMOS.get()) {
+            tickHumanDemoRecording(server);
+        }
+
+        boolean overnightActive = !hasRealPlayers && overnightTrainingEnabled;
+        int overnightCap = BotConfig.OVERNIGHT_MAX_ACTIVE_BOTS.get();
+        int overnightTicked = 0;
+
         for (BotState bot : bots.values()) {
-            // Advance along active Rust 3D A* path every 4 ticks
+            // Skip autonomous LLM/scouting ticks when server has 0 real human players online
+            // UNLESS explicit Overnight Server Training is turned ON!
+            if (!hasRealPlayers && !overnightActive) continue;
+
+            if (overnightActive) {
+                if (overnightTicked++ >= overnightCap) continue;
+                tickPureAiBot(server, bot, true);
+                continue;
+            }
+
+            if (pureAiMode) {
+                tickPureAiBot(server, bot, false);
+                continue;
+            }
+
+            // Standard Hybrid Mode: advance along active Rust 3D A* path every 4 ticks
             if (serverTick % 4 == 0 && bot.pathIndex < bot.currentPath.size()) {
                 BlockPos next = bot.currentPath.get(bot.pathIndex++);
                 bot.player.moveTo(next.getX() + 0.5, next.getY(), next.getZ() + 0.5, bot.player.getYRot(), 0f);
             }
-            // Skip autonomous LLM/scouting ticks when server has 0 real human players online (eliminates idle CPU/chunk hitches!)
-            if (!hasRealPlayers) continue;
             long gapTicks = 20L * BotConfig.PLAN_INTERVAL_SECONDS.get();
             if (serverTick >= bot.nextPlanTick) {
                 bot.nextPlanTick = serverTick + gapTicks;
                 runAutonomousPlan(server, bot, null);
             }
+        }
+    }
+
+    private void tickPureAiBot(MinecraftServer server, BotState bot, boolean overnight) {
+        PureAiController.PureAiState ps = bot.pureAi;
+        ServerLevel level = bot.player.serverLevel();
+        if (ps.anchorOrigin == null) {
+            ps.anchorOrigin = bot.player.blockPosition();
+        }
+        // Only tick if the bot's own chunk is loaded (NEVER triggers sync chunk generation!)
+        if (!level.isLoaded(bot.player.blockPosition())) return;
+
+        // 1. Execute active raw motor action chunk tick-by-tick (zero A* / scripted pathing)
+        if (ps.activeAction != null && ps.ticksRemaining > 0) {
+            PureAiController.tickRawMotor(level, bot.player, ps, overnight);
+            if (ps.ticksRemaining <= 0) {
+                // Action chunk completed -> score verifiable Minecraft reward and stream to ReplayRecorder
+                ReplayRecorder.StateSnapshot afterSnap = ReplayRecorder.StateSnapshot.capture(bot.player, serverTick);
+                ReplayRecorder.RewardBreakdown reward = ReplayRecorder.computeVerifiableReward(
+                        ps.startSnapshot, afterSnap, ps.chunkAttemptedAction, ps.chunkActionSucceeded);
+                ps.lastReward = reward.total();
+                ps.lastOutcome = reward.outcome();
+                String nextObs = PureAiController.buildObservation(level, bot.player, bot.activeGoal, ps.lastReward, ps.lastOutcome);
+                replayRecorder.recordPureAiStep(
+                        bot.name,
+                        ps.lastModelUsed,
+                        bot.activeGoal,
+                        ps.startObs,
+                        ps.activeAction.toCompactJson(),
+                        nextObs,
+                        reward,
+                        overnight
+                );
+                ps.activeAction = null;
+            }
+            return;
+        }
+
+        // 2. Request next raw motor chunk asynchronously from Ollama when interval elapsed
+        int interval = overnight
+                ? BotConfig.OVERNIGHT_STEP_INTERVAL_TICKS.get()
+                : BotConfig.PURE_AI_DECISION_INTERVAL_TICKS.get();
+        if (ps.requestInFlight || serverTick < ps.nextDecisionTick) return;
+
+        ps.requestInFlight = true;
+        ps.nextDecisionTick = serverTick + interval;
+        String obs = PureAiController.buildObservation(level, bot.player, bot.activeGoal, ps.lastReward, ps.lastOutcome);
+        ReplayRecorder.StateSnapshot startSnap = ReplayRecorder.StateSnapshot.capture(bot.player, serverTick);
+
+        PureAiController.requestMotorActionAsync(bot.name, obs, ps).thenAccept(action -> {
+            server.execute(() -> {
+                ps.requestInFlight = false;
+                if (action == null) return;
+                ps.activeAction = action;
+                ps.totalChunkTicks = Math.max(4, Math.min(20, action.durationTicks()));
+                ps.ticksRemaining = ps.totalChunkTicks;
+                ps.chunkActionSucceeded = false;
+                ps.chunkAttemptedAction = false;
+                ps.startObs = obs;
+                ps.startSnapshot = startSnap;
+                bot.activeGoal = overnight ? "overnight_pure_ai" : "pure_ai_motor";
+                if (!overnight && !silentUnlessSpokenTo && action.say() != null && !action.say().isBlank()) {
+                    sayQuietOrBroadcast(server, bot, action.say(), true);
+                }
+            });
+        });
+    }
+
+    private void tickHumanDemoRecording(MinecraftServer server) {
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p instanceof FakePlayer) continue;
+            ServerLevel level = p.serverLevel();
+            if (!level.isLoaded(p.blockPosition())) continue;
+            HumanDemoTracker tr = humanDemoTrackers.computeIfAbsent(p.getUUID(), k -> new HumanDemoTracker());
+            ReplayRecorder.StateSnapshot nowSnap = ReplayRecorder.StateSnapshot.capture(p, serverTick);
+            String nowObs = PureAiController.buildObservation(level, p, "human_play", 0.0, "neutral");
+            if (tr.lastSnapshot != null && tr.lastSnapshot.dimension().equals(nowSnap.dimension())) {
+                ReplayRecorder.RewardBreakdown reward = ReplayRecorder.computeVerifiableReward(
+                        tr.lastSnapshot, nowSnap, false, false);
+                String motorJson = PureAiController.inferHumanMotorJson(
+                        tr.lastSnapshot, nowSnap, p.getYRot(), p.getXRot(), p.getInventory().selected, 20);
+                replayRecorder.recordPlayerDemo(tr.lastObs, motorJson, nowObs, reward);
+            }
+            tr.lastSnapshot = nowSnap;
+            tr.lastObs = nowObs;
         }
     }
 
@@ -319,7 +495,22 @@ public final class CompanionManager {
                 + ", Inventory=" + summarizeInventory(bot.player);
 
         OllamaAgent.planAsync(bot.name, stateCtx, memories, userMessage).thenAccept(action -> {
-            server.execute(() -> executeAction(server, bot, action, spokenTo));
+            server.execute(() -> {
+                ReplayRecorder.StateSnapshot nowSnap = ReplayRecorder.StateSnapshot.capture(bot.player, serverTick);
+                if (bot.lastPlannerSnapshot != null && replayRecorder.isEnabled()) {
+                    ReplayRecorder.RewardBreakdown rb = ReplayRecorder.computeVerifiableReward(
+                            bot.lastPlannerSnapshot, nowSnap, true, !"idle".equals(action.tool()));
+                    JsonObject actJson = new JsonObject();
+                    actJson.addProperty("tool", action.tool());
+                    actJson.addProperty("target", action.target());
+                    actJson.addProperty("count", action.count());
+                    actJson.addProperty("reasoning", action.reasoning());
+                    actJson.addProperty("say", action.say());
+                    replayRecorder.recordPlannerStep(bot.name, BotConfig.OLLAMA_MODEL.get(), stateCtx, actJson.toString(), rb);
+                }
+                bot.lastPlannerSnapshot = nowSnap;
+                executeAction(server, bot, action, spokenTo);
+            });
         });
     }
 
@@ -562,7 +753,8 @@ public final class CompanionManager {
                 + ", RecipesInRustDAG=" + loadedRecipes
                 + ", ActiveBots=" + bots.size()
                 + ", Roster=" + roster.all().size()
-                + ", Ollama=" + BotConfig.OLLAMA_MODEL.get();
+                + ", Ollama=" + BotConfig.OLLAMA_MODEL.get()
+                + ", " + learningStatusSummary();
     }
 
     /**

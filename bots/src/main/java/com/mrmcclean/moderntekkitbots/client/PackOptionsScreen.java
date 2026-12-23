@@ -18,6 +18,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 public final class PackOptionsScreen extends Screen {
     private final Screen parent;
     private Button btnNoHunger, btnNoSprint, btnCombat, btnBotSilent, btnBotTab, btnBotMap;
+    private Button btnPureAi, btnAutoLearn, btnOvernight;
     private boolean inWorld;
 
     public PackOptionsScreen(Screen parent) {
@@ -29,7 +30,7 @@ public final class PackOptionsScreen extends Screen {
     protected void init() {
         this.inWorld = this.minecraft != null && this.minecraft.getConnection() != null;
         int cx = this.width / 2;
-        int y = 34;
+        int y = 32;
         int w2 = 152;
         int w4 = 74;
         int gap = 6;
@@ -107,7 +108,27 @@ public final class PackOptionsScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("Digital Guide"),
                 b -> Minecraft.getInstance().setScreen(new DigitalGuideScreen(this)))
                 .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 24;
+        y += 22;
+
+        // Row 5b: Pure-AI Motor Mode, Verified Auto-Learn, Overnight Server Training (toggleable!), & Sleep Trigger
+        btnPureAi = addAction(Button.builder(labelPureAi(), b -> {
+            send("toggle_pure_ai", "");
+            BotPositionsPayload.clientPureAi = !BotPositionsPayload.clientPureAi;
+            b.setMessage(labelPureAi());
+        }).bounds(left, y, w4, 20).build());
+        btnAutoLearn = addAction(Button.builder(labelAutoLearn(), b -> {
+            send("toggle_auto_learn", "");
+            BotPositionsPayload.clientAutoLearn = !BotPositionsPayload.clientAutoLearn;
+            b.setMessage(labelAutoLearn());
+        }).bounds(left + (w4 + 4), y, w4, 20).build());
+        btnOvernight = addAction(Button.builder(labelOvernight(), b -> {
+            send("toggle_overnight_train", "");
+            BotPositionsPayload.clientOvernight = !BotPositionsPayload.clientOvernight;
+            b.setMessage(labelOvernight());
+        }).bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Sleep Train"), b -> { send("trigger_sleep_train", ""); onClose(); })
+                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
+        y += 22;
 
         // Row 6: Essentials
         addAction(Button.builder(Component.literal("Set Home"), b -> { send("sethome", ""); onClose(); })
@@ -165,6 +186,21 @@ public final class PackOptionsScreen extends Screen {
         if (btnBotSilent != null) btnBotSilent.setMessage(labelBotSilent());
         if (btnBotTab != null) btnBotTab.setMessage(labelBotTab());
         if (btnBotMap != null) btnBotMap.setMessage(labelBotMap());
+        if (btnPureAi != null) btnPureAi.setMessage(labelPureAi());
+        if (btnAutoLearn != null) btnAutoLearn.setMessage(labelAutoLearn());
+        if (btnOvernight != null) btnOvernight.setMessage(labelOvernight());
+    }
+
+    private static Component labelPureAi() {
+        return Component.literal("PureAI: " + (BotPositionsPayload.clientPureAi ? "ON" : "OFF"));
+    }
+
+    private static Component labelAutoLearn() {
+        return Component.literal("Learn: " + (BotPositionsPayload.clientAutoLearn ? "ON" : "OFF"));
+    }
+
+    private static Component labelOvernight() {
+        return Component.literal("Night: " + (BotPositionsPayload.clientOvernight ? "ON" : "OFF"));
     }
 
     private static Component labelBotSilent() {

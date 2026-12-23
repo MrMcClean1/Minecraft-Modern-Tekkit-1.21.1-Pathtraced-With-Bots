@@ -18,8 +18,13 @@ public record BotPositionsPayload(
         boolean silentUnlessSpokenTo,
         boolean showInTabList,
         boolean showOnMinimap,
+        int learningFlags,
         List<BotMarker> bots
 ) implements CustomPacketPayload {
+
+    public static final int FLAG_PURE_AI = 1;
+    public static final int FLAG_AUTO_LEARN = 2;
+    public static final int FLAG_OVERNIGHT = 4;
 
     public record BotMarker(String name, String dimension, int x, int y, int z, String goal) {
         public static final StreamCodec<ByteBuf, BotMarker> CODEC = StreamCodec.composite(
@@ -40,6 +45,7 @@ public record BotPositionsPayload(
             ByteBufCodecs.BOOL, BotPositionsPayload::silentUnlessSpokenTo,
             ByteBufCodecs.BOOL, BotPositionsPayload::showInTabList,
             ByteBufCodecs.BOOL, BotPositionsPayload::showOnMinimap,
+            ByteBufCodecs.VAR_INT, BotPositionsPayload::learningFlags,
             BotMarker.CODEC.apply(ByteBufCodecs.list(32)), BotPositionsPayload::bots,
             BotPositionsPayload::new
     );
@@ -48,6 +54,9 @@ public record BotPositionsPayload(
     public static volatile boolean clientSilent = true;
     public static volatile boolean clientShowInTab = true;
     public static volatile boolean clientShowOnMinimap = true;
+    public static volatile boolean clientPureAi = false;
+    public static volatile boolean clientAutoLearn = true;
+    public static volatile boolean clientOvernight = false;
     public static volatile List<BotMarker> clientBots = new ArrayList<>();
     private static volatile Runnable onClientUpdate = null;
 
@@ -59,6 +68,10 @@ public record BotPositionsPayload(
         clientSilent = p.silentUnlessSpokenTo();
         clientShowInTab = p.showInTabList();
         clientShowOnMinimap = p.showOnMinimap();
+        int f = p.learningFlags();
+        clientPureAi = (f & FLAG_PURE_AI) != 0;
+        clientAutoLearn = (f & FLAG_AUTO_LEARN) != 0;
+        clientOvernight = (f & FLAG_OVERNIGHT) != 0;
         clientBots = List.copyOf(p.bots());
         Runnable hook = onClientUpdate;
         if (hook != null) {

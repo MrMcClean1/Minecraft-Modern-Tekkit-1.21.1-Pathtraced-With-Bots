@@ -39,3 +39,8 @@ config/ftbquests/quests/lang/**/*.snbt_merged
 !install.bat
 
 **/logs/
+
+# Local machine-specific overnight training config (contains host SMB/replay paths)
+tools/model-training/sleep_config.local.json
+moderntekkit-replay/
+

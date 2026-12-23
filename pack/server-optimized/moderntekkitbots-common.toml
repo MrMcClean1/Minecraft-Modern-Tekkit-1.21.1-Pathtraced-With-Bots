@@ -44,6 +44,28 @@
 	# Range: 20 ~ 72000
 	quietLogCooldownTicks = 1200
 
+[pure_ai_learning]
+	#Drive companion bots purely from raw AI motor outputs (WASD, look, jump, attack, use) instead of scripted Rust A* navigation.
+	pureAiModeDefault = false
+	#Fast lightweight model used for Pure-AI raw motor control (e.g. atm10-pureai:0.8b or minecraft-qwen:0.8b; falls back to ollama.model).
+	pureAiModel = "minecraft-qwen:0.8b"
+	#Minimum server ticks between Pure-AI motor decisions when players are online (10 = 2 Hz).
+	pureAiDecisionIntervalTicks = 10
+	#Automatically record verified-reward (state, action, reward, next_state) episodes to JSONL for sleep-cycle recursive training.
+	replayRecordingEnabled = true
+	#Also record anonymized human player gameplay transitions as imitation-learning demonstrations.
+	recordPlayerDemos = true
+	#Directory for JSONL verified replay episodes (relative to game/server root or absolute path).
+	replayOutputDir = "moderntekkit-replay"
+	#Allow persistent bots to keep running Pure-AI training loops and recording episodes when 0 human players are online (default false; toggle anytime with /bot overnight).
+	overnightTrainingEnabled = false
+	#Maximum number of bots active simultaneously during overnight 0-player server training (keeps 4-core server CPUs smooth).
+	overnightMaxActiveBots = 2
+	#Ticks between Pure-AI motor chunks during overnight 0-player training (20 = 1 Hz).
+	overnightStepIntervalTicks = 20
+	#Radius in blocks around each bot's spawn anchor during overnight training so bots never wander into unloaded chunks.
+	overnightArenaRadius = 40
+
 [voice]
 	#Bridge Simple Voice Chat 48kHz audio through Rust VAD/resampler into local Whisper.
 	voiceBridgeEnabled = true

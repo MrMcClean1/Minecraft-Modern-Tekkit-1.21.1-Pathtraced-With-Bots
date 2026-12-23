@@ -1,0 +1,23 @@
+{
+  "enabled": false,
+  "training_root": "G:/Archives/MinecraftBetaRaytracing/training",
+  "target": "0.8b",
+  "mode": "sft_dpo",
+  "anchor_ratio": 0.70,
+  "min_new_episodes": 24,
+  "max_replay_episodes_per_cycle": 2000,
+  "lora_rank": 16,
+  "learning_rate": 0.00015,
+  "sft_epochs": 1,
+  "dpo_epochs": 1,
+  "dpo_beta": 0.1,
+  "grpo_num_generations": 4,
+  "grpo_max_steps": 60,
+  "eval_min_pass_rate": 0.80,
+  "eval_allow_regression_margin": 0.0,
+  "quant_type": "Q4_K_M",
+  "ollama_model_08b": "atm10-pureai:0.8b",
+  "ollama_model_4b": "atm10-qwen:4b",
+  "replay_sources": [],
+  "notes": "Copy to sleep_config.local.json (gitignored) or use manage_overnight_training.ps1 -Enable / -Disable."
+}

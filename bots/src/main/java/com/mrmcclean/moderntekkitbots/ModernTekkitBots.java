@@ -62,7 +62,7 @@ public final class ModernTekkitBots {
     public ModernTekkitBots(IEventBus modBus, ModContainer container) {
         container.registerConfig(ModConfig.Type.COMMON, BotConfig.SPEC);
         RustCore.init(FMLPaths.GAMEDIR.get());
-        this.manager = new CompanionManager(FMLPaths.CONFIGDIR.get());
+        this.manager = new CompanionManager(FMLPaths.CONFIGDIR.get(), FMLPaths.GAMEDIR.get());
         PackGoals.init(FMLPaths.CONFIGDIR.get());
 
         modBus.addListener(this::onCommonSetup);
@@ -214,6 +214,31 @@ public final class ModernTekkitBots {
                 boolean next = !manager.isShowBotsOnMinimap();
                 manager.setShowBotsOnMinimap(server, next);
                 sp.sendSystemMessage(Component.literal("[Bots] Show on JourneyMap minimap: " + (next ? "ON" : "OFF")));
+            }
+            case "toggle_pure_ai" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to toggle Pure-AI mode.")); return; }
+                boolean next = !manager.isPureAiMode();
+                manager.setPureAiMode(server, next);
+                sp.sendSystemMessage(Component.literal("[PureAI] Raw motor AI mode: " + (next ? "ON (zero A* scripting)" : "OFF (hybrid Rust+LLM)")));
+            }
+            case "toggle_auto_learn" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to toggle Auto-Learn replay recording.")); return; }
+                boolean next = !manager.isAutoLearnEnabled();
+                manager.setAutoLearnEnabled(server, next);
+                sp.sendSystemMessage(Component.literal("[AutoLearn] Verified replay recording: " + (next ? "ON" : "OFF")));
+            }
+            case "toggle_overnight_train" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to toggle Overnight Server Training.")); return; }
+                boolean next = !manager.isOvernightTrainingEnabled();
+                manager.setOvernightTrainingEnabled(server, next);
+                sp.sendSystemMessage(Component.literal("[Overnight] 0-player server training: " + (next ? "ON (disable anytime via /bot overnight false)" : "OFF")));
+            }
+            case "trigger_sleep_train" -> {
+                if (!isOp) { sp.sendSystemMessage(Component.literal("Requires operator permission to trigger sleep training.")); return; }
+                var marker = manager.triggerSleepCycle("gui_button");
+                sp.sendSystemMessage(Component.literal(marker != null
+                        ? "[SleepTrain] Flushed replay episodes and wrote sleep trigger: " + marker.getFileName()
+                        : "[SleepTrain] Could not write sleep trigger file."));
             }
             case "goals" -> sp.sendSystemMessage(Component.literal(PackGoals.summary(sp)));
             case "museum_build" -> {
@@ -386,6 +411,57 @@ public final class ModernTekkitBots {
                             ctx.getSource().sendSuccess(() -> Component.literal("[Bots] Show on JourneyMap minimap: " + (v ? "ON" : "OFF")), true);
                             return 1;
                         })))
+                .then(Commands.literal("pureai")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal("[PureAI] " + manager.learningStatusSummary()), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("enabled", BoolArgumentType.bool())
+                                .requires(s -> s.hasPermission(2))
+                                .executes(ctx -> {
+                                    boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                                    manager.setPureAiMode(ctx.getSource().getServer(), v);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[PureAI] Raw motor AI mode: "
+                                            + (v ? "ON (raw WASD/look/jump/attack/use, zero A*)" : "OFF (hybrid Rust+LLM)")), true);
+                                    return 1;
+                                })))
+                .then(Commands.literal("autolearn")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal("[AutoLearn] " + manager.learningStatusSummary()), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("enabled", BoolArgumentType.bool())
+                                .requires(s -> s.hasPermission(2))
+                                .executes(ctx -> {
+                                    boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                                    manager.setAutoLearnEnabled(ctx.getSource().getServer(), v);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[AutoLearn] Verified replay recording: " + (v ? "ON" : "OFF")), true);
+                                    return 1;
+                                })))
+                .then(Commands.literal("overnight")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Overnight] overnightServerTrain="
+                                    + manager.isOvernightTrainingEnabled() + " | " + manager.learningStatusSummary()), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("enabled", BoolArgumentType.bool())
+                                .requires(s -> s.hasPermission(2))
+                                .executes(ctx -> {
+                                    boolean v = BoolArgumentType.getBool(ctx, "enabled");
+                                    manager.setOvernightTrainingEnabled(ctx.getSource().getServer(), v);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[Overnight] 0-player server Pure-AI training: "
+                                            + (v ? "ON (toggle off anytime with /bot overnight false)" : "OFF (zero-hitch idle restored)")), true);
+                                    return 1;
+                                })))
+                .then(Commands.literal("sleep")
+                        .requires(s -> s.hasPermission(2))
+                        .executes(ctx -> {
+                            var marker = manager.triggerSleepCycle("bot_sleep_command");
+                            ctx.getSource().sendSuccess(() -> Component.literal(marker != null
+                                    ? "[SleepTrain] Flushed episodes & wrote trigger (" + marker.getFileName() + "). " + manager.learningStatusSummary()
+                                    : "[SleepTrain] Failed to write sleep trigger."), true);
+                            return 1;
+                        }))
                 .then(Commands.literal("vulkan").executes(ctx -> {
                     ctx.getSource().sendSuccess(() -> Component.literal("[RustVulkanProbe] " + RustCore.probeVulkanJson()), false);
                     return 1;

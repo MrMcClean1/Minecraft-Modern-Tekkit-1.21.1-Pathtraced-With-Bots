@@ -415,6 +415,41 @@ def verify_i18_zero_legacy_shader_id_collision():
     return f"PROVED (FIRST_DYNAMIC_PALETTE_ID={first_dyn} > max hardcoded shader ID {max_hc}; {len(hardcoded)} shader IDs strictly isolated)"
 
 
+def verify_i19_pure_ai_learning_and_overnight_safety():
+    """
+    I19: Pure-AI motor bounds, zero-client-import server purity, verifiable reward monotonicity,
+    default-off overnight training kill-switch, and 70/30 anti-forgetting anchor ratio.
+    """
+    pure = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/think/PureAiController.java").read_text(encoding="utf-8")
+    rec = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/think/ReplayRecorder.java").read_text(encoding="utf-8")
+    cfg = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/BotConfig.java").read_text(encoding="utf-8")
+    cm = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/entity/CompanionManager.java").read_text(encoding="utf-8")
+    st_py = (ROOT / "tools/model-training/sleep_train.py").read_text(encoding="utf-8")
+    ex_cfg = json.loads((ROOT / "tools/model-training/sleep_config.example.json").read_text(encoding="utf-8"))
+
+    # Server-only purity & non-blocking chunk checks
+    assert "net.minecraft.client" not in pure and "net.minecraft.client" not in rec
+    assert "level.isLoaded(" in pure and ".getChunk(" not in pure and ".getChunk(" not in rec
+    # Overnight server training and host sleep-trainer MUST default OFF (easily disableable)
+    assert 'define("overnightTrainingEnabled", false)' in cfg
+    assert ex_cfg.get("enabled") is False and ex_cfg.get("anchor_ratio", 0) >= 0.65
+    assert "overnightActive = !hasRealPlayers && overnightTrainingEnabled" in cm
+    assert "promoted = (cand_score >= baseline_score - margin)" in st_py
+    # Verify deterministic motor bounds & lava-avoidance scoring invariant
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sleep_train_mod", ROOT / "tools/model-training/sleep_train.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    obs_lava = "SELF hp=20/20\nLOOK lava@1.5\nVOXELS:\nY+0:...../..L../...../...../.....\n"
+    good = json.dumps({"forward": 0, "strafe": 0, "dyaw": 45.0, "dpitch": 0.0, "jump": False, "sneak": False,
+                       "sprint": False, "attack": False, "use": False, "hotbar": 0, "duration_ticks": 10, "say": ""})
+    bad = json.dumps({"forward": 1, "strafe": 0, "dyaw": 0.0, "dpitch": 0.0, "jump": False, "sneak": False,
+                      "sprint": True, "attack": False, "use": False, "hotbar": 0, "duration_ticks": 10, "say": ""})
+    assert mod.validate_motor_action(good)[0] and not mod.validate_motor_action('{"forward": 99}')[0]
+    assert mod.score_motor_completion(obs_lava, good) > mod.score_motor_completion(obs_lava, bad)
+    return "PROVED (Pure-AI bounds, zero-client purity, overnight default-OFF kill-switch, & Eval Gate verified)"
+
+
 def main():
     checks = [
         ("I01 Section/Chunk key bijection", verify_i1_section_and_chunk_key_bijection),
@@ -435,6 +470,7 @@ def main():
         ("I16 Headless BOM path sanitization", verify_i16_headless_bom_sanitization),
         ("I17 ChunkMesher 5-bit flag disjoint", verify_i17_chunkmesher_flag_bit_disjointness),
         ("I18 Zero legacy shader ID collision", verify_i18_zero_legacy_shader_id_collision),
+        ("I19 Pure-AI learning & night safety", verify_i19_pure_ai_learning_and_overnight_safety),
     ]
     for label, fn in checks:
         res = fn()

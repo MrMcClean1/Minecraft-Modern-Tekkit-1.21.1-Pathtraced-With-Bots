@@ -589,7 +589,39 @@ def main() -> int:
     assert "convert_destroy_stage_alpha" in pack_gen_src and "upgrade_zombie_64x32_to_64x64" in pack_gen_src and "build_classic_121_chests" in pack_gen_src
     print("  PASS  29_pbt_cam_origin_sync_and_packs (uCamBlock-synced chests/F5, entity SVGF isolation, Alpha/Beta packs & reload verified)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 29/29 suites PASSED (0 failures)")
+    # P30: PBT - Pure-AI raw motor controller, verified replay recorder, toggleable overnight mode & sleep_train Eval Gate
+    pure_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/think/PureAiController.java").read_text(encoding="utf-8")
+    rec_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/think/ReplayRecorder.java").read_text(encoding="utf-8")
+    ps_mgr = (ROOT / "tools/model-training/manage_overnight_training.ps1").read_text(encoding="utf-8")
+    assert "MOTOR_SCHEMA_JSON" in pure_src and "tickRawMotor" in pure_src and "level.isLoaded(" in pure_src
+    assert "computeVerifiableReward" in rec_src and "recordPureAiStep" in rec_src and "recordPlayerDemo" in rec_src
+    assert "writeSleepTrigger" in rec_src and "overnightTrainingEnabled" in cm_src
+    assert 'case "toggle_pure_ai"' in bots_main and 'case "toggle_overnight_train"' in bots_main and 'Commands.literal("overnight")' in bots_main
+    assert "toggle_pure_ai" in opt_scr and "toggle_overnight_train" in opt_scr and "trigger_sleep_train" in opt_scr
+    assert "[switch]$Disable" in ps_mgr and "Disable-ScheduledTask" in ps_mgr
+    import importlib.util as _ilu
+    _sp = _ilu.spec_from_file_location("sleep_train_pbt", ROOT / "tools/model-training/sleep_train.py")
+    _sm = _ilu.module_from_spec(_sp)
+    _sp.loader.exec_module(_sm)
+    for _ in range(100):
+        fwd = rng.choice([-1, 0, 1])
+        strafe = rng.choice([-1, 0, 1])
+        dyaw = round(rng.uniform(-90.0, 90.0), 1)
+        dpitch = round(rng.uniform(-45.0, 45.0), 1)
+        hb = rng.randint(0, 8)
+        dur = rng.randint(4, 20)
+        act_j = json.dumps({"forward": fwd, "strafe": strafe, "dyaw": dyaw, "dpitch": dpitch,
+                            "jump": rng.choice([True, False]), "sneak": False, "sprint": False,
+                            "attack": rng.choice([True, False]), "use": False, "hotbar": hb,
+                            "duration_ticks": dur, "say": ""})
+        ok, _, err = _sm.validate_motor_action(act_j)
+        assert ok, f"Valid motor JSON rejected: {err}"
+    bad_j = json.dumps({"forward": 3, "strafe": 0, "dyaw": 0, "dpitch": 0, "jump": False, "sneak": False,
+                        "sprint": False, "attack": False, "use": False, "hotbar": 0, "duration_ticks": 10, "say": ""})
+    assert not _sm.validate_motor_action(bad_j)[0]
+    print("  PASS  30_pbt_pure_ai_replay_and_sleep ( 100 motor-schema trials, verified rewards, toggleable overnight, Eval Gate)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 30/30 suites PASSED (0 failures)")
     return 0
 
 

@@ -26,6 +26,18 @@ public final class BotConfig {
     public static final ModConfigSpec.IntValue PLAN_INTERVAL_SECONDS;
     public static final ModConfigSpec.IntValue QUIET_LOG_COOLDOWN_TICKS;
 
+    // Pure-AI Raw Motor Control, Verified Replay Recorder & Overnight Server Training
+    public static final ModConfigSpec.BooleanValue PURE_AI_MODE_DEFAULT;
+    public static final ModConfigSpec.ConfigValue<String> PURE_AI_MODEL;
+    public static final ModConfigSpec.IntValue PURE_AI_DECISION_INTERVAL_TICKS;
+    public static final ModConfigSpec.BooleanValue REPLAY_RECORDING_ENABLED;
+    public static final ModConfigSpec.BooleanValue RECORD_PLAYER_DEMOS;
+    public static final ModConfigSpec.ConfigValue<String> REPLAY_OUTPUT_DIR;
+    public static final ModConfigSpec.BooleanValue OVERNIGHT_TRAINING_ENABLED;
+    public static final ModConfigSpec.IntValue OVERNIGHT_MAX_ACTIVE_BOTS;
+    public static final ModConfigSpec.IntValue OVERNIGHT_STEP_INTERVAL_TICKS;
+    public static final ModConfigSpec.IntValue OVERNIGHT_ARENA_RADIUS;
+
     // Voice
     public static final ModConfigSpec.BooleanValue VOICE_BRIDGE_ENABLED;
     public static final ModConfigSpec.ConfigValue<String> WHISPER_CLI_PATH;
@@ -94,6 +106,29 @@ public final class BotConfig {
                 .defineInRange("planIntervalSeconds", 30, 5, 600);
         QUIET_LOG_COOLDOWN_TICKS = b.comment("Ticks before an identical quiet bot log line may repeat (default 1200 = 60s).")
                 .defineInRange("quietLogCooldownTicks", 1200, 20, 72000);
+        b.pop();
+
+        b.push("pure_ai_learning");
+        PURE_AI_MODE_DEFAULT = b.comment("Drive companion bots purely from raw AI motor outputs (WASD, look, jump, attack, use) instead of scripted Rust A* navigation.")
+                .define("pureAiModeDefault", false);
+        PURE_AI_MODEL = b.comment("Fast lightweight model used for Pure-AI raw motor control (e.g. atm10-pureai:0.8b or minecraft-qwen:0.8b; falls back to ollama.model).")
+                .define("pureAiModel", "minecraft-qwen:0.8b");
+        PURE_AI_DECISION_INTERVAL_TICKS = b.comment("Minimum server ticks between Pure-AI motor decisions when players are online (10 = 2 Hz).")
+                .defineInRange("pureAiDecisionIntervalTicks", 10, 4, 40);
+        REPLAY_RECORDING_ENABLED = b.comment("Automatically record verified-reward (state, action, reward, next_state) episodes to JSONL for sleep-cycle recursive training.")
+                .define("replayRecordingEnabled", true);
+        RECORD_PLAYER_DEMOS = b.comment("Also record anonymized human player gameplay transitions as imitation-learning demonstrations.")
+                .define("recordPlayerDemos", true);
+        REPLAY_OUTPUT_DIR = b.comment("Directory for JSONL verified replay episodes (relative to game/server root or absolute path).")
+                .define("replayOutputDir", "moderntekkit-replay");
+        OVERNIGHT_TRAINING_ENABLED = b.comment("Allow persistent bots to keep running Pure-AI training loops and recording episodes when 0 human players are online (default false; toggle anytime with /bot overnight).")
+                .define("overnightTrainingEnabled", false);
+        OVERNIGHT_MAX_ACTIVE_BOTS = b.comment("Maximum number of bots active simultaneously during overnight 0-player server training (keeps 4-core server CPUs smooth).")
+                .defineInRange("overnightMaxActiveBots", 2, 1, 8);
+        OVERNIGHT_STEP_INTERVAL_TICKS = b.comment("Ticks between Pure-AI motor chunks during overnight 0-player training (20 = 1 Hz).")
+                .defineInRange("overnightStepIntervalTicks", 20, 8, 100);
+        OVERNIGHT_ARENA_RADIUS = b.comment("Radius in blocks around each bot's spawn anchor during overnight training so bots never wander into unloaded chunks.")
+                .defineInRange("overnightArenaRadius", 40, 12, 96);
         b.pop();
 
         b.push("voice");

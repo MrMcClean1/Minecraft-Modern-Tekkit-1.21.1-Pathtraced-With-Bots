@@ -82,6 +82,10 @@ public final class OllamaAgent {
         return "Client-Offload=OFF (server-local=" + BotConfig.OLLAMA_URL.get() + " [" + BotConfig.OLLAMA_MODEL.get() + "])";
     }
 
+    public static String getActiveOffloadEndpoint() {
+        return isClientOffloadActive() ? activeClientUrl() : "";
+    }
+
     private static boolean isClientOffloadActive() {
         boolean enabled = (runtimeOffloadEnabled != null) ? runtimeOffloadEnabled : BotConfig.CLIENT_OFFLOAD_ENABLED.get();
         return enabled && !activeClientUrl().isEmpty();
