@@ -610,7 +610,7 @@ def evaluate_model_with_transformers(
         inputs = tokenizer(prompt_text, return_tensors="pt").to(model.device)
         with torch.no_grad():
             out_ids = model.generate(
-                **inputs, max_new_tokens=110, do_sample=False, temperature=None, top_p=None
+                **inputs, max_new_tokens=180, do_sample=False, temperature=None, top_p=None
             )
         gen = tokenizer.decode(out_ids[0][inputs["input_ids"].shape[1] :], skip_special_tokens=True)
 
@@ -745,7 +745,7 @@ def run_qlora_cycle(
             num_train_epochs=float(cfg.get("dpo_epochs", 1)),
             per_device_train_batch_size=1,
             gradient_accumulation_steps=sft_accum,
-            learning_rate=float(cfg.get("learning_rate", 1.5e-4)) * 0.35,
+            learning_rate=float(cfg.get("learning_rate", 1.5e-4)) * 0.15,
             beta=float(cfg.get("dpo_beta", 0.1)),
             bf16=use_bf16,
             fp16=use_fp16,
