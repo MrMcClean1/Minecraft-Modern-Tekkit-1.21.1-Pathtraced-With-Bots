@@ -102,7 +102,7 @@ def main() -> int:
         per_device_train_batch_size=4,
         gradient_accumulation_steps=4,
         learning_rate=1.2e-4,
-        warmup_ratio=0.05,
+        warmup_steps=20,
         lr_scheduler_type="cosine",
         bf16=True,
         logging_steps=25,
