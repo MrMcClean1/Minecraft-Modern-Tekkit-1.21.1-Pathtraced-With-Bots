@@ -12,6 +12,7 @@ import com.mrmcclean.moderntekkitbots.think.PureAiController;
 import com.mrmcclean.moderntekkitbots.think.ReplayRecorder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
@@ -75,7 +76,27 @@ public final class CompanionManager {
         String lastObs = "";
     }
 
+    private static final class SpectateSession {
+        final ServerLevel returnLevel;
+        final double returnX, returnY, returnZ;
+        final float returnYaw, returnPitch;
+        final GameType returnGameMode;
+        String botKey;
+
+        SpectateSession(ServerPlayer admin, String botKey) {
+            this.returnLevel = admin.serverLevel();
+            this.returnX = admin.getX();
+            this.returnY = admin.getY();
+            this.returnZ = admin.getZ();
+            this.returnYaw = admin.getYRot();
+            this.returnPitch = admin.getXRot();
+            this.returnGameMode = admin.gameMode.getGameModeForPlayer();
+            this.botKey = botKey;
+        }
+    }
+
     private final Map<String, BotState> bots = new ConcurrentHashMap<>();
+    private final Map<UUID, SpectateSession> activeSpectators = new ConcurrentHashMap<>();
     private final Map<UUID, HumanDemoTracker> humanDemoTrackers = new ConcurrentHashMap<>();
     private final Map<Long, Long> sectionUploadTick = new HashMap<>(512);
     private final BotRoster roster;
@@ -222,6 +243,7 @@ public final class CompanionManager {
         }
         replayRecorder.shutdown();
         bots.clear();
+        activeSpectators.clear();
         humanDemoTrackers.clear();
         sectionUploadTick.clear();
         persistentSpawned = false;
@@ -294,6 +316,167 @@ public final class CompanionManager {
         if (player == null || player instanceof FakePlayer) return;
         syncTabListToPlayer(player);
         PacketDistributor.sendToPlayer(player, buildPositionsPayload());
+    }
+
+    public void onPlayerLoggedOut(ServerPlayer player) {
+        if (player == null || player instanceof FakePlayer) return;
+        SpectateSession s = activeSpectators.remove(player.getUUID());
+        if (s != null) {
+            try {
+                player.teleportTo(s.returnLevel, s.returnX, s.returnY, s.returnZ, s.returnYaw, s.returnPitch);
+                player.setGameMode(s.returnGameMode);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public boolean isSpectating(UUID playerId) {
+        return playerId != null && activeSpectators.containsKey(playerId);
+    }
+
+    private BotState resolveBotByName(String rawName) {
+        if (bots.isEmpty()) return null;
+        if (rawName == null || rawName.isBlank()) return null;
+        String low = rawName.trim().toLowerCase(Locale.ROOT);
+        BotState exact = bots.get(low);
+        if (exact != null) return exact;
+        for (BotState b : bots.values()) {
+            if (b.name.toLowerCase(Locale.ROOT).startsWith(low)) return b;
+        }
+        return null;
+    }
+
+    /**
+     * Admin-only bot inspection: switches the admin into Spectator mode, teleports behind the target bot,
+     * shows live glowing particles + ActionBar HUD telemetry, and saves original Survival position for `/bot return`.
+     */
+    public String spectateBot(ServerPlayer admin, String targetArg) {
+        if (admin == null || !admin.hasPermissions(2)) {
+            return "Requires operator permission (OP level 2) to spectate bots.";
+        }
+        String arg = targetArg == null ? "" : targetArg.trim();
+        if ("stop".equalsIgnoreCase(arg) || "off".equalsIgnoreCase(arg) || "return".equalsIgnoreCase(arg)) {
+            return stopSpectating(admin);
+        }
+        if (bots.isEmpty()) {
+            return "[AdminSpectate] No active bots are spawned yet.";
+        }
+        List<BotState> ordered = new ArrayList<>(bots.values());
+        ordered.sort(Comparator.comparing(b -> b.name, String.CASE_INSENSITIVE_ORDER));
+
+        SpectateSession existing = activeSpectators.get(admin.getUUID());
+        BotState target;
+        if (arg.isEmpty() || "next".equalsIgnoreCase(arg) || "cycle".equalsIgnoreCase(arg)) {
+            if (existing == null) {
+                target = ordered.get(0);
+            } else {
+                int idx = -1;
+                for (int i = 0; i < ordered.size(); i++) {
+                    if (ordered.get(i).name.equalsIgnoreCase(existing.botKey)) {
+                        idx = i;
+                        break;
+                    }
+                }
+                int nextIdx = (idx + 1) % ordered.size();
+                target = ordered.get(nextIdx);
+            }
+        } else {
+            target = resolveBotByName(arg);
+            if (target == null) {
+                List<String> names = ordered.stream().map(b -> b.name).toList();
+                return "[AdminSpectate] Bot '" + arg + "' not found. Active bots: " + String.join(", ", names);
+            }
+        }
+
+        SpectateSession session = existing != null ? existing : new SpectateSession(admin, target.name);
+        session.botKey = target.name;
+        activeSpectators.put(admin.getUUID(), session);
+
+        if (admin.gameMode.getGameModeForPlayer() != GameType.SPECTATOR) {
+            admin.setGameMode(GameType.SPECTATOR);
+        }
+        warpAdminNearBot(admin, target);
+        BlockPos bp = target.player.blockPosition();
+        return "[AdminSpectate] Watching " + target.name + " at (" + bp.getX() + ", " + bp.getY() + ", " + bp.getZ()
+                + ") [Goal: " + target.activeGoal + ", PureAI: " + (pureAiMode ? "ON" : "OFF")
+                + "]. Free-fly to inspect, /bot spectate next to cycle, or /bot return to go back.";
+    }
+
+    public String stopSpectating(ServerPlayer admin) {
+        if (admin == null) return "";
+        SpectateSession s = activeSpectators.remove(admin.getUUID());
+        if (s == null) {
+            return "[AdminSpectate] You are not currently spectating a bot.";
+        }
+        admin.teleportTo(s.returnLevel, s.returnX, s.returnY, s.returnZ, s.returnYaw, s.returnPitch);
+        admin.setGameMode(s.returnGameMode);
+        admin.displayClientMessage(Component.literal("[AdminSpectate] Returned to your saved position (" + s.returnGameMode.getName() + ")."), true);
+        return "[AdminSpectate] Restored your original position and gamemode (" + s.returnGameMode.getName() + ").";
+    }
+
+    public String teleportToBot(ServerPlayer admin, String botName) {
+        if (admin == null || !admin.hasPermissions(2)) {
+            return "Requires operator permission (OP level 2) to teleport to bots.";
+        }
+        BotState target = (botName == null || botName.isBlank())
+                ? bots.values().stream().findFirst().orElse(null)
+                : resolveBotByName(botName);
+        if (target == null) {
+            return "[BotTP] Bot '" + botName + "' not found.";
+        }
+        ServerLevel botLevel = target.player.serverLevel();
+        BlockPos bp = target.player.blockPosition();
+        admin.teleportTo(botLevel, bp.getX() + 1.5, bp.getY() + 0.5, bp.getZ() + 1.5, admin.getYRot(), admin.getXRot());
+        return "[BotTP] Teleported to " + target.name + " at (" + bp.getX() + ", " + bp.getY() + ", " + bp.getZ() + ").";
+    }
+
+    private static void warpAdminNearBot(ServerPlayer admin, BotState target) {
+        ServerLevel botLevel = target.player.serverLevel();
+        double bx = target.player.getX();
+        double by = target.player.getY();
+        double bz = target.player.getZ();
+        double yawRad = Math.toRadians(target.player.getYRot());
+        double vx = bx + Math.sin(yawRad) * 3.0;
+        double vy = by + 2.2;
+        double vz = bz - Math.cos(yawRad) * 3.0;
+        float lookYaw = (float) Math.toDegrees(Math.atan2(bx - vx, bz - vz));
+        // Minecraft yaw: 0=+Z, -90=+X, 90=-X, 180=-Z
+        float mcYaw = (float) Math.toDegrees(Math.atan2(-(bx - vx), (bz - vz)));
+        admin.teleportTo(botLevel, vx, vy, vz, Float.isFinite(mcYaw) ? mcYaw : lookYaw, 22.0f);
+    }
+
+    private void tickSpectators(MinecraftServer server) {
+        if (activeSpectators.isEmpty()) return;
+        for (var it = activeSpectators.entrySet().iterator(); it.hasNext(); ) {
+            var entry = it.next();
+            ServerPlayer admin = server.getPlayerList().getPlayer(entry.getKey());
+            if (admin == null) {
+                it.remove();
+                continue;
+            }
+            if (admin.gameMode.getGameModeForPlayer() != GameType.SPECTATOR) {
+                it.remove();
+                continue;
+            }
+            SpectateSession s = entry.getValue();
+            BotState bot = resolveBotByName(s.botKey);
+            if (bot == null) {
+                it.remove();
+                continue;
+            }
+            ServerLevel botLevel = bot.player.serverLevel();
+            double bx = bot.player.getX(), by = bot.player.getY(), bz = bot.player.getZ();
+            if (admin.serverLevel() != botLevel || admin.distanceToSqr(bx, by, bz) > 28.0 * 28.0) {
+                warpAdminNearBot(admin, bot);
+            }
+            // Render visible glowing particles at the FakePlayer's body & head so admins can track every move in 3D
+            botLevel.sendParticles(admin, ParticleTypes.END_ROD, true, bx, by + 1.1, bz, 3, 0.16, 0.40, 0.16, 0.008);
+            double dist = Math.sqrt(admin.distanceToSqr(bx, by, bz));
+            BlockPos bp = bot.player.blockPosition();
+            String hud = String.format(Locale.ROOT,
+                    "[Watching %s] (%d, %d, %d) | Goal: %s | %.1fm | /bot spectate next | /bot return",
+                    bot.name, bp.getX(), bp.getY(), bp.getZ(), bot.activeGoal, dist);
+            admin.displayClientMessage(Component.literal(hud).withStyle(ChatFormatting.AQUA), true);
+        }
     }
 
     private void ensureBotScoreboardTeam(MinecraftServer server, String botName) {
@@ -380,6 +563,9 @@ public final class CompanionManager {
         }
         if (hasRealPlayers && serverTick % 40 == 0 && !bots.isEmpty()) {
             syncPositionsToAll(server);
+        }
+        if (hasRealPlayers && serverTick % 10 == 0 && !activeSpectators.isEmpty()) {
+            tickSpectators(server);
         }
         if (hasRealPlayers && serverTick % 20 == 0 && replayRecorder.isEnabled() && BotConfig.RECORD_PLAYER_DEMOS.get()) {
             tickHumanDemoRecording(server);

@@ -17,7 +17,21 @@ import org.joml.Vector4f;
  * Overworld (Y=-64..319), Nether, End, The Aether, The Twilight Forest, and custom modded worlds.
  */
 public final class DimensionProfile121 {
+    private static Boolean dhLoadedCache = null;
+
     private DimensionProfile121() {}
+
+    private static boolean isDistantHorizonsLoaded() {
+        if (dhLoadedCache == null) {
+            try {
+                dhLoadedCache = net.neoforged.fml.ModList.get() != null
+                        && net.neoforged.fml.ModList.get().isLoaded("distanthorizons");
+            } catch (Throwable ignored) {
+                dhLoadedCache = false;
+            }
+        }
+        return dhLoadedCache;
+    }
 
     /**
      * Computes a section-aligned vertical origin `yOrigin` so `worldY - yOrigin` stays inside `[0, 255]`
@@ -136,9 +150,15 @@ public final class DimensionProfile121 {
         PtSettings121 s = PtSettings121.INSTANCE;
         float traceLimit = s.traceDistance > 0 ? (float) s.traceDistance : (float) rtRadiusBlocks;
         float maxDist = Math.max(64.0f, traceLimit + 48.0f);
-        // Blend far ocean/horizon smoothly into sky fog before the chunk border ends (no sharp dark navy edge!)
-        float fogStart = Math.max(40.0f, traceLimit * 0.56f);
-        float fogEnd = Math.max(fogStart + 36.0f, traceLimit * 0.98f);
+        // When Distant Horizons blend is active, push PT distance fog well past the RT-to-DH handoff so closer PT
+        // cliffs and oceans never turn milky white in front of crisp unfogged Distant Horizons LOD terrain!
+        boolean dhActive = s.dhBlend && isDistantHorizonsLoaded();
+        float fogStart = dhActive
+                ? Math.max(220.0f, traceLimit * 2.2f)
+                : Math.max(56.0f, traceLimit * 0.72f);
+        float fogEnd = dhActive
+                ? (fogStart + 260.0f)
+                : Math.max(fogStart + 40.0f, traceLimit * 1.05f);
 
         f[0] = (float) (camX - bx);
         f[1] = (float) (camY - by);

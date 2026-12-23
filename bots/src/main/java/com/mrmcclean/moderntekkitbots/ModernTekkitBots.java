@@ -75,6 +75,7 @@ public final class ModernTekkitBots {
         NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(this::onServerChat);
         NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedIn);
+        NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedOut);
 
         // Beta Survival (independent hunger / sprint / combat)
         NeoForge.EVENT_BUS.addListener(BetaSurvival::onPlayerLogin);
@@ -200,6 +201,9 @@ public final class ModernTekkitBots {
             case "bot_follow" -> manager.handleChatOrder(sp, "Ada follow me");
             case "bot_doctor" -> sp.sendSystemMessage(Component.literal("[MachineDoctor] " + manager.diagnoseLookedAtMachine(sp)));
             case "bot_status" -> sp.sendSystemMessage(Component.literal(manager.statusSummary()));
+            case "bot_spectate_next" -> sp.sendSystemMessage(Component.literal(manager.spectateBot(sp, arg.isEmpty() ? "next" : arg)));
+            case "bot_spectate_stop" -> sp.sendSystemMessage(Component.literal(manager.stopSpectating(sp)));
+            case "bot_tp" -> sp.sendSystemMessage(Component.literal(manager.teleportToBot(sp, arg)));
             case "toggle_bot_silent" -> {
                 boolean next = !manager.isSilentUnlessSpokenTo();
                 manager.setSilentUnlessSpokenTo(server, next);
@@ -267,8 +271,9 @@ public final class ModernTekkitBots {
     }
 
     /**
-     * Server-side JourneyMap 6.0 death-waypoint cleanup fallback (soft reflection, zero hard dependency).
-     * Removes stuck death markers stored in `world/data/journeymap/player_waypoints.dat` for the calling player.
+     * Server-side JourneyMap 6.0 death-waypoint cleanup (soft reflection, zero hard dependency).
+     * Uses JourneyMap 6.0's official PlayerWaypointData.getRecord(ServerPlayer) -> removeWaypoint(guid) -> saveRecord(rec)
+     * so stuck death waypoints in world/data/journeymap/player_waypoints.dat are permanently purged.
      */
     @SuppressWarnings("unchecked")
     private static int clearServerJourneyMapDeathWaypoints(ServerPlayer sp) {
@@ -277,33 +282,73 @@ public final class ModernTekkitBots {
             Class<?> pwdCls = Class.forName("journeymap.common.nbt.PlayerWaypointData");
             Object pwd = pwdCls.getMethod("getPlayerWaypointData").invoke(null);
             if (pwd == null) return 0;
-            var field = pwdCls.getDeclaredField("waypointsByPlayer");
-            field.setAccessible(true);
-            Object mapObj = field.get(pwd);
-            if (mapObj instanceof java.util.Map<?, ?> byPlayer) {
-                Object innerObj = byPlayer.get(sp.getUUID().toString());
-                if (innerObj instanceof java.util.Map<?, ?> wpMap) {
-                    java.util.List<Object> keysToRemove = new java.util.ArrayList<>();
-                    for (var e : wpMap.entrySet()) {
-                        Object wp = e.getValue();
-                        if (wp == null) continue;
-                        String name = String.valueOf(wp.getClass().getMethod("getName").invoke(wp)).toLowerCase(java.util.Locale.ROOT);
-                        String grp = String.valueOf(wp.getClass().getMethod("getGroupId").invoke(wp)).toLowerCase(java.util.Locale.ROOT);
-                        if (name.startsWith("death") || grp.contains("death")) {
-                            keysToRemove.add(e.getKey());
+
+            // 1. Official JourneyMap 6.0 API: getRecord(ServerPlayer) -> removeWaypoint(guid) -> saveRecord(rec)
+            try {
+                Object rec = pwdCls.getMethod("getRecord", ServerPlayer.class).invoke(pwd, sp);
+                if (rec != null) {
+                    Object wpsObj = rec.getClass().getMethod("getWaypoints").invoke(rec);
+                    if (wpsObj instanceof java.util.Map<?, ?> wpMap) {
+                        java.util.List<String> toRemove = new java.util.ArrayList<>();
+                        for (var e : wpMap.entrySet()) {
+                            Object wp = e.getValue();
+                            if (wp == null) continue;
+                            String name = String.valueOf(wp.getClass().getMethod("getName").invoke(wp)).toLowerCase(java.util.Locale.ROOT);
+                            String grp = String.valueOf(wp.getClass().getMethod("getGroupId").invoke(wp)).toLowerCase(java.util.Locale.ROOT);
+                            if (name.startsWith("death") || grp.contains("death")) {
+                                toRemove.add(String.valueOf(e.getKey()));
+                            }
+                        }
+                        var remM = rec.getClass().getMethod("removeWaypoint", String.class);
+                        for (String guid : toRemove) {
+                            remM.invoke(rec, guid);
+                            removed++;
+                        }
+                        if (!toRemove.isEmpty()) {
+                            pwdCls.getMethod("saveRecord", rec.getClass()).invoke(pwd, rec);
                         }
                     }
-                    for (Object k : keysToRemove) {
-                        wpMap.remove(k);
-                        removed++;
-                    }
-                    if (removed > 0) {
-                        pwdCls.getMethod("setDirty").invoke(pwd);
-                        sp.server.overworld().getDataStorage().save();
+                }
+            } catch (Throwable t) {
+                LOG.warn("JourneyMap PlayerWaypointData.getRecord death clear fallback triggered: {}", t.toString());
+            }
+
+            // 2. Direct backing-map safety net in case any entry remained in waypointsByPlayer
+            try {
+                var field = pwdCls.getDeclaredField("waypointsByPlayer");
+                field.setAccessible(true);
+                Object mapObj = field.get(pwd);
+                if (mapObj instanceof java.util.Map<?, ?> byPlayer) {
+                    Object innerObj = byPlayer.get(sp.getUUID().toString());
+                    if (innerObj instanceof java.util.Map<?, ?> wpMap) {
+                        java.util.List<Object> keysToRemove = new java.util.ArrayList<>();
+                        for (var e : wpMap.entrySet()) {
+                            Object wp = e.getValue();
+                            if (wp == null) continue;
+                            String name = String.valueOf(wp.getClass().getMethod("getName").invoke(wp)).toLowerCase(java.util.Locale.ROOT);
+                            String grp = String.valueOf(wp.getClass().getMethod("getGroupId").invoke(wp)).toLowerCase(java.util.Locale.ROOT);
+                            if (name.startsWith("death") || grp.contains("death")) {
+                                keysToRemove.add(e.getKey());
+                            }
+                        }
+                        for (Object k : keysToRemove) {
+                            wpMap.remove(k);
+                            removed++;
+                        }
                     }
                 }
+            } catch (Throwable t) {
+                LOG.warn("JourneyMap waypointsByPlayer fallback error: {}", t.toString());
             }
-        } catch (Throwable ignored) {}
+
+            if (removed > 0) {
+                pwdCls.getMethod("setDirty").invoke(pwd);
+                sp.server.overworld().getDataStorage().save();
+                LOG.info("Purged {} server JourneyMap death waypoint(s) for {}", removed, sp.getName().getString());
+            }
+        } catch (Throwable t) {
+            LOG.warn("JourneyMap server death waypoint clear failed: {}", t.toString());
+        }
         return removed;
     }
 
@@ -360,6 +405,12 @@ public final class ModernTekkitBots {
     private void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer sp) {
             manager.onPlayerLoggedIn(sp);
+        }
+    }
+
+    private void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer sp) {
+            manager.onPlayerLoggedOut(sp);
         }
     }
 
@@ -524,6 +575,47 @@ public final class ModernTekkitBots {
                                     : "[SleepTrain] Failed to write sleep trigger."), true);
                             return 1;
                         }))
+                .then(Commands.literal("spectate")
+                        .requires(s -> s.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "next")), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("target", StringArgumentType.word()).executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            String target = StringArgumentType.getString(ctx, "target");
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, target)), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("watch")
+                        .requires(s -> s.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "next")), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("target", StringArgumentType.word()).executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            String target = StringArgumentType.getString(ctx, "target");
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, target)), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("return")
+                        .requires(s -> s.hasPermission(2))
+                        .executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.stopSpectating(p)), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("tp")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            String name = StringArgumentType.getString(ctx, "name");
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.teleportToBot(p, name)), false);
+                            return 1;
+                        })))
                 .then(Commands.literal("vulkan").executes(ctx -> {
                     ctx.getSource().sendSuccess(() -> Component.literal("[RustVulkanProbe] " + RustCore.probeVulkanJson()), false);
                     return 1;

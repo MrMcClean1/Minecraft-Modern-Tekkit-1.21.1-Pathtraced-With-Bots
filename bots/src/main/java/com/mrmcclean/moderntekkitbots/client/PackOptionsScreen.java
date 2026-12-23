@@ -130,24 +130,25 @@ public final class PackOptionsScreen extends Screen {
                 .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
         y += 22;
 
-        // Row 6: Essentials
+        // Row 6: Essentials + Admin Bot Spectate / Return
         addAction(Button.builder(Component.literal("Set Home"), b -> { send("sethome", ""); onClose(); })
                 .bounds(left, y, w4, 20).build());
         addAction(Button.builder(Component.literal("Go Home"), b -> { send("home", ""); onClose(); })
                 .bounds(left + (w4 + 4), y, w4, 20).build());
-        addAction(Button.builder(Component.literal("Go Spawn"), b -> { send("spawn", ""); onClose(); })
+        addAction(Button.builder(Component.literal("Spectate Bot"), b -> { send("bot_spectate_next", ""); onClose(); })
                 .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
-        addAction(Button.builder(Component.literal("Go Back"), b -> { send("back", ""); onClose(); })
+        addAction(Button.builder(Component.literal("Stop Spectate"), b -> { send("bot_spectate_stop", ""); onClose(); })
                 .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 24;
+        y += 22;
 
-        // Row 7: Chapter 6 Goals, 6-Era History Museum, & 1-Click Clear Death Markers
-        int w3 = (w2 * 2 + gap - 8) / 3;
-        addAction(Button.builder(Component.literal("Chapter 6 Goals"), b -> { send("goals", ""); onClose(); })
-                .bounds(left, y, w3, 20).build());
+        // Row 7: Go Spawn, Go Back, Museum, & 1-Click Clear Death Marks
+        addAction(Button.builder(Component.literal("Go Spawn"), b -> { send("spawn", ""); onClose(); })
+                .bounds(left, y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Go Back"), b -> { send("back", ""); onClose(); })
+                .bounds(left + (w4 + 4), y, w4, 20).build());
         addAction(Button.builder(Component.literal("6-Era Museum"), b -> { send("museum_build", ""); onClose(); })
-                .bounds(left + w3 + 4, y, w3, 20).build());
-        addAction(Button.builder(Component.literal("Clear Death Marks"), b -> {
+                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        addAction(Button.builder(Component.literal("Clear Deaths"), b -> {
             int n = clearDeathMarkersSafe();
             send("clear_death_marks", "");
             Minecraft mc = Minecraft.getInstance();
@@ -157,8 +158,8 @@ public final class PackOptionsScreen extends Screen {
                               : "[ModernTekkit] Requested server & client JourneyMap death marker cleanup."), false);
             }
             onClose();
-        }).bounds(left + 2 * (w3 + 4), y, w3, 20).build());
-        y += 26;
+        }).bounds(left + 3 * (w4 + 4), y, w4, 20).build());
+        y += 24;
 
         // Done
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())

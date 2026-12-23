@@ -729,18 +729,25 @@ void main() {
         }
         geom = vec4(octEncode(gn), h.t, h.plant ? 0.75 : (1.0 + float(h.ent))); // w: 0 sky, 0.75 cross-plant, 1 world, 2+ mob
 
-        float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
+        // Air fog and aerial mist ONLY accumulate along the air segment (h.waterT when looking into water, never the
+        // underwater ray length to the seafloor, which already has physical Beer-Lambert WATER_ABSORB!).
+        float airDist = h.water ? h.waterT : h.t;
+        float fog = clamp((airDist - uFogStart) / max(uFogEnd - uFogStart, 1.0), 0.0, 1.0);
         if (fxOn(FX_CINEMATIC_SKY)) {
-            // Height-based valley mist & aerial perspective veiling distant peaks
-            float wy = p.y + float(uCamBlock.y);
-            float valley = exp(-max(wy - 62.0, 0.0) / 36.0);
-            float mistDensity = (0.0038 + 0.0052 * valley) * (1.0 + 1.35 * uRain);
-            float mist = 1.0 - exp(-h.t * mistDensity);
-            float fogMix = max(fog, mist * 0.78);
+            float fogMix = fog;
+            if (fxOn(FX_HAZE)) {
+                // Gentle distant aerial perspective starting past 48 blocks so close cliffs & trees stay crisp
+                float wy = p.y + float(uCamBlock.y);
+                float valley = exp(-max(wy - 62.0, 0.0) / 36.0);
+                float mistDist = max(airDist - 48.0, 0.0);
+                float mistDensity = (0.0014 + 0.0016 * valley) * (1.0 + 1.80 * uRain);
+                float mist = 1.0 - exp(-mistDist * mistDensity);
+                fogMix = max(fog, mist * mix(0.36, 0.78, uRain));
+            }
             vec3 fogCol = cinematicSkyBase(normalize(vec3(d.x, max(d.y, 0.0), d.z)));
             float sunH = clamp(uSunDir.y, -0.2, 1.0);
             vec3 sunMie = mix(vec3(1.0, 0.48, 0.18), vec3(1.0, 0.94, 0.82), smoothstep(0.0, 0.30, sunH));
-            fogCol += sunMie * pow(max(dot(d, uSunDir), 0.0), 6.0) * 0.22 * smoothstep(-0.08, 0.12, sunH) * (1.0 - 0.8 * uRain);
+            fogCol += sunMie * pow(max(dot(d, uSunDir), 0.0), 6.0) * 0.18 * smoothstep(-0.08, 0.12, sunH) * (1.0 - 0.8 * uRain);
             skyFog = vec4(fogCol, clamp(fogMix, 0.0, 1.0));
         } else {
             skyFog = vec4(skyRadiance(d), fog);
@@ -775,7 +782,7 @@ void main() {
             float wLit = clamp(max(skyVis * (0.25 + 0.75 * uDaylight), dot(sunW, vec3(0.3, 0.6, 0.1)) + 2.0 * dot(torch, vec3(0.3, 0.6, 0.1))), 0.0, 1.0);
             float f0 = fxOn(FX_CINEMATIC) ? 0.03 : 0.02;
             float rainDamp = mix(1.0, 0.48, uRain);
-            float F = min(fresnel(f0, dot(-d, wn)) * mix(0.3, 1.0, sqrt(wLit)) * rainDamp, mix(0.72, 0.42, uRain));
+            float F = min(fresnel(f0, dot(-d, wn)) * mix(0.3, 1.0, sqrt(wLit)) * rainDamp, mix(0.56, 0.38, uRain));
             vec3 R = RW;
             if (fxOn(FX_CINEMATIC) && dot(sunW, vec3(1.0)) > 0.02) {
                 vec3 hv = normalize(uSunDir - d);

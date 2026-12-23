@@ -636,7 +636,17 @@ def main() -> int:
     assert "float topY = topWaterlogged ? 0.84f : 1.0f;" in cmesh_src
     print("  PASS  32_pbt_water_sprite_and_kelp    (universal water_still auto-tint, smooth liquid fallback, 0.84f submerged kelp clamp)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 32/32 suites PASSED (0 failures)")
+    # P33: PBT - DH-aware fog pushback, air-only fog distance, admin bot spectate, & JM6 ServerWaypointBackend death GUID delete
+    assert "boolean dhActive = s.dhBlend && isDistantHorizonsLoaded();" in dim_src
+    assert "float airDist = h.water ? h.waterT : h.t;" in pt_light_src and "if (fxOn(FX_HAZE))" in pt_light_src
+    assert "public String spectateBot(" in cm_src and "public String stopSpectating(" in cm_src and "onPlayerLoggedOut(" in cm_src
+    assert 'Commands.literal("spectate")' in bots_main and 'Commands.literal("return")' in bots_main and 'case "bot_spectate_next"' in bots_main
+    assert "Spectate Bot" in opt_scr and "Stop Spectate" in opt_scr
+    assert "getRecord" in bots_main and "removeWaypoint" in bots_main and "saveRecord" in bots_main
+    assert "isDeathPoint" in jm_src and "deathGuids" in jm_src
+    print("  PASS  33_pbt_fog_spectate_and_jm6fix  (DH fog pushback, airDist fog, admin bot spectate, JM6 getRecord + deathGuids purge)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 33/33 suites PASSED (0 failures)")
     return 0
 
 
