@@ -128,14 +128,45 @@ public final class CompanionManager {
 
     public void setOvernightTrainingEnabled(MinecraftServer server, boolean enabled) {
         this.overnightTrainingEnabled = enabled;
-        if (enabled) {
-            for (BotState b : bots.values()) {
+        for (BotState b : bots.values()) {
+            if (enabled) {
                 if (b.pureAi.anchorOrigin == null) {
                     b.pureAi.anchorOrigin = b.player.blockPosition();
                 }
+            } else {
+                releaseOvernightChunks(b.player.serverLevel(), b);
             }
         }
         syncPositionsToAll(server);
+    }
+
+    private void ensureOvernightChunksLoaded(ServerLevel level, BotState bot) {
+        PureAiController.PureAiState ps = bot.pureAi;
+        if (ps.overnightChunksForced) return;
+        BlockPos anchor = (ps.anchorOrigin != null) ? ps.anchorOrigin : bot.player.blockPosition();
+        int ccx = anchor.getX() >> 4;
+        int ccz = anchor.getZ() >> 4;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                level.setChunkForced(ccx + dx, ccz + dz, true);
+            }
+        }
+        ps.overnightChunksForced = true;
+        ps.forcedCenterCx = ccx;
+        ps.forcedCenterCz = ccz;
+        LOG.info("[OvernightPureAI] Force-loaded 3x3 training arena around {} at chunk ({}, {})", bot.name, ccx, ccz);
+    }
+
+    private void releaseOvernightChunks(ServerLevel level, BotState bot) {
+        PureAiController.PureAiState ps = bot.pureAi;
+        if (!ps.overnightChunksForced) return;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                level.setChunkForced(ps.forcedCenterCx + dx, ps.forcedCenterCz + dz, false);
+            }
+        }
+        ps.overnightChunksForced = false;
+        LOG.info("[OvernightPureAI] Released 3x3 training arena chunks for {}", bot.name);
     }
 
     public Path triggerSleepCycle(String reason) {
@@ -184,6 +215,11 @@ public final class CompanionManager {
 
     public void onServerStopping() {
         persistActiveBotPositions();
+        for (BotState b : bots.values()) {
+            try {
+                releaseOvernightChunks(b.player.serverLevel(), b);
+            } catch (Throwable ignored) {}
+        }
         replayRecorder.shutdown();
         bots.clear();
         humanDemoTrackers.clear();
@@ -356,13 +392,23 @@ public final class CompanionManager {
         for (BotState bot : bots.values()) {
             // Skip autonomous LLM/scouting ticks when server has 0 real human players online
             // UNLESS explicit Overnight Server Training is turned ON!
-            if (!hasRealPlayers && !overnightActive) continue;
+            if (!hasRealPlayers && !overnightActive) {
+                releaseOvernightChunks(bot.player.serverLevel(), bot);
+                continue;
+            }
 
             if (overnightActive) {
-                if (overnightTicked++ >= overnightCap) continue;
+                if (overnightTicked++ >= overnightCap) {
+                    releaseOvernightChunks(bot.player.serverLevel(), bot);
+                    continue;
+                }
+                ensureOvernightChunksLoaded(bot.player.serverLevel(), bot);
                 tickPureAiBot(server, bot, true);
                 continue;
             }
+
+            // Real player joined -> release overnight forced chunks (player keeps chunks loaded naturally)
+            releaseOvernightChunks(bot.player.serverLevel(), bot);
 
             if (pureAiMode) {
                 tickPureAiBot(server, bot, false);
@@ -412,6 +458,10 @@ public final class CompanionManager {
                         reward,
                         overnight
                 );
+                long totalRec = replayRecorder.recordedCount();
+                if (totalRec == 1 || totalRec % 25 == 0) {
+                    LOG.info("[OvernightPureAI] {}", replayRecorder.statusSummary());
+                }
                 ps.activeAction = null;
             }
             return;

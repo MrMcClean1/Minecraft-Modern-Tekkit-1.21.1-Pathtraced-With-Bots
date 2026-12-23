@@ -104,6 +104,9 @@ public final class PureAiController {
         public long nextDecisionTick = 0;
         public String lastModelUsed = "";
         public BlockPos anchorOrigin = null;
+        public boolean overnightChunksForced = false;
+        public int forcedCenterCx = 0;
+        public int forcedCenterCz = 0;
     }
 
     public static final String MOTOR_SCHEMA_JSON = """
