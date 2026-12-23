@@ -648,7 +648,18 @@ void main() {
         if (h.id != 10u && h.id != 11u) {
             vec3 e0 = emission(h.id) * 1.5 * h.glow;
             float k = max(e0.r, max(e0.g, e0.b));
-            if (k > 0.0) { glowAmt = clamp(k / 1.5, 0.0, 1.0); emit = h.albedo * uLavaGlow * glowAmt; }
+            if (k > 0.0) {
+                glowAmt = clamp(k / 1.5, 0.0, 1.0);
+                // For dynamic/modded emissive blocks (Lanterns, Soul Lanterns, Allthemodium/Unobtainium ores, machines),
+                // weight direct self-emission by texel brightness so dark iron frames & host stone stay crisp while
+                // bright ore veins and lantern glass cores glow richly without washing out to flat white!
+                if (h.id >= 200u) {
+                    float pxBright = max(h.albedo.r, max(h.albedo.g, h.albedo.b));
+                    float mask = smoothstep(0.14, 0.62, pxBright);
+                    glowAmt *= mask;
+                }
+                emit = h.albedo * uLavaGlow * glowAmt;
+            }
         }
         // a working machine's own faces glow (ModLights: a light in the light list on this block's cell)
         if (h.ent == 0u && h.id >= 97u && uLightCount > 0) {
@@ -699,9 +710,10 @@ void main() {
         light *= 1.0 - glowAmt;
         albedo = h.albedo * h.transmit * (1.0 - 0.45 * wet); // wet things are darker
         if (fxOn(FX_CINEMATIC) && max(emit.r, max(emit.g, emit.b)) > 0.01) {
-            // Boost HDR emissives so lanterns, torches, lava, and jack o'lanterns bloom cleanly
+            // Boost HDR emissives so torches, fire, lava, and lanterns bloom cleanly without blowing out modded ores
             vec3 warmTint = (h.id == 50u || h.id == 51u || h.id == 91u || h.id == 62u) ? vec3(1.15, 0.88, 0.56) : vec3(1.0);
-            emit *= warmTint * 2.35;
+            float hdrBoost = (h.id >= 200u) ? 1.38 : 2.20;
+            emit *= warmTint * hdrBoost;
         }
         extra = (emit + pbrGlow) * h.transmit;
 

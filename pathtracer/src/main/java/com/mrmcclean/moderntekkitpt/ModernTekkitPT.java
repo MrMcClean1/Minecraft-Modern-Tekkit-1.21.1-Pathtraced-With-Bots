@@ -107,6 +107,9 @@ public final class ModernTekkitPT {
     private boolean autotestStartedWorld = false;
     private boolean autotestWindowConfigured = false;
     private boolean autotestFinished = false;
+    private File autotestPendingScreenFile = null;
+    private String autotestPendingScreenName = null;
+    private boolean autotestScreenCaptured = false;
     private long autotestStageSinceMs = 0L;
     private int autotestStage = 0;
     private BlockPos autotestAnchor = null;
@@ -137,6 +140,7 @@ public final class ModernTekkitPT {
         NeoForge.EVENT_BUS.addListener(this::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(this::onRenderFramePost);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
+        NeoForge.EVENT_BUS.addListener(this::onScreenRenderPost);
         NeoForge.EVENT_BUS.addListener(this::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(this::onScreenInit);
     }
@@ -500,7 +504,8 @@ public final class ModernTekkitPT {
         }
     }
 
-    /** Comprehensive 10-shot live Alpha 1.1.2_01 + Beta 1.6.6 test (1st-person, F5 3rd-person back/front, moving chests, night/torches, overworld, vanilla compare)! */
+    /** Comprehensive 15-shot visible 3-pack + all-mods test (Default 1.21.1, Alpha 1.1.2_01, Beta 1.6.6):
+     *  water+kelp pool, ATM10 8.8 modded machines/ores, chests, mobs, F5 3rd-person, vista+DH fog, night torches, & Mod Guide UI! */
     private void stepNostalgiaPackTest(Minecraft mc, File dir) {
         long now = System.currentTimeMillis();
         if (autotestStage == 0) {
@@ -513,104 +518,138 @@ public final class ModernTekkitPT {
             buildNostalgiaPackShowcase(mc);
             setPlayerHeldItem(mc, new ItemStack(Items.TORCH, 1));
             equipClassicTestArmor(mc);
-            switchNostalgiaPack(mc, "file/Alpha-1.1.2_01-1.21.1.zip");
+            // Start with pure Default 1.21.1 + ATM10 textures (no Alpha/Beta pack)
+            switchNostalgiaPack(mc, "");
             autotestStage = 1;
             autotestStageSinceMs = now;
             return;
         }
-        // Keep chat clear & camera steadily aimed during all pack-test stages
         mc.gui.getChat().clearMessages(false);
-        if (autotestStage == 1 || autotestStage == 2 || autotestStage == 3 || autotestStage == 4 || autotestStage == 5
-                || autotestStage == 6 || autotestStage == 7 || autotestStage == 9 || autotestStage == 10) {
-            lockCamera(mc, 0f, 12f);
-        } else if (autotestStage == 8) {
+        if (autotestStage == 2 || autotestStage == 7 || autotestStage == 12) {
             lockCamera(mc, 0f, 18f);
+        } else if (autotestStage != 5) {
+            lockCamera(mc, 0f, 14f);
         }
         if (tracer.isReloadPending()) {
             autotestStageSinceMs = now;
             return;
         }
         long elapsed = now - autotestStageSinceMs;
+
+        // ==================== PACK 1: DEFAULT 1.21.1 + ATM10 8.8 ====================
         if (autotestStage == 1 && elapsed >= 4500L && tracer.uploadedChunkCount() >= 40) {
-            // Shot 01: Alpha 1.1.2_01 1st-person full showcase
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "01_alpha_pt_showcase.png");
-            // Switch to 3rd-person BACK (F5) and nudge right onto an integer block boundary while bobbing to stress chest & player alignment!
-            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
-            movePlayerOntoBoundary(mc, 0.015, 0.0, -0.015);
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "01_default_pt_showcase_mods.png");
+            appendPackRegistryAudit(mc, dir, "DEFAULT_1.21.1");
+            teleportToPackOverworldVista(mc);
             autotestStage = 2;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 2 && elapsed >= 3000L) {
-            // Shot 02: Alpha 1.1.2_01 3rd-person BACK (F5) with classic armor, held torch & chests on integer boundary
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "02_alpha_pt_third_person_back.png");
-            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
-            movePlayerOntoBoundary(mc, -0.015, 0.0, 0.015);
+        } else if (autotestStage == 2 && elapsed >= 4000L) {
+            lockCamera(mc, 0f, 18f);
+            captureShot(dir, "02_default_pt_overworld_vista.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            movePlayerOntoBoundary(mc, 0.015, 0.0, -0.015);
             autotestStage = 3;
             autotestStageSinceMs = now;
         } else if (autotestStage == 3 && elapsed >= 3000L) {
-            // Shot 03: Alpha 1.1.2_01 3rd-person FRONT (F5 x2) facing player + classic armor + chests behind
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "03_alpha_pt_third_person_front.png");
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "03_default_pt_third_person.png");
             mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             teleportToPackShowcasePos(mc);
             setWorldTime(mc, 18000L);
             autotestStage = 4;
             autotestStageSinceMs = now;
         } else if (autotestStage == 4 && elapsed >= 3000L) {
-            // Shot 04: Alpha 1.1.2_01 Midnight + held torch + placed wall/standing torches + classic chests
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "04_alpha_pt_night_torches.png");
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "04_default_pt_night_torches.png");
             setWorldTime(mc, 3000L);
-            tracer.setEnabled(false);
+            openModGuideForTest(mc);
+            autotestScreenCaptured = false;
+            autotestPendingScreenFile = dir;
+            autotestPendingScreenName = "05_default_mod_guide_ui.png";
             autotestStage = 5;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 5 && elapsed >= 2500L) {
-            // Shot 05: Alpha 1.1.2_01 Vanilla reference
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "05_alpha_vanilla_compare.png");
-            tracer.setEnabled(true);
-            switchNostalgiaPack(mc, "file/Beta-1.6.6-1.21.1.zip");
+        } else if (autotestStage == 5 && (autotestScreenCaptured || elapsed >= 3000L)) {
+            if (!autotestScreenCaptured) captureShot(dir, "05_default_mod_guide_ui.png");
+            autotestPendingScreenFile = null;
+            autotestPendingScreenName = null;
+            mc.setScreen(null);
+            switchNostalgiaPack(mc, "file/Alpha-1.1.2_01-1.21.1.zip");
             autotestStage = 6;
             autotestStageSinceMs = now;
+
+        // ==================== PACK 2: ALPHA 1.1.2_01 ====================
         } else if (autotestStage == 6 && elapsed >= 4500L && tracer.uploadedChunkCount() >= 40) {
-            // Shot 06: Beta 1.6.6 live hot-reload 1st-person showcase
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "06_beta166_pt_showcase.png");
-            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
-            movePlayerOntoBoundary(mc, 0.015, 0.0, -0.015);
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "06_alpha_pt_showcase_mods.png");
+            appendPackRegistryAudit(mc, dir, "ALPHA_1.1.2_01");
+            teleportToPackOverworldVista(mc);
             autotestStage = 7;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 7 && elapsed >= 3000L) {
-            // Shot 07: Beta 1.6.6 3rd-person BACK (F5) with classic armor + chests on integer boundary
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "07_beta166_pt_third_person_back.png");
-            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
-            teleportToPackOverworldVista(mc);
+        } else if (autotestStage == 7 && elapsed >= 4000L) {
+            lockCamera(mc, 0f, 18f);
+            captureShot(dir, "07_alpha_pt_overworld_vista.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            movePlayerOntoBoundary(mc, 0.015, 0.0, -0.015);
             autotestStage = 8;
             autotestStageSinceMs = now;
-        } else if (autotestStage == 8 && elapsed >= 4000L) {
-            // Shot 08: Beta 1.6.6 Overworld biome grass, leaves & vista
-            lockCamera(mc, 0f, 18f);
-            captureShot(dir, "08_beta166_pt_overworld.png");
+        } else if (autotestStage == 8 && elapsed >= 3000L) {
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "08_alpha_pt_third_person.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             teleportToPackShowcasePos(mc);
             setWorldTime(mc, 18000L);
             autotestStage = 9;
             autotestStageSinceMs = now;
         } else if (autotestStage == 9 && elapsed >= 3000L) {
-            // Shot 09: Beta 1.6.6 Midnight + torches + chests
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "09_beta166_pt_night_torches.png");
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "09_alpha_pt_night_torches.png");
             setWorldTime(mc, 3000L);
             tracer.setEnabled(false);
             autotestStage = 10;
             autotestStageSinceMs = now;
         } else if (autotestStage == 10 && elapsed >= 2500L) {
-            // Shot 10: Beta 1.6.6 Vanilla reference
-            lockCamera(mc, 0f, 12f);
-            captureShot(dir, "10_beta166_vanilla_compare.png");
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "10_alpha_vanilla_compare.png");
+            tracer.setEnabled(true);
+            switchNostalgiaPack(mc, "file/Beta-1.6.6-1.21.1.zip");
+            autotestStage = 11;
+            autotestStageSinceMs = now;
+
+        // ==================== PACK 3: BETA 1.6.6 ====================
+        } else if (autotestStage == 11 && elapsed >= 4500L && tracer.uploadedChunkCount() >= 40) {
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "11_beta166_pt_showcase_mods.png");
+            appendPackRegistryAudit(mc, dir, "BETA_1.6.6");
+            teleportToPackOverworldVista(mc);
+            autotestStage = 12;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 12 && elapsed >= 4000L) {
+            lockCamera(mc, 0f, 18f);
+            captureShot(dir, "12_beta166_pt_overworld_vista.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            movePlayerOntoBoundary(mc, 0.015, 0.0, -0.015);
+            autotestStage = 13;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 13 && elapsed >= 3000L) {
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "13_beta166_pt_third_person.png");
             mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
-            // Restore original user resource packs cleanly
+            teleportToPackShowcasePos(mc);
+            setWorldTime(mc, 18000L);
+            autotestStage = 14;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 14 && elapsed >= 3000L) {
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "14_beta166_pt_night_torches.png");
+            setWorldTime(mc, 3000L);
+            tracer.setEnabled(false);
+            autotestStage = 15;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 15 && elapsed >= 2500L) {
+            lockCamera(mc, 0f, 14f);
+            captureShot(dir, "15_beta166_vanilla_compare.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             if (savedResourcePacks != null) {
                 mc.getResourcePackRepository().setSelected(savedResourcePacks);
                 mc.options.updateResourcePacks(mc.getResourcePackRepository());
@@ -620,7 +659,7 @@ public final class ModernTekkitPT {
             try {
                 java.nio.file.Files.writeString(new File(dir, "autotest_report.txt").toPath(), autotestReport.toString());
             } catch (Throwable ignored) {}
-            LOG.info("[ModernTekkitPT-PackTest] ALPHA_BETA_10_SHOT_TEST_COMPLETE: {}", tracer.summary());
+            LOG.info("[ModernTekkitPT-PackTest] ALL_3_PACKS_15_SHOT_TEST_COMPLETE: {}", tracer.summary());
             Thread watchdog = new Thread(() -> {
                 try { Thread.sleep(8000L); } catch (InterruptedException ignored) {}
                 Runtime.getRuntime().halt(0);
@@ -629,6 +668,47 @@ public final class ModernTekkitPT {
             watchdog.start();
             mc.stop();
         }
+    }
+
+    private void onScreenRenderPost(net.neoforged.neoforge.client.event.ScreenEvent.Render.Post event) {
+        if (autotestPendingScreenFile != null && autotestPendingScreenName != null && !autotestScreenCaptured
+                && (System.currentTimeMillis() - autotestStageSinceMs) >= 900L) {
+            autotestScreenCaptured = true;
+            captureShot(autotestPendingScreenFile, autotestPendingScreenName);
+            autotestPendingScreenFile = null;
+            autotestPendingScreenName = null;
+        }
+    }
+
+    private void appendPackRegistryAudit(Minecraft mc, File dir, String packLabel) {
+        try {
+            String blk = com.mrmcclean.moderntekkitpt.capture.BlockAtlas121.auditAllRegisteredBlocks();
+            StringBuilder sb = new StringBuilder();
+            sb.append("[").append(packLabel).append("] ").append(blk).append("\n");
+            // Run the full 1,440-entity & 65,282-item live instantiation audit once (on DEFAULT) so 3x pack reloads stay fast & well under 10GB heap
+            if ("DEFAULT_1.21.1".equals(packLabel)) {
+                String ent = com.mrmcclean.moderntekkitpt.capture.EntityAndItemCapture121.auditAllRegisteredItemsAndEntities(mc.level);
+                sb.append("[").append(packLabel).append("] ").append(ent).append("\n");
+            }
+            java.nio.file.Files.writeString(
+                    new File(dir, "registry_audit_report.txt").toPath(),
+                    sb.toString(),
+                    java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND
+            );
+        } catch (Throwable t) {
+            LOG.warn("[ModernTekkitPT-PackTest] Registry audit error for {}: {}", packLabel, t.toString());
+        }
+    }
+
+    private static void openModGuideForTest(Minecraft mc) {
+        try {
+            Class<?> cls = Class.forName("com.mrmcclean.moderntekkitbots.client.DigitalGuideScreen");
+            Object scr = cls.getConstructor(net.minecraft.client.gui.screens.Screen.class).newInstance((Object) null);
+            if (scr instanceof net.minecraft.client.gui.screens.Screen s) {
+                mc.setScreen(s);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void equipClassicTestArmor(Minecraft mc) {
@@ -663,10 +743,12 @@ public final class ModernTekkitPT {
         for (String id : repo.getSelectedIds()) {
             if (!id.contains("Alpha-1.1.2_01") && !id.contains("Beta-1.6.6")) sel.add(id);
         }
-        if (repo.getAvailableIds().contains(targetPackId)) {
-            sel.add(targetPackId);
-        } else {
-            LOG.warn("[ModernTekkitPT-PackTest] Pack '{}' not found in available packs: {}", targetPackId, repo.getAvailableIds());
+        if (targetPackId != null && !targetPackId.isEmpty()) {
+            if (repo.getAvailableIds().contains(targetPackId)) {
+                sel.add(targetPackId);
+            } else {
+                LOG.warn("[ModernTekkitPT-PackTest] Pack '{}' not found in available packs: {}", targetPackId, repo.getAvailableIds());
+            }
         }
         repo.setSelected(sel);
         mc.options.updateResourcePacks(repo);
@@ -728,9 +810,20 @@ public final class ModernTekkitPT {
             sl.setBlockAndUpdate(base.offset(-5, 0, 2), Blocks.TALL_GRASS.defaultBlockState().setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER));
             sl.setBlockAndUpdate(base.offset(-5, 1, 2), Blocks.TALL_GRASS.defaultBlockState().setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
 
-            // Back classic block wall (Cobblestone, Mossy Cobble, Bricks, Oak Planks, Stone, Bookshelf, Gold/Iron/Diamond/Coal Ore, Crafting Table, Lit Furnace, Glass)
+            // Back classic block wall (row 0 = classic blocks, row 1 = ores, row 2 = ATM10 8.8 modded machines/ores!)
             Block[] row0 = {Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE, Blocks.BRICKS, Blocks.OAK_PLANKS, Blocks.STONE, Blocks.CRAFTING_TABLE, Blocks.FURNACE, Blocks.BOOKSHELF, Blocks.GLASS};
             Block[] row1 = {Blocks.COAL_ORE, Blocks.IRON_ORE, Blocks.GOLD_ORE, Blocks.DIAMOND_ORE, Blocks.REDSTONE_ORE, Blocks.COBBLESTONE, Blocks.BRICKS, Blocks.OAK_PLANKS, Blocks.OAK_LOG};
+            String[] modRow2Ids = {
+                    "allthemodium:allthemodium_ore",
+                    "allthemodium:vibranium_ore",
+                    "allthemodium:unobtainium_ore",
+                    "mekanism:metallurgic_infuser",
+                    "ae2:controller",
+                    "create:brass_casing",
+                    "powah:energizing_orb",
+                    "modern_industrialization:runic_enchantment_printer",
+                    "ars_nouveau:enchanting_apparatus"
+            };
             for (int i = 0; i < row0.length; i++) {
                 int x = i - 4;
                 BlockState s0 = row0[i].defaultBlockState();
@@ -740,8 +833,26 @@ public final class ModernTekkitPT {
                 }
                 sl.setBlockAndUpdate(base.offset(x, 0, 7), s0);
                 sl.setBlockAndUpdate(base.offset(x, 1, 7), row1[i].defaultBlockState());
-                sl.setBlockAndUpdate(base.offset(x, 2, 7), Blocks.OAK_PLANKS.defaultBlockState());
+                Block mb = net.minecraft.core.registries.BuiltInRegistries.BLOCK
+                        .getOptional(net.minecraft.resources.ResourceLocation.parse(modRow2Ids[i]))
+                        .orElse(Blocks.OAK_PLANKS);
+                sl.setBlockAndUpdate(base.offset(x, 2, 7), mb.defaultBlockState());
             }
+            // Sunken foreground Water + Submerged Kelp/Seagrass pool (x=2..5, z=1..3) to visually verify smooth water_still & kelp clamp!
+            for (int wx = 2; wx <= 5; wx++) {
+                for (int wz = 1; wz <= 3; wz++) {
+                    sl.setBlockAndUpdate(base.offset(wx, -3, wz), Blocks.SANDSTONE.defaultBlockState());
+                    sl.setBlockAndUpdate(base.offset(wx, -2, wz), Blocks.SAND.defaultBlockState());
+                    sl.setBlockAndUpdate(base.offset(wx, -1, wz), Blocks.WATER.defaultBlockState());
+                }
+            }
+            sl.setBlockAndUpdate(base.offset(3, -1, 2), Blocks.KELP.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(4, -1, 2), Blocks.SEAGRASS.defaultBlockState());
+            // Lantern + Soul Lantern + Campfire + Ender Chest alongside classic chests
+            sl.setBlockAndUpdate(base.offset(1, 0, 4), Blocks.ENDER_CHEST.defaultBlockState().setValue(net.minecraft.world.level.block.EnderChestBlock.FACING, Direction.NORTH));
+            sl.setBlockAndUpdate(base.offset(3, 0, 4), Blocks.CAMPFIRE.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(-4, 0, 4), Blocks.SOUL_LANTERN.defaultBlockState());
+            sl.setBlockAndUpdate(base.offset(4, 0, 4), Blocks.LANTERN.defaultBlockState());
             // Flush ladder on cobblestone + wall torches
             sl.setBlockAndUpdate(base.offset(-4, 0, 6), Blocks.LADDER.defaultBlockState().setValue(net.minecraft.world.level.block.LadderBlock.FACING, Direction.NORTH));
             sl.setBlockAndUpdate(base.offset(-4, 1, 6), Blocks.LADDER.defaultBlockState().setValue(net.minecraft.world.level.block.LadderBlock.FACING, Direction.NORTH));

@@ -408,21 +408,26 @@ public final class DigitalGuideScreen extends Screen {
         detailW = panelLeft + panelW - 6 - detailLeft;
         detailH = contentH;
 
-        // Footer action buttons
+        // Footer action buttons (responsive widths so buttons NEVER overlap at any GUI scale!)
+        int optW = Math.min(108, listW);
         addRenderableWidget(Button.builder(Component.literal("Pack Options (;)"),
                 b -> Minecraft.getInstance().setScreen(new PackOptionsScreen(this)))
-                .bounds(panelLeft + 6, footerY, 108, 18).build());
+                .bounds(panelLeft + 6, footerY, optW, 18).build());
 
+        int closeW = 50;
+        int rightAvail = Math.max(90, detailW - closeW - 8);
+        int jumpW = Math.max(54, (rightAvail - 4) / 2);
+        int askW = Math.max(46, rightAvail - jumpW - 4);
         btnJumpQuest = addRenderableWidget(Button.builder(Component.literal("Jump to Quests"),
                 b -> jumpToSelectedQuestChapter())
-                .bounds(detailLeft, footerY, 112, 18).build());
+                .bounds(detailLeft, footerY, jumpW, 18).build());
 
         btnAskAda = addRenderableWidget(Button.builder(Component.literal("Ask Ada (AI)"),
                 b -> askAdaAboutSelection())
-                .bounds(detailLeft + 116, footerY, 96, 18).build());
+                .bounds(detailLeft + jumpW + 4, footerY, askW, 18).build());
 
         addRenderableWidget(Button.builder(Component.literal("Close"), b -> onClose())
-                .bounds(panelLeft + panelW - 66, footerY, 60, 18).build());
+                .bounds(panelLeft + panelW - 6 - closeW, footerY, closeW, 18).build());
 
         if (!initialQuery.isEmpty() && activeTab == 0) {
             activeTab = 2; // jump straight to All Mods search when opened via /guide <term>
@@ -712,12 +717,18 @@ public final class DigitalGuideScreen extends Screen {
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        // Backdrop panel
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        super.renderBackground(g, mouseX, mouseY, partialTick);
+        // Draw crisp backdrop AFTER 1.21.1's menu blur so title, progress bar, and text stay razor-sharp!
         g.fill(panelLeft, panelTop, panelLeft + panelW, panelTop + panelH, 0xE60B111C);
         g.renderOutline(panelLeft, panelTop, panelW, panelH, 0xFF39A0ED);
+    }
 
-        // Header title & live overall FTB Quest progress bar
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        super.render(g, mouseX, mouseY, partialTick);
+
+        // Header title & live overall FTB Quest progress bar (drawn AFTER super.render so never blurred!)
         g.drawString(this.font, "ATM10 v8.8 Mod Encyclopedia & Quest Progress", panelLeft + 8, panelTop + 6, 0xFF7CE0FF, false);
 
         int barX = panelLeft + 8;
@@ -731,9 +742,9 @@ public final class DigitalGuideScreen extends Screen {
             }
             String progText = "Overall FTB Quest Progress: " + overallCompleted + " / " + overallTotal
                     + " (" + overallPercent + "%) across " + ftbChapters.size() + " chapters";
-            g.drawCenteredString(this.font, progText, barX + barW / 2, barY + 2, 0xFFFFFFFF);
+            g.drawCenteredString(this.font, trimToWidth(progText, barW - 6), barX + barW / 2, barY + 2, 0xFFFFFFFF);
         } else {
-            g.drawCenteredString(this.font, "Join a world or server to track live FTB Quest progress across all chapters",
+            g.drawCenteredString(this.font, trimToWidth("Join a world or server to track live FTB Quest progress", barW - 6),
                     barX + barW / 2, barY + 2, 0xFFB0C4DE);
         }
 
@@ -742,8 +753,6 @@ public final class DigitalGuideScreen extends Screen {
             Button tb = tabButtons[activeTab];
             g.fill(tb.getX(), tb.getY() + tb.getHeight(), tb.getX() + tb.getWidth(), tb.getY() + tb.getHeight() + 2, 0xFF55FFFF);
         }
-
-        super.render(g, mouseX, mouseY, partialTick);
 
         if (activeTab == 3) {
             renderControlsPane(g);
