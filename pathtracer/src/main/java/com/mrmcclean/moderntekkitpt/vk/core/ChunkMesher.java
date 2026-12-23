@@ -341,18 +341,22 @@ final class ChunkMesher {
                     } else if (shape == CROSS) {
                         int tile = info[entry * 9 + 3] & 0xFFFF;
                         int t = tint(word, 2, x, z, grass, foliage, entry);
+                        boolean topWaterlogged = ((word >> 16) & FLAG_WATERLOGGED) != 0 && !sameLiquid(9, x, y + 1, z);
+                        // Keep top-layer submerged kelp/seagrass strictly under the 0.875f water surface so grazing rays
+                        // always hit the water surface first and never show dark un-reflected tips poking into air.
+                        float topY = topWaterlogged ? 0.84f : 1.0f;
                         // two upright squares along the block's diagonals (pathtrace.comp's CROSS)
                         float[][][] diag = {{{0, 0, 0}, {1, 0, 1}, {1, 1, 1}, {0, 1, 0}}, {{0, 0, 1}, {1, 0, 0}, {1, 1, 0}, {0, 1, 1}}};
                         for (int k = 0; k < 2; k++) {
                             for (int c = 0; c < 4; c++) {
                                 float lx = diag[k][c][0], ly = diag[k][c][1], lz = diag[k][c][2];
-                                p[c][0] = x + lx; p[c][1] = y + ly; p[c][2] = z + lz;
+                                p[c][0] = x + lx; p[c][1] = y + (ly > 0.5f ? topY : 0f); p[c][2] = z + lz;
                                 uv[c][0] = k == 0 ? lx : 1 - lx;
                                 uv[c][1] = 1 - ly;
                             }
                             cutout.quad(p, uv, id, tile, KIND_CROSS, t, 0, 1, 0); // lit as if facing up, like the OpenGL tracer
                         }
-                        if (((word >> 16) & FLAG_WATERLOGGED) != 0 && !sameLiquid(9, x, y + 1, z)) {
+                        if (topWaterlogged) {
                             emitWaterloggedTop(x, y, z, p, uv, grass, foliage);
                         }
                     } else if (shape == BOX) {
@@ -436,7 +440,16 @@ final class ChunkMesher {
             p[c][2] = z + CORNER[1][c][2];
             uv[c] = faceUV(1, CORNER[1][c][0], ch[c], CORNER[1][c][2]);
         }
-        clear.quad(p, uv, 9, wTile, KIND_FACE, tint(wWord, 1, x, z, grass, foliage, waterEntry), 0f, 1f, 0f);
+        float qnx = 0f, qny = 1f, qnz = 0f;
+        float ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2];
+        float bx = p[3][0] - p[0][0], by = p[3][1] - p[0][1], bz = p[3][2] - p[0][2];
+        float sx = ay * bz - az * by, sy = az * bx - ax * bz, sz = ax * by - ay * bx;
+        float sl = (float) Math.sqrt(sx * sx + sy * sy + sz * sz);
+        if (sl > 1e-6f) {
+            if (sy < 0f) { sx = -sx; sy = -sy; sz = -sz; }
+            qnx = sx / sl; qny = sy / sl; qnz = sz / sl;
+        }
+        clear.quad(p, uv, 9, wTile, KIND_FACE, tint(wWord, 1, x, z, grass, foliage, waterEntry), qnx, qny, qnz);
     }
 
     /** Inverse of the 3 x 3 matrix with rows m0, m1, m2 (xyz), row-major. */

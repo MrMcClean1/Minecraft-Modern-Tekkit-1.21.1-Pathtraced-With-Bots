@@ -117,7 +117,8 @@ public final class BlockAtlas121 {
         registerFixed(Blocks.GRASS_BLOCK, ID_GRASS, 3, 2, 4, SHAPE_CUBE, 0, TINT_GRASS, 0x02, 0xFF5FA83C, 0xFF4D8E2E, 0);
         registerFixed(Blocks.DIRT, ID_DIRT, 3, 3, 3, SHAPE_CUBE, 0, TINT_NONE, 0, 0xFF866043, 0xFF6E4E36, 0);
         registerFixed(Blocks.OAK_SAPLING, 6, 6, 6, 6, SHAPE_CROSS, FLAG_CUTOUT, TINT_NONE, 0, 0xFF4E8C2E, 0xFF3E6E24, 0);
-        registerFixed(Blocks.WATER, ID_WATER, 9, 9, 9, SHAPE_LIQUID, FLAG_TRANSLUCENT, TINT_NONE, 0, 0xAA2F6EE5, 0xAA2458BF, 0);
+        registerFixed(Blocks.WATER, ID_WATER, 9, 9, 9, SHAPE_LIQUID, FLAG_TRANSLUCENT, TINT_NONE, 0, 0x993872D8, 0x993872D8, 0);
+        paintTileSmooth(9, 0x993872D8);
         registerFixed(Blocks.LAVA, ID_LAVA, 11, 11, 11, SHAPE_LIQUID, 0, TINT_NONE, 0, 0xFFFF5E14, 0xFFE63900, 15);
         registerFixed(Blocks.OAK_LEAVES, ID_LEAVES, 18, 18, 18, SHAPE_CUBE, FLAG_CUTOUT, TINT_FOLIAGE, 0x3F, 0xFF3E8E2E, 0xFF2E6B20, 0);
         paintTileFallback(19, 0xFF3E8E2E, 0xFF2E6B20, false);
@@ -198,7 +199,10 @@ public final class BlockAtlas121 {
         refreshRealSprite(Blocks.DIRT.defaultBlockState(), Direction.NORTH, 3, 0xFFFFFF, false);
         refreshRealSprite(Blocks.GRASS_BLOCK.defaultBlockState(), Direction.NORTH, 4, 0xFFFFFF, false);
         refreshRealSprite(Blocks.OAK_SAPLING.defaultBlockState(), Direction.NORTH, 6, 0xFFFFFF, false);
-        refreshRealSprite(Blocks.LAVA.defaultBlockState(), Direction.UP, 11, 0xFFFFFF, false);
+        refreshWaterSprite("minecraft:block/water_still", 9);
+        if (!refreshNamedBlockSprite("minecraft:block/lava_still", 11)) {
+            refreshRealSprite(Blocks.LAVA.defaultBlockState(), Direction.UP, 11, 0xFFFFFF, false);
+        }
         refreshRealSprite(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 18, 0xFFFFFF, false);
         refreshRealSpriteOpaque(Blocks.OAK_LEAVES.defaultBlockState(), Direction.UP, 19);
         refreshRealSprite(Blocks.GLASS.defaultBlockState(), Direction.NORTH, 20, 0xFFFFFF, false);
@@ -708,7 +712,11 @@ public final class BlockAtlas121 {
             fallbackTile = nextTile < GRID_COLS * GRID_COLS - 1 ? nextTile++ : 1;
             int rgb = deriveBlockColorRgb(st, ns, path, emission, mat);
             int cA = (translucent ? 0x88000000 : 0xFF000000) | rgb;
-            paintTileFallback(fallbackTile, cA, darkenArgb(cA, 0.84f), (flags & FLAG_CUTOUT) != 0 && shape == SHAPE_CUBE);
+            if (shape == SHAPE_LIQUID) {
+                paintTileSmooth(fallbackTile, cA);
+            } else {
+                paintTileFallback(fallbackTile, cA, darkenArgb(cA, 0.84f), (flags & FLAG_CUTOUT) != 0 && shape == SHAPE_CUBE);
+            }
             pendingTiles.add(fallbackTile);
         }
         for (int f = 0; f < 6; f++) {
@@ -788,15 +796,54 @@ public final class BlockAtlas121 {
         pendingTiles.add(tile);
     }
 
-    private void refreshNamedBlockSprite(String spriteLoc, int tile) {
+    private boolean refreshNamedBlockSprite(String spriteLoc, int tile) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null) return false;
+            var atlasTex = mc.getTextureAtlas(net.minecraft.world.inventory.InventoryMenu.BLOCK_ATLAS);
+            TextureAtlasSprite sp = atlasTex.apply(ResourceLocation.parse(spriteLoc));
+            if (sp != null && sp.contents() != null && !"missingno".equals(sp.contents().name().getPath())) {
+                return writeSpriteToTile(sp, tile, 0xFFFFFF, false);
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    /**
+     * Loads the active resource pack's real water_still sprite into tile 9 across ALL packs (Default, Alpha, Beta, custom).
+     * Automatically detects grayscale water textures (Vanilla 1.21.1) and applies natural water blue tint (0x3F76E4),
+     * while preserving already-colored water textures in custom/retro packs without double-tinting.
+     */
+    private void refreshWaterSprite(String spriteLoc, int tile) {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null) return;
             var atlasTex = mc.getTextureAtlas(net.minecraft.world.inventory.InventoryMenu.BLOCK_ATLAS);
             TextureAtlasSprite sp = atlasTex.apply(ResourceLocation.parse(spriteLoc));
-            if (sp != null && sp.contents() != null && !"missingno".equals(sp.contents().name().getPath())) {
-                writeSpriteToTile(sp, tile, 0xFFFFFF, false);
+            if (sp == null || sp.contents() == null || "missingno".equals(sp.contents().name().getPath())) return;
+            SpriteContents sc = sp.contents();
+            NativeImage img = sc.getOriginalImage();
+            if (img == null) return;
+            int sw = Math.max(1, Math.min(sc.width(), img.getWidth()));
+            int sh = Math.max(1, Math.min(sc.height(), img.getHeight()));
+            if (sh > sw) sh = sw; // sample frame 0 of vertical animated water_still strip
+            long chromaSum = 0;
+            long count = 0;
+            for (int y = 0; y < sh; y++) {
+                for (int x = 0; x < sw; x++) {
+                    int abgr = img.getPixelRGBA(x, y);
+                    int a = (abgr >>> 24) & 0xFF;
+                    if (a < 16) continue;
+                    int b = (abgr >>> 16) & 0xFF;
+                    int g = (abgr >>> 8) & 0xFF;
+                    int r = abgr & 0xFF;
+                    chromaSum += Math.abs(r - g) + Math.abs(g - b) + Math.abs(r - b);
+                    count++;
+                }
             }
+            boolean isGrayscale = count == 0 || (chromaSum / count) < 24;
+            int tintRgb = isGrayscale ? 0x3F76E4 : 0xFFFFFF;
+            writeSpriteToTile(sp, tile, tintRgb, true);
         } catch (Throwable ignored) {}
     }
 
@@ -844,8 +891,9 @@ public final class BlockAtlas121 {
             SpriteContents sc = sprite.contents();
             NativeImage img = sc.getOriginalImage();
             if (img == null) return false;
-            int sw = Math.max(1, sc.width());
-            int sh = Math.max(1, sc.height());
+            int sw = Math.max(1, Math.min(sc.width(), img.getWidth()));
+            int sh = Math.max(1, Math.min(sc.height(), img.getHeight()));
+            if (sh > sw) sh = sw; // sample square frame 0 if animated vertical strip
             int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
             int ty = (tile >> GRID_SHIFT) * TILE_PX;
             int tr = (tintRgb >> 16) & 0xFF, tg = (tintRgb >> 8) & 0xFF, tb = tintRgb & 0xFF;
@@ -932,6 +980,16 @@ public final class BlockAtlas121 {
         if (emission >= 12) return 0xFFE28A;
         MapColor mc = st.getBlock().defaultMapColor();
         return (mc != null && mc.col != 0) ? (mc.col & 0xFFFFFF) : ((mat & MAT_METAL) != 0 ? 0x9AA4B0 : 0x808080);
+    }
+
+    private void paintTileSmooth(int tile, int argb) {
+        int tx = (tile & (GRID_COLS - 1)) * TILE_PX;
+        int ty = (tile >> GRID_SHIFT) * TILE_PX;
+        for (int y = 0; y < TILE_PX; y++) {
+            for (int x = 0; x < TILE_PX; x++) {
+                atlas[(ty + y) * ATLAS_W + (tx + x)] = argb;
+            }
+        }
     }
 
     private void paintTileFallback(int tile, int argbA, int argbB, boolean cutoutPattern) {

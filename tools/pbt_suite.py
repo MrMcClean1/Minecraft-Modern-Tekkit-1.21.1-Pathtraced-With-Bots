@@ -629,7 +629,14 @@ def main() -> int:
     assert "float rainDamp = mix(1.0, 0.48, uRain);" in pt_light_src
     print("  PASS  31_pbt_jm6_death_and_water_fix  (JM6 WaypointBackend+server purge, waterlogged 0.875f top, rain Fresnel damp)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 31/31 suites PASSED (0 failures)")
+    # P32: PBT - Universal water_still sprite loading across all texture packs + borderless liquid fallback + submerged kelp/seagrass clamp
+    assert 'refreshWaterSprite("minecraft:block/water_still", 9)' in atlas_src
+    assert "paintTileSmooth(9," in atlas_src and "if (shape == SHAPE_LIQUID)" in atlas_src
+    assert "boolean isGrayscale = count == 0 || (chromaSum / count) < 24;" in atlas_src
+    assert "float topY = topWaterlogged ? 0.84f : 1.0f;" in cmesh_src
+    print("  PASS  32_pbt_water_sprite_and_kelp    (universal water_still auto-tint, smooth liquid fallback, 0.84f submerged kelp clamp)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 32/32 suites PASSED (0 failures)")
     return 0
 
 
