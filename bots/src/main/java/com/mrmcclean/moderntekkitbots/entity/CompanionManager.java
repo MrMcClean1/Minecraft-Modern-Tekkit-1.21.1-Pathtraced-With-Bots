@@ -110,7 +110,7 @@ public final class CompanionManager {
     private volatile boolean silentUnlessSpokenTo = true;
     private volatile boolean showBotsInTabList = true;
     private volatile boolean showBotsOnMinimap = true;
-    private volatile boolean pureAiMode = true;
+    private volatile boolean pureAiMode = false;
     private volatile boolean overnightTrainingEnabled = false;
 
     public CompanionManager(Path configDir, Path gameDir) {
@@ -601,10 +601,13 @@ public final class CompanionManager {
                 continue;
             }
 
-            // Standard Hybrid Mode: advance along active Rust 3D A* path every 4 ticks
+            // Standard 3-Layer Hybrid Mode: advance along active Rust 3D A* path every 4 ticks
             if (serverTick % 4 == 0 && bot.pathIndex < bot.currentPath.size()) {
                 BlockPos next = bot.currentPath.get(bot.pathIndex++);
                 bot.player.moveTo(next.getX() + 0.5, next.getY(), next.getZ() + 0.5, bot.player.getYRot(), 0f);
+            } else if (BotConfig.SELECTIVE_MICRO_AI.get() && bot.pathIndex >= bot.currentPath.size() && shouldUseSelectiveMicroAi(bot)) {
+                // Chain-of-Action handoff: 0.8b handles close-range combat & free foraging while 4B+Rust own complex modded tasks
+                tickPureAiBot(server, bot, false);
             }
             long gapTicks = 20L * BotConfig.PLAN_INTERVAL_SECONDS.get();
             if (serverTick >= bot.nextPlanTick) {
@@ -612,6 +615,19 @@ public final class CompanionManager {
                 runAutonomousPlan(server, bot, null);
             }
         }
+    }
+
+    private boolean shouldUseSelectiveMicroAi(BotState bot) {
+        String g = bot.activeGoal == null ? "" : bot.activeGoal.toLowerCase(Locale.ROOT);
+        if (g.isEmpty() || g.startsWith("idle") || g.startsWith("explore") || g.startsWith("defend")
+                || g.startsWith("survive") || g.startsWith("pure_ai")) {
+            return true;
+        }
+        // Also engage 0.8b fluid combat/evasion whenever a hostile mob is within 6 blocks
+        ServerLevel lvl = bot.player.serverLevel();
+        if (!lvl.isLoaded(bot.player.blockPosition())) return false;
+        var box = bot.player.getBoundingBox().inflate(6.0, 3.0, 6.0);
+        return !lvl.getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, box, e -> e.isAlive()).isEmpty();
     }
 
     private void tickPureAiBot(MinecraftServer server, BotState bot, boolean overnight) {

@@ -28,6 +28,7 @@ public final class BotConfig {
 
     // Pure-AI Raw Motor Control, Verified Replay Recorder & Overnight Server Training
     public static final ModConfigSpec.BooleanValue PURE_AI_MODE_DEFAULT;
+    public static final ModConfigSpec.BooleanValue SELECTIVE_MICRO_AI;
     public static final ModConfigSpec.ConfigValue<String> PURE_AI_MODEL;
     public static final ModConfigSpec.IntValue PURE_AI_DECISION_INTERVAL_TICKS;
     public static final ModConfigSpec.BooleanValue REPLAY_RECORDING_ENABLED;
@@ -109,8 +110,10 @@ public final class BotConfig {
         b.pop();
 
         b.push("pure_ai_learning");
-        PURE_AI_MODE_DEFAULT = b.comment("Drive companion bots purely from raw AI motor outputs (WASD, look, jump, attack, use) paired with 2-tier 4B strategic goals (default true; toggle anytime with /bot pureai).")
-                .define("pureAiModeDefault", true);
+        PURE_AI_MODE_DEFAULT = b.comment("Drive companion bots 100% from raw AI motor outputs online (default false: 3-Layer Hybrid with selective 0.8B micro-AI is recommended; overnight still uses Pure-AI automatically).")
+                .define("pureAiModeDefault", false);
+        SELECTIVE_MICRO_AI = b.comment("Chain-of-Action 3-Layer Hybrid: in normal Hybrid mode, hand off close-range combat (hostile within 6m) and idle/explore micro-foraging to minecraft-qwen:0.8b while 4B + Rust FFM + NeoForge Capabilities handle pathing, crafting, and machines (default true).")
+                .define("selectiveMicroAi", true);
         PURE_AI_MODEL = b.comment("Fast lightweight model used for Pure-AI raw motor control (e.g. atm10-pureai:0.8b or minecraft-qwen:0.8b; falls back to ollama.model).")
                 .define("pureAiModel", "minecraft-qwen:0.8b");
         PURE_AI_DECISION_INTERVAL_TICKS = b.comment("Minimum server ticks between Pure-AI motor decisions when players are online (10 = 2 Hz).")
