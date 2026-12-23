@@ -627,13 +627,28 @@ public final class CompanionManager {
         if (ps.activeAction != null && ps.ticksRemaining > 0) {
             PureAiController.tickRawMotor(level, bot.player, ps, overnight);
             if (ps.ticksRemaining <= 0) {
-                // Action chunk completed -> score verifiable Minecraft reward and stream to ReplayRecorder
+                // Action chunk completed -> build next obs (also refreshes nearest target dist), score shaped reward, record history
+                long chunkKey = net.minecraft.world.level.ChunkPos.asLong(bot.player.blockPosition());
+                boolean newChunk = ps.visitedChunks.add(chunkKey);
+                String nextObs = PureAiController.buildObservation(level, bot.player, bot.activeGoal, ps.lastReward, ps.lastOutcome, ps);
+                double distClosed = (ps.startNearestTargetDist > 0.0 && ps.currentNearestTargetDist > 0.0)
+                        ? (ps.startNearestTargetDist - ps.currentNearestTargetDist)
+                        : 0.0;
+                boolean repeatFail = ps.consecutiveFails >= 2;
                 ReplayRecorder.StateSnapshot afterSnap = ReplayRecorder.StateSnapshot.capture(bot.player, serverTick);
-                ReplayRecorder.RewardBreakdown reward = ReplayRecorder.computeVerifiableReward(
-                        ps.startSnapshot, afterSnap, ps.chunkAttemptedAction, ps.chunkActionSucceeded);
+                ReplayRecorder.RewardBreakdown reward = ReplayRecorder.computeShapedReward(
+                        ps.startSnapshot,
+                        afterSnap,
+                        ps.chunkAttemptedAction,
+                        ps.chunkActionSucceeded,
+                        distClosed,
+                        repeatFail,
+                        newChunk,
+                        ps.sessionItemCounts
+                );
                 ps.lastReward = reward.total();
                 ps.lastOutcome = reward.outcome();
-                String nextObs = PureAiController.buildObservation(level, bot.player, bot.activeGoal, ps.lastReward, ps.lastOutcome);
+                ps.recordHistory(ps.activeAction, reward.outcome(), reward.reason());
                 replayRecorder.recordPureAiStep(
                         bot.name,
                         ps.lastModelUsed,
@@ -653,6 +668,29 @@ public final class CompanionManager {
             return;
         }
 
+        // 1b. Two-Tier Strategic Planner (atm10-qwen:4b every 60-90s sets a concrete ATM10 sub-goal for 0.8b motor)
+        long stratGap = overnight ? 1800L : 1200L; // 90s overnight, 60s active play
+        if (!ps.plannerInFlight && serverTick >= ps.nextStrategicPlanTick) {
+            ps.plannerInFlight = true;
+            ps.nextStrategicPlanTick = serverTick + stratGap;
+            BlockPos bp = bot.player.blockPosition();
+            String mems = RustCore.memQuery(memHandle, bot.name, bot.activeGoal + " " + bot.name, 3);
+            String stateCtx = "Pos=" + bp.toShortString()
+                    + ", Health=" + (int) bot.player.getHealth() + "/20"
+                    + ", Goal=" + bot.activeGoal
+                    + ", Inventory=" + summarizeInventory(bot.player);
+            OllamaAgent.planAsync(bot.name, stateCtx, mems, null).thenAccept(plan -> {
+                server.execute(() -> {
+                    ps.plannerInFlight = false;
+                    if (plan != null && !"idle".equals(plan.tool())) {
+                        String sub = plan.tool() + (plan.target().isEmpty() ? "" : ":" + plan.target());
+                        ps.strategicSubGoal = sub;
+                        bot.activeGoal = sub;
+                    }
+                });
+            });
+        }
+
         // 2. Request next raw motor chunk asynchronously from Ollama when interval elapsed
         int interval = overnight
                 ? BotConfig.OVERNIGHT_STEP_INTERVAL_TICKS.get()
@@ -661,7 +699,8 @@ public final class CompanionManager {
 
         ps.requestInFlight = true;
         ps.nextDecisionTick = serverTick + interval;
-        String obs = PureAiController.buildObservation(level, bot.player, bot.activeGoal, ps.lastReward, ps.lastOutcome);
+        String obs = PureAiController.buildObservation(level, bot.player, bot.activeGoal, ps.lastReward, ps.lastOutcome, ps);
+        final double startTargetDist = ps.currentNearestTargetDist;
         ReplayRecorder.StateSnapshot startSnap = ReplayRecorder.StateSnapshot.capture(bot.player, serverTick);
 
         PureAiController.requestMotorActionAsync(bot.name, obs, ps).thenAccept(action -> {
@@ -675,7 +714,10 @@ public final class CompanionManager {
                 ps.chunkAttemptedAction = false;
                 ps.startObs = obs;
                 ps.startSnapshot = startSnap;
-                bot.activeGoal = overnight ? "overnight_pure_ai" : "pure_ai_motor";
+                ps.startNearestTargetDist = startTargetDist;
+                if (ps.strategicSubGoal == null || ps.strategicSubGoal.isBlank()) {
+                    bot.activeGoal = overnight ? "overnight_pure_ai" : "pure_ai_motor";
+                }
                 if (!overnight && !silentUnlessSpokenTo && action.say() != null && !action.say().isBlank()) {
                     sayQuietOrBroadcast(server, bot, action.say(), true);
                 }

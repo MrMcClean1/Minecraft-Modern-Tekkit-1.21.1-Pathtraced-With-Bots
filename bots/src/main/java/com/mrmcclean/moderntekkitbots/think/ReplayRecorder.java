@@ -270,6 +270,87 @@ public final class ReplayRecorder {
         return new RewardBreakdown(reward, outcome, reasonStr, rawGain, craftedGain, xpDelta, dist, damageTaken);
     }
 
+    /**
+     * Progression-shaped reward scorer with anti-farming decay, first-time item discovery bonus,
+     * target-approach shaping, new-chunk exploration bonus, and repeated-stuck penalty.
+     */
+    public static RewardBreakdown computeShapedReward(
+            StateSnapshot before,
+            StateSnapshot after,
+            boolean attemptedAction,
+            boolean actionSucceeded,
+            double targetDistClosed,
+            boolean repeatedSameFail,
+            boolean newChunkVisited,
+            Map<String, Integer> sessionItemCounts
+    ) {
+        RewardBreakdown base = computeVerifiableReward(before, after, attemptedAction, actionSucceeded);
+        if (before == null || after == null) return base;
+
+        double shaped = base.total();
+        StringBuilder extra = new StringBuilder(base.reason());
+
+        // 1. First-time item discovery bonus + anti-farming decay on repetitive common bulk blocks
+        if (sessionItemCounts != null) {
+            for (var e : after.inventoryCounts().entrySet()) {
+                int prev = before.inventoryCounts().getOrDefault(e.getKey(), 0);
+                int delta = e.getValue() - prev;
+                if (delta <= 0) continue;
+                int seenBefore = sessionItemCounts.getOrDefault(e.getKey(), 0);
+                sessionItemCounts.put(e.getKey(), seenBefore + delta);
+                if (seenBefore == 0) {
+                    shaped += 0.75;
+                    extra.append(" +new_item");
+                } else if (isCommonBulkBlock(e.getKey()) && seenBefore >= 12) {
+                    // Decay raw farming reward after 12 cobblestone/dirt/stone so bots progress instead of digging a pit
+                    double decay = seenBefore >= 32 ? 0.85 : 0.55;
+                    shaped -= Math.min(2.5, delta * decay);
+                    extra.append(" -farm_decay");
+                }
+            }
+        }
+
+        // 2. Target-approach progress shaping (closing distance to nearest log/ore/machine without damage)
+        if (targetDistClosed >= 0.6 && base.damageTaken() <= 0.01 && !after.dead()) {
+            shaped += 0.25;
+            extra.append(" +approach");
+        }
+
+        // 3. New chunk exploration bonus
+        if (newChunkVisited && base.damageTaken() <= 0.01 && !after.dead()) {
+            shaped += 0.40;
+            extra.append(" +explore");
+        }
+
+        // 4. Extra penalty for repeating the exact same failed/stuck move 2+ times in a row
+        if (repeatedSameFail && base.rawItemsGained() == 0 && base.craftedItemsGained() == 0 && !actionSucceeded) {
+            shaped -= 0.40;
+            extra.append(" -repeat_stuck");
+        }
+
+        shaped = Math.round(shaped * 1000.0) / 1000.0;
+        String outcome = (shaped >= 0.45) ? "win" : ((shaped <= -0.35) ? "fail" : "neutral");
+        return new RewardBreakdown(
+                shaped,
+                outcome,
+                extra.toString().trim(),
+                base.rawItemsGained(),
+                base.craftedItemsGained(),
+                base.xpLevelsGained(),
+                base.distanceMoved(),
+                base.damageTaken()
+        );
+    }
+
+    private static boolean isCommonBulkBlock(String itemId) {
+        if (itemId == null) return false;
+        String low = itemId.toLowerCase(java.util.Locale.ROOT);
+        return low.endsWith(":cobblestone") || low.endsWith(":stone") || low.endsWith(":dirt")
+                || low.endsWith(":sand") || low.endsWith(":gravel") || low.endsWith(":cobbled_deepslate")
+                || low.endsWith(":netherrack") || low.endsWith(":andesite") || low.endsWith(":diorite")
+                || low.endsWith(":granite") || low.endsWith(":tuff");
+    }
+
     public static boolean isCraftedOrHighValueItem(String itemId) {
         if (itemId == null) return false;
         String low = itemId.toLowerCase(java.util.Locale.ROOT);

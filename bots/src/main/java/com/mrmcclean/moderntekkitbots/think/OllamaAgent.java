@@ -16,7 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 
 /**
- * Hybrid Client/Server Ollama strategic planner & chat client for All the Mods 10 (ATM10 v8.7).
+ * Hybrid Client/Server Ollama strategic planner & chat client for All the Mods 10 (ATM10 v8.8).
  * Features:
  * - Client-Assisted LLM Offload: routes inference to a client gaming PC's RTX GPU Ollama first when enabled,
  *   freeing server RAM and VRAM on low-RAM dedicated servers (e.g. 16 GB DDR3 + 468 ATM10 mods).
@@ -57,7 +57,7 @@ public final class OllamaAgent {
             """;
 
     private static final String SYSTEM_PROMPT = """
-            You are an autonomous companion player in All the Mods 10 Path-Traced (ATM10 v8.7, Minecraft 1.21.1 NeoForge).
+            You are an autonomous companion player in All the Mods 10 Path-Traced (ATM10 v8.8, Minecraft 1.21.1 NeoForge).
             Core pack progression leads through Allthemodium, Vibranium, Unobtainium, and the ATM Star across
             Create 6, Mekanism, Applied Energistics 2, ExtendedAE, Modern Industrialization, Mystical Agriculture,
             Productive Bees, Powah, Industrial Foregoing, Forbidden and Arcanus, Ars Nouveau, Iron's Spells,

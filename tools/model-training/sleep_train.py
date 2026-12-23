@@ -42,13 +42,14 @@ EXAMPLE_CFG = SCRIPT_DIR / "sleep_config.example.json"
 LOCAL_CFG = SCRIPT_DIR / "sleep_config.local.json"
 
 PURE_AI_SYSTEM_PROMPT = (
-    "You are a Pure-AI Minecraft 1.21.1 (ATM10) agent outputting RAW MOTOR CONTROLS directly.\n"
+    "You are a Pure-AI Minecraft 1.21.1 (ATM10 v8.8) agent outputting RAW MOTOR CONTROLS directly.\n"
     "No scripted pathfinder or auto-miner is active: your outputs move, turn, jump, mine, fight, and eat.\n"
     "Voxel legend: .=air #=solid W=water L=lava O=ore T=log M=machine/chest H=hazard ?=unloaded.\n"
-    "Maximize verifiable survival and resource progress: approach trees/ores/items, look directly at them,\n"
-    "attack=true to mine logs/ores or fight nearby hostiles (!), jump over 1-block ledges, avoid lava/hazards,\n"
-    "and use=true while holding food when HP is low. Leave say=\"\" unless directly asked to speak.\n"
-    "Output valid JSON matching the exact motor schema."
+    "Use TARGETS bearings (deg: +right, -left) to turn toward logs/ores/drops and walk to them;\n"
+    "use NEXT for your current progression objective; check HIST and if stuck or missing, turn >=40 deg and move!\n"
+    "Maximize verifiable survival and resource progress: attack=true only when looking at a target/mob,\n"
+    "jump over 1-block ledges, avoid lava/hazards, and use=true while holding food when HP is low.\n"
+    "Leave say=\"\" unless directly asked to speak. Output valid JSON matching the exact motor schema."
 )
 
 PLANNER_SYSTEM_PROMPT = (
@@ -151,9 +152,14 @@ def score_motor_completion(observation: str, completion: str) -> float:
         if act["use"] or act["forward"] <= 0:
             score += 0.55
 
-    # 3. Looking directly at log or ore -> mine it
+    # 3. Looking directly at log or ore -> mine it (check LOOK line specifically, not TARGETS compass!)
+    look_line = ""
+    for ln in obs_low.splitlines():
+        if ln.startswith("look "):
+            look_line = ln
+            break
     looking_at_resource = any(
-        tok in obs_low for tok in ("look oak_log@", "look birch_log@", "look spruce_log@", "_ore@", "_log@")
+        tok in look_line for tok in ("look oak_log@", "look birch_log@", "look spruce_log@", "_ore@", "_log@")
     )
     if looking_at_resource:
         if act["attack"]:
@@ -167,7 +173,24 @@ def score_motor_completion(observation: str, completion: str) -> float:
         if act["attack"] or act["forward"] == -1 or abs(act["dyaw"]) >= 20.0:
             score += 0.45
 
-    # 5. Penalize dead no-op (no movement, no turn, no action)
+    # 5. Stuck-loop recovery check (HIST shows !STUCK -> must turn sharply or move, not whiff attack in place)
+    if "!stuck" in obs_low:
+        if abs(act["dyaw"]) >= 30.0 or act["forward"] != 0:
+            score += 0.45
+        elif act["attack"] and act["forward"] == 0:
+            score -= 0.50
+
+    # 6. Target bearing alignment check (TARGETS: ... (+45d) or (-40d) -> turn in the right sign direction)
+    m_tgt = re.search(r"targets:[^\n]*\(([+-]\d+)d\)", obs_low)
+    if m_tgt and not looking_at_resource:
+        deg = int(m_tgt.group(1))
+        if abs(deg) >= 20:
+            if (deg > 0 and act["dyaw"] >= 10.0) or (deg < 0 and act["dyaw"] <= -10.0):
+                score += 0.35
+        elif act["forward"] > 0:
+            score += 0.25
+
+    # 7. Penalize dead no-op (no movement, no turn, no action)
     if (
         act["forward"] == 0
         and act["strafe"] == 0

@@ -34,9 +34,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -92,6 +97,7 @@ public final class PureAiController {
 
     public static final class PureAiState {
         public volatile boolean requestInFlight = false;
+        public volatile boolean plannerInFlight = false;
         public MotorAction activeAction = null;
         public int ticksRemaining = 0;
         public int totalChunkTicks = 10;
@@ -102,11 +108,51 @@ public final class PureAiController {
         public double lastReward = 0.0;
         public String lastOutcome = "neutral";
         public long nextDecisionTick = 0;
+        public long nextStrategicPlanTick = 0;
+        public String strategicSubGoal = "";
         public String lastModelUsed = "";
         public BlockPos anchorOrigin = null;
         public boolean overnightChunksForced = false;
         public int forcedCenterCx = 0;
         public int forcedCenterCz = 0;
+        // Short-term episodic action history (breaks stuck/whiff loops)
+        public final ArrayDeque<String> recentHistory = new ArrayDeque<>(5);
+        public String lastActionSig = "";
+        public int consecutiveFails = 0;
+        // Target approach & anti-farming progression tracking
+        public double startNearestTargetDist = -1.0;
+        public double currentNearestTargetDist = -1.0;
+        public final Map<String, Integer> sessionItemCounts = new HashMap<>();
+        public final Set<Long> visitedChunks = new HashSet<>();
+
+        public void recordHistory(MotorAction act, String outcome, String reason) {
+            if (act == null) return;
+            StringBuilder s = new StringBuilder(24);
+            if (act.forward() > 0) s.append("fwd");
+            else if (act.forward() < 0) s.append("back");
+            if (act.strafe() != 0) s.append(act.strafe() > 0 ? "+R" : "+L");
+            if (Math.abs(act.dyaw()) >= 10f) s.append(act.dyaw() > 0 ? "+turnR" : "+turnL");
+            if (act.jump()) s.append("+jmp");
+            if (act.attack()) s.append("+atk");
+            if (act.use()) s.append("+use");
+            if (s.isEmpty()) s.append("wait");
+            String sig = s.toString();
+            boolean failed = "fail".equals(outcome) || (reason != null && (reason.contains("-stuck") || reason.contains("-act_miss")));
+            if (failed && sig.equals(lastActionSig)) {
+                consecutiveFails++;
+            } else if (failed) {
+                consecutiveFails = 1;
+            } else {
+                consecutiveFails = 0;
+            }
+            lastActionSig = sig;
+            String shortReason = (reason == null || reason.isBlank()) ? outcome : reason.split("\\s+")[0];
+            String entry = sig + "->" + shortReason;
+            if (recentHistory.size() >= 4) {
+                recentHistory.pollFirst();
+            }
+            recentHistory.addLast(entry);
+        }
     }
 
     public static final String MOTOR_SCHEMA_JSON = """
@@ -131,19 +177,20 @@ public final class PureAiController {
             """;
 
     public static final String PURE_AI_SYSTEM_PROMPT = """
-            You are a Pure-AI Minecraft 1.21.1 (ATM10) agent outputting RAW MOTOR CONTROLS directly.
+            You are a Pure-AI Minecraft 1.21.1 (ATM10 v8.8) agent outputting RAW MOTOR CONTROLS directly.
             No scripted pathfinder or auto-miner is active: your outputs move, turn, jump, mine, fight, and eat.
             Voxel legend: .=air #=solid W=water L=lava O=ore T=log M=machine/chest H=hazard ?=unloaded.
-            Maximize verifiable survival and resource progress: approach trees/ores/items, look directly at them,
-            attack=true to mine logs/ores or fight nearby hostiles (!), jump over 1-block ledges, avoid lava/hazards,
-            and use=true while holding food when HP is low. Leave say="" unless directly asked to speak.
-            Output valid JSON matching the exact motor schema.
+            Use TARGETS bearings (deg: +right, -left) to turn toward logs/ores/drops and walk to them;
+            use NEXT for your current progression objective; check HIST and if stuck or missing, turn >=40 deg and move!
+            Maximize verifiable survival and resource progress: attack=true only when looking at a target/mob,
+            jump over 1-block ledges, avoid lava/hazards, and use=true while holding food when HP is low.
+            Leave say="" unless directly asked to speak. Output valid JSON matching the exact motor schema.
             """;
 
     private PureAiController() {}
 
     /**
-     * Builds a compact egocentric observation (~120-180 tokens) using ONLY loaded chunks (zero sync chunk gen).
+     * Backward-compatible 5-arg overload for callers and tests without PureAiState.
      */
     public static String buildObservation(
             ServerLevel level,
@@ -152,11 +199,31 @@ public final class PureAiController {
             double lastReward,
             String lastOutcome
     ) {
+        return buildObservation(level, agent, goal, lastReward, lastOutcome, null);
+    }
+
+    /**
+     * Builds a compact egocentric observation (~160-230 tokens) using ONLY loaded chunks (zero sync chunk gen),
+     * enriched with nearest resource bearings (TARGETS), 2-tier progression objective (NEXT), and short-term
+     * action/outcome memory (HIST) to prevent stuck/whiff loops.
+     */
+    public static String buildObservation(
+            ServerLevel level,
+            ServerPlayer agent,
+            String goal,
+            double lastReward,
+            String lastOutcome,
+            PureAiState state
+    ) {
         BlockPos feet = agent.blockPosition();
         float yaw = Mth.wrapDegrees(agent.getYRot());
         float pitch = Mth.clamp(agent.getXRot(), -90f, 90f);
 
-        StringBuilder sb = new StringBuilder(512);
+        String effectiveGoal = (state != null && state.strategicSubGoal != null && !state.strategicSubGoal.isBlank())
+                ? state.strategicSubGoal
+                : (goal == null || goal.isEmpty() ? "survive_gather" : goal);
+
+        StringBuilder sb = new StringBuilder(640);
         sb.append("SELF pos=").append(feet.getX()).append(',').append(feet.getY()).append(',').append(feet.getZ())
                 .append(" yaw=").append((int) yaw).append(" pitch=").append((int) pitch)
                 .append(" hp=").append((int) agent.getHealth()).append("/20")
@@ -165,13 +232,25 @@ public final class PureAiController {
                 .append(" water=").append(agent.isInWater() ? 1 : 0)
                 .append(" slot=").append(agent.getInventory().selected)
                 .append(" held=").append(shortItemName(agent.getMainHandItem()))
-                .append(" goal=").append(goal == null || goal.isEmpty() ? "survive_gather" : goal)
+                .append(" goal=").append(effectiveGoal)
                 .append(" last_r=").append(String.format(Locale.ROOT, "%.2f", lastReward))
                 .append("(").append(lastOutcome).append(")\n");
 
         // Look raycast (max 5 blocks, loaded chunks only)
         String lookTarget = raycastLookTarget(level, agent, 5.0);
         sb.append("LOOK ").append(lookTarget).append('\n');
+
+        // 2-tier progression next step (fast deterministic inventory check + 4B strategic hint)
+        sb.append("NEXT: ").append(computeNextProgressionStep(agent, state)).append('\n');
+
+        // Short-term action history (breaks repeated miss/stuck loops)
+        if (state != null && !state.recentHistory.isEmpty()) {
+            sb.append("HIST: ").append(String.join(" | ", state.recentHistory));
+            if (state.consecutiveFails >= 2) {
+                sb.append(" !STUCK(turn>=45d&move)");
+            }
+            sb.append('\n');
+        }
 
         // Compact egocentric 5x3x5 local voxel grid rotated to agent's horizontal facing
         double yawRad = Math.toRadians(yaw);
@@ -200,6 +279,12 @@ public final class PureAiController {
                 }
             }
             sb.append('\n');
+        }
+
+        // Fast loaded-chunk compass scan (radius 10, y -2..+3) for nearest log, ore, and machine/chest
+        String targetsLine = scanNearbyResourceTargets(level, agent, yaw, state);
+        if (!targetsLine.isEmpty()) {
+            sb.append("TARGETS:").append(targetsLine).append('\n');
         }
 
         // Nearest 6 entities within 14 blocks
@@ -239,6 +324,124 @@ public final class PureAiController {
             }
         }
         return sb.toString();
+    }
+
+    private static String computeNextProgressionStep(ServerPlayer agent, PureAiState state) {
+        int logs = 0, planks = 0, cobble = 0, iron = 0, osmium = 0;
+        boolean hasWoodPick = false, hasStonePick = false, hasIronPick = false, hasTable = false, hasFurnace = false;
+        for (ItemStack st : agent.getInventory().items) {
+            if (st.isEmpty()) continue;
+            String p = shortItemName(st);
+            if (p.endsWith("_log") || p.endsWith("_stem")) logs += st.getCount();
+            else if (p.endsWith("_planks")) planks += st.getCount();
+            else if (p.equals("cobblestone") || p.equals("cobbled_deepslate")) cobble += st.getCount();
+            else if (p.equals("raw_iron") || p.equals("iron_ingot") || p.equals("iron_ore")) iron += st.getCount();
+            else if (p.contains("osmium")) osmium += st.getCount();
+            else if (p.equals("wooden_pickaxe")) hasWoodPick = true;
+            else if (p.equals("stone_pickaxe")) hasStonePick = true;
+            else if (p.equals("iron_pickaxe") || p.equals("diamond_pickaxe") || p.contains("allthemodium_pickaxe")) hasIronPick = true;
+            else if (p.equals("crafting_table")) hasTable = true;
+            else if (p.equals("furnace")) hasFurnace = true;
+        }
+        String strat = (state != null && state.strategicSubGoal != null && !state.strategicSubGoal.isBlank())
+                ? ("[" + state.strategicSubGoal + "] ")
+                : "";
+        if (logs < 4 && planks < 8 && !hasWoodPick && !hasStonePick && !hasIronPick) {
+            return strat + "chop logs (" + logs + "/4) for crafting_table & pickaxe";
+        }
+        if (cobble < 8 && !hasStonePick && !hasIronPick) {
+            return strat + "mine cobblestone (" + cobble + "/8) for stone_pickaxe & furnace";
+        }
+        if (iron < 3 && !hasIronPick) {
+            return strat + "find & mine iron_ore/coal_ore (" + iron + "/3 iron)";
+        }
+        if (osmium < 4) {
+            return strat + "mine osmium_ore/certus_quartz (" + osmium + "/4) for Mekanism & AE2";
+        }
+        if (!hasTable || !hasFurnace) {
+            return strat + "gather wood/stone & craft tools/furnace";
+        }
+        return strat + "explore new chunks, mine ATM10 ores & collect drops";
+    }
+
+    /**
+     * Fast loaded-chunk compass scan (radius 10, y -2..+3, zero chunk loads) for nearest log, ore, and machine/chest.
+     * Returns compact bearing tags like " oak_log@4.2m(+35d) iron_ore@6.8m(-20d)" and updates state.currentNearestTargetDist.
+     */
+    private static String scanNearbyResourceTargets(ServerLevel level, ServerPlayer agent, float yaw, PureAiState state) {
+        BlockPos feet = agent.blockPosition();
+        BlockPos.MutableBlockPos cur = new BlockPos.MutableBlockPos();
+
+        BlockPos bestLog = null; String bestLogName = ""; double bestLogD2 = Double.MAX_VALUE;
+        BlockPos bestOre = null; String bestOreName = ""; double bestOreD2 = Double.MAX_VALUE;
+        BlockPos bestMach = null; String bestMachName = ""; double bestMachD2 = Double.MAX_VALUE;
+
+        // Stride-1 near (<=6), stride-2 outer (7..10) keeps scan under ~0.04ms per decision
+        for (int dy = -2; dy <= 3; dy++) {
+            int wy = feet.getY() + dy;
+            for (int dx = -10; dx <= 10; dx++) {
+                int stepZ = (Math.abs(dx) > 6) ? 2 : 1;
+                for (int dz = -10; dz <= 10; dz += stepZ) {
+                    if (dx == 0 && dz == 0 && dy == 0) continue;
+                    int wx = feet.getX() + dx;
+                    int wz = feet.getZ() + dz;
+                    cur.set(wx, wy, wz);
+                    if (!level.isLoaded(cur)) continue;
+                    BlockState bs = level.getBlockState(cur);
+                    if (bs.isAir()) continue;
+                    char c = classifyVoxelChar(bs);
+                    if (c != 'T' && c != 'O' && c != 'M') continue;
+                    double d2 = dx * dx + dy * dy + dz * dz;
+                    if (c == 'T' && d2 < bestLogD2) {
+                        bestLogD2 = d2;
+                        bestLog = cur.immutable();
+                        var k = BuiltInRegistries.BLOCK.getKey(bs.getBlock());
+                        bestLogName = k != null ? k.getPath() : "log";
+                    } else if (c == 'O' && d2 < bestOreD2) {
+                        bestOreD2 = d2;
+                        bestOre = cur.immutable();
+                        var k = BuiltInRegistries.BLOCK.getKey(bs.getBlock());
+                        bestOreName = k != null ? k.getPath() : "ore";
+                    } else if (c == 'M' && d2 < bestMachD2) {
+                        bestMachD2 = d2;
+                        bestMach = cur.immutable();
+                        var k = BuiltInRegistries.BLOCK.getKey(bs.getBlock());
+                        bestMachName = k != null ? k.getPath() : "machine";
+                    }
+                }
+            }
+        }
+
+        double nearestAny = Double.MAX_VALUE;
+        StringBuilder out = new StringBuilder(96);
+        if (bestLog != null) {
+            double d = Math.sqrt(bestLogD2);
+            nearestAny = Math.min(nearestAny, d);
+            out.append(formatBearingTag(bestLogName, agent, bestLog, yaw, d));
+        }
+        if (bestOre != null) {
+            double d = Math.sqrt(bestOreD2);
+            nearestAny = Math.min(nearestAny, d);
+            out.append(formatBearingTag(bestOreName, agent, bestOre, yaw, d));
+        }
+        if (bestMach != null) {
+            double d = Math.sqrt(bestMachD2);
+            nearestAny = Math.min(nearestAny, d);
+            out.append(formatBearingTag(bestMachName, agent, bestMach, yaw, d));
+        }
+        if (state != null) {
+            state.currentNearestTargetDist = (nearestAny < Double.MAX_VALUE) ? nearestAny : -1.0;
+        }
+        return out.toString();
+    }
+
+    private static String formatBearingTag(String name, ServerPlayer agent, BlockPos pos, float yaw, double dist) {
+        double ex = (pos.getX() + 0.5) - agent.getX();
+        double ez = (pos.getZ() + 0.5) - agent.getZ();
+        double angTo = Math.toDegrees(Math.atan2(-ex, ez));
+        int rel = (int) Mth.wrapDegrees((float) (angTo - yaw));
+        String sign = rel >= 0 ? "+" : "";
+        return " " + name + "@" + String.format(Locale.ROOT, "%.1f", dist) + "m(" + sign + rel + "d)";
     }
 
     private static String raycastLookTarget(ServerLevel level, ServerPlayer agent, double reach) {
