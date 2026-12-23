@@ -642,11 +642,12 @@ public final class PureAiController {
         if (offloadUrl != null && !offloadUrl.isEmpty()) {
             final String targetModel = pureModel;
             int timeoutSec = BotConfig.CLIENT_OFFLOAD_TIMEOUT_SECONDS.get();
-            return sendMotorRequest(offloadUrl + "/api/chat", targetModel, timeoutSec, botName, observation)
+            double temp = (state != null && state.consecutiveFails >= 2) ? 0.70 : 0.35;
+            return sendMotorRequest(offloadUrl + "/api/chat", targetModel, timeoutSec, botName, observation, temp)
                     .thenCompose(act -> {
                         if (act != null) {
                             state.lastModelUsed = targetModel + "@offload";
-                            return CompletableFuture.completedFuture(act);
+                            return CompletableFuture.completedFuture(breakDeadlockIfStuck(act, state));
                         }
                         return requestLocalMotor(botName, observation, targetModel, fallbackModel, state);
                     });
@@ -662,18 +663,19 @@ public final class PureAiController {
             PureAiState state
     ) {
         String localEndpoint = BotConfig.OLLAMA_URL.get().replaceAll("/+$", "") + "/api/chat";
-        return sendMotorRequest(localEndpoint, primaryModel, 10, botName, observation)
+        double temp = (state != null && state.consecutiveFails >= 2) ? 0.70 : 0.35;
+        return sendMotorRequest(localEndpoint, primaryModel, 10, botName, observation, temp)
                 .thenCompose(act -> {
                     if (act != null) {
                         state.lastModelUsed = primaryModel;
-                        return CompletableFuture.completedFuture(act);
+                        return CompletableFuture.completedFuture(breakDeadlockIfStuck(act, state));
                     }
                     if (fallbackModel != null && !fallbackModel.equals(primaryModel)) {
-                        return sendMotorRequest(localEndpoint, fallbackModel, 12, botName, observation)
+                        return sendMotorRequest(localEndpoint, fallbackModel, 12, botName, observation, temp)
                                 .thenApply(fb -> {
                                     if (fb != null) {
                                         state.lastModelUsed = fallbackModel;
-                                        return fb;
+                                        return breakDeadlockIfStuck(fb, state);
                                     }
                                     state.lastModelUsed = "offline_explore";
                                     return safeExploratoryMotor();
@@ -684,17 +686,28 @@ public final class PureAiController {
                 });
     }
 
+    /** Breaks repeated zero-motion deadlocks when a bot has already failed >= 2 consecutive chunks with -stuck. */
+    private static MotorAction breakDeadlockIfStuck(MotorAction act, PureAiState state) {
+        if (act == null || state == null || state.consecutiveFails < 2) return act;
+        boolean noMotion = act.forward() == 0 && act.strafe() == 0 && Math.abs(act.dyaw()) < 10f && !act.attack() && !act.use();
+        if (!noMotion) return act;
+        float turn = ThreadLocalRandom.current().nextBoolean() ? 55f : -55f;
+        return new MotorAction(1, 0, turn, 0f, true, false, false, false, false, act.hotbar(), 12, "");
+    }
+
     private static CompletableFuture<MotorAction> sendMotorRequest(
             String endpointUrl,
             String model,
             int timeoutSeconds,
             String botName,
-            String observation
+            String observation,
+            double temperature
     ) {
         JsonObject payload = new JsonObject();
         payload.addProperty("model", model);
         payload.addProperty("stream", false);
         payload.addProperty("think", false);
+        payload.addProperty("keep_alive", "30m");
 
         JsonArray messages = new JsonArray();
         JsonObject sys = new JsonObject();
@@ -713,8 +726,8 @@ public final class PureAiController {
         }
 
         JsonObject opts = new JsonObject();
-        opts.addProperty("temperature", 0.35);
-        opts.addProperty("num_predict", 110);
+        opts.addProperty("temperature", temperature);
+        opts.addProperty("num_predict", 180);
         opts.addProperty("num_ctx", Math.min(2048, BotConfig.OLLAMA_NUM_CTX.get()));
         payload.add("options", opts);
 
@@ -761,6 +774,9 @@ public final class PureAiController {
             boolean sprint = getBool(o, "sprint", false) && !sneak;
             boolean attack = getBool(o, "attack", false);
             boolean use = getBool(o, "use", false);
+            if (sprint && fwd == 0 && strafe == 0 && !attack && !use) {
+                fwd = 1; // Honor explicit sprint intent when forward defaulted to 0
+            }
             int hotbar = clampInt(getInt(o, "hotbar", 0), 0, 8);
             int dur = clampInt(getInt(o, "duration_ticks", 10), 4, 20);
             String say = o.has("say") && o.get("say").isJsonPrimitive() ? o.get("say").getAsString() : "";
@@ -822,19 +838,17 @@ public final class PureAiController {
         double curY = bot.getY();
         double curZ = bot.getZ();
 
-        // Auto-unbury: if bot's feet are embedded inside a solid block (e.g. legacy spawn Y), lift cleanly to surface
+        // Auto-unbury: if bot's feet or head are embedded inside a solid block, lift cleanly to nearest open surface (up to 32 blocks)
         BlockPos curFeet = BlockPos.containing(curX, curY + 0.05, curZ);
-        if (level.isLoaded(curFeet) && level.getBlockState(curFeet).blocksMotion()) {
-            for (int up = 1; up <= 4; up++) {
-                BlockPos cand = curFeet.above(up);
-                BlockPos candHead = cand.above();
-                if (level.isLoaded(candHead)
-                        && !level.getBlockState(cand).blocksMotion()
-                        && !level.getBlockState(candHead).blocksMotion()) {
-                    curY = cand.getY();
-                    bot.moveTo(curX, curY, curZ, newYaw, newPitch);
-                    break;
-                }
+        BlockPos curHead = curFeet.above();
+        if (level.isLoaded(curFeet) && level.isLoaded(curHead)
+                && (level.getBlockState(curFeet).blocksMotion() || level.getBlockState(curHead).blocksMotion())) {
+            BlockPos rescued = findSafeUnburyPos(level, curFeet);
+            if (rescued != null) {
+                curX = rescued.getX() + 0.5;
+                curY = rescued.getY();
+                curZ = rescued.getZ() + 0.5;
+                bot.moveTo(curX, curY, curZ, newYaw, newPitch);
             }
         }
 
@@ -922,6 +936,37 @@ public final class PureAiController {
         }
 
         state.ticksRemaining--;
+    }
+
+    /** Finds nearest 2-tall open air pocket above curFeet (straight up 1..32, then 5x5 spiral up to +32) without loading chunks. */
+    public static BlockPos findSafeUnburyPos(ServerLevel level, BlockPos origin) {
+        if (level == null || origin == null) return null;
+        for (int up = 1; up <= 32; up++) {
+            BlockPos cand = origin.above(up);
+            BlockPos candHead = cand.above();
+            if (level.isLoaded(candHead)
+                    && !level.getBlockState(cand).blocksMotion()
+                    && !level.getBlockState(candHead).blocksMotion()) {
+                return cand;
+            }
+        }
+        for (int r = 1; r <= 2; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    for (int up = 0; up <= 32; up++) {
+                        BlockPos cand = origin.offset(dx, up, dz);
+                        BlockPos candHead = cand.above();
+                        if (level.isLoaded(candHead)
+                                && !level.getBlockState(cand).blocksMotion()
+                                && !level.getBlockState(candHead).blocksMotion()) {
+                            return cand;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private static boolean performRawAttack(ServerLevel level, FakePlayer bot) {

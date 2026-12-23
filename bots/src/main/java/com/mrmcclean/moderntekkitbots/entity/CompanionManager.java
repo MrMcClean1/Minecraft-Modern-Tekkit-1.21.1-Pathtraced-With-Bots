@@ -294,14 +294,9 @@ public final class CompanionManager {
         UUID uuid = UUID.nameUUIDFromBytes(("ModernTekkitBot:" + name).getBytes(StandardCharsets.UTF_8));
         FakePlayer fp = FakePlayerFactory.get(level, new GameProfile(uuid, name));
         BlockPos safePos = pos;
-        if (level.isLoaded(safePos) && level.getBlockState(safePos).blocksMotion()) {
-            for (int up = 1; up <= 6; up++) {
-                BlockPos c = safePos.above(up);
-                if (level.isLoaded(c.above()) && !level.getBlockState(c).blocksMotion() && !level.getBlockState(c.above()).blocksMotion()) {
-                    safePos = c;
-                    break;
-                }
-            }
+        if (level.isLoaded(safePos) && (level.getBlockState(safePos).blocksMotion() || level.getBlockState(safePos.above()).blocksMotion())) {
+            BlockPos rescued = PureAiController.findSafeUnburyPos(level, safePos);
+            if (rescued != null) safePos = rescued;
         }
         fp.moveTo(safePos.getX() + 0.5, safePos.getY(), safePos.getZ() + 0.5, 0f, 0f);
         BotState state = new BotState(name, fp);
