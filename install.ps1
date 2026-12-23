@@ -1,14 +1,14 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-    Zero-prerequisite 1-Click Installer for All the Mods 10 Path-Traced + AI Bots (ATM10 v8.7, MC 1.21.1, NeoForge 21.1.268).
+    Zero-prerequisite 1-Click Installer for All the Mods 10 Path-Traced + AI Bots (ATM10 v8.8, MC 1.21.1, NeoForge 21.1.268).
 .DESCRIPTION
     Works both from a cloned repository (.\install.ps1 or double-click install.bat) and directly via PowerShell:
         irm https://raw.githubusercontent.com/MrMcClean1/Minecraft-Modern-Tekkit-1.21.1-Pathtraced-With-Bots/main/install.ps1 | iex
 
     Requires ZERO build tools (no Rust, no Gradle, no Python, no Git needed). Downloads prebuilt binaries,
     nostalgia texture packs, MultiMC/Prism templates, and the v2 atm10-qwen:4b Ollama model directly from
-    GitHub Releases, plus official upstream ATM10 v8.7, Sodium 0.8.15, Simple Voice Chat 2.6.22,
+    GitHub Releases, plus official upstream ATM10 v8.8, Sodium 0.8.15, Simple Voice Chat 2.6.22,
     Distant Horizons 3.4.1, and Whisper.cpp (for live voice-to-bot commands).
 .EXAMPLE
     .\install.ps1
@@ -41,7 +41,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoSlug      = "MrMcClean1/Minecraft-Modern-Tekkit-1.21.1-Pathtraced-With-Bots"
 $ReleaseBase   = "https://github.com/$RepoSlug/releases/download/$ReleaseTag"
-$ServerFilesUrl = "https://mediafilez.forgecdn.net/files/10130/202/ServerFiles-8.7.zip"
+$ServerFilesUrl = "https://mediafilez.forgecdn.net/files/10433/928/ServerFiles-8.8.zip"
 $SodiumUrl      = "https://cdn.modrinth.com/data/AANobbMI/versions/npJ9iftz/sodium-neoforge-0.8.15%2Bmc1.21.1.jar"
 $VoiceChatUrl   = "https://cdn.modrinth.com/data/9eGKb6K1/versions/2s7zUspF/voicechat-neoforge-1.21.1-2.6.22.jar"
 $DhUrl          = "https://cdn.modrinth.com/data/uCdwusMi/versions/BoqqUsRP/DistantHorizons-3.4.1-1.21.1-fabric-neoforge.jar"
@@ -64,7 +64,7 @@ $ClientOnlyPrefixes = @(
 function Write-Banner {
     Write-Host ""
     Write-Host "========================================================================" -ForegroundColor Cyan
-    Write-Host "  All the Mods 10 Path-Traced + Rust FFM AI Bots (ATM10 v8.7 / 1.21.1)" -ForegroundColor Cyan
+    Write-Host "  All the Mods 10 Path-Traced + Rust FFM AI Bots (ATM10 v8.8 / 1.21.1)" -ForegroundColor Cyan
     Write-Host "  Vulkan Hardware-RT + SER | 11-Tool Bots | Voice Chat | Distant Horizons" -ForegroundColor Gray
     Write-Host "  Release: $ReleaseTag" -ForegroundColor Gray
     Write-Host "========================================================================" -ForegroundColor Cyan
@@ -182,14 +182,14 @@ function Install-Client([string]$TargetInstanceDir) {
             Copy-Item -Force (Join-Path $tplOut "instance.cfg") (Join-Path $TargetInstanceDir "instance.cfg")
         }
 
-        # 2. Download & extract official ATM10 v8.7 mods, configs, kubejs, datapacks
+        # 2. Download & extract official ATM10 v8.8 mods, configs, kubejs, datapacks
         $existingModCount = (Get-ChildItem -Path $modsDir -Filter "*.jar" -ErrorAction SilentlyContinue | Measure-Object).Count
         if ($existingModCount -lt 350) {
-            Write-Host "  Fetching official ATM10 v8.7 modpack archive (~1.18 GB)..." -ForegroundColor Cyan
-            $sfZip = Join-Path $tmpDir "ServerFiles-8.7.zip"
-            Download-File $ServerFilesUrl $sfZip "ATM10 ServerFiles-8.7.zip"
+            Write-Host "  Fetching official ATM10 v8.8 modpack archive (~1.2 GB)..." -ForegroundColor Cyan
+            $sfZip = Join-Path $tmpDir "ServerFiles-8.8.zip"
+            Download-File $ServerFilesUrl $sfZip "ATM10 ServerFiles-8.8.zip"
             $sfOut = Join-Path $tmpDir "atm10_sf"
-            Write-Host "  Extracting ATM10 v8.7 files..." -ForegroundColor Cyan
+            Write-Host "  Extracting ATM10 v8.8 files..." -ForegroundColor Cyan
             Expand-ZipFast $sfZip $sfOut
             foreach ($sub in @("mods", "config", "defaultconfigs", "kubejs", "datapacks")) {
                 $src = Join-Path $sfOut $sub
@@ -219,9 +219,15 @@ function Install-Client([string]$TargetInstanceDir) {
         if (-not (Get-ChildItem -Path $modsDir -Filter "moderner-beta-*.jar" -ErrorAction SilentlyContinue)) {
             Download-File $ModernerBetaUrl $mbDst "moderner-beta-neoforge-4.1.10+1.21.1.jar"
         }
-        # Remove IrisSearch addon when Iris itself is not installed (Vulkan RT replaces shaderpack Iris)
+        # Remove IrisSearch/EuphoriaPatcher when Iris is not installed (Vulkan RT replaces shaderpack Iris),
+        # and remove FancyMenu/DrippyLoadingScreen when Konkrete is not installed.
         if (-not (Get-ChildItem -Path $modsDir -Filter "iris-*.jar" -ErrorAction SilentlyContinue)) {
             Get-ChildItem -Path $modsDir -Filter "IrisSearch-*.jar" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -Path $modsDir -Filter "EuphoriaPatcher-*.jar" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+        if (-not (Get-ChildItem -Path $modsDir -Filter "konkrete*.jar" -ErrorAction SilentlyContinue)) {
+            Get-ChildItem -Path $modsDir -Filter "fancymenu*.jar" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -Path $modsDir -Filter "drippyloadingscreen*.jar" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
         }
 
         # 4. Install our prebuilt Vulkan Hardware-RT mod, AI Bots mod, Rust FFM native core, and Nostalgia texture packs
@@ -287,13 +293,13 @@ function Install-Server([string]$TargetServerDir) {
     New-Item -ItemType Directory -Force -Path $TargetServerDir, $modsDir, $cfgDir, $tmpDir | Out-Null
 
     try {
-        # 1. Official ATM10 v8.7 ServerFiles
+        # 1. Official ATM10 v8.8 ServerFiles
         $existingModCount = (Get-ChildItem -Path $modsDir -Filter "*.jar" -ErrorAction SilentlyContinue | Measure-Object).Count
         if ($existingModCount -lt 350) {
-            Write-Host "  Fetching official ATM10 v8.7 ServerFiles-8.7.zip (~1.18 GB)..." -ForegroundColor Cyan
-            $sfZip = Join-Path $tmpDir "ServerFiles-8.7.zip"
-            Download-File $ServerFilesUrl $sfZip "ATM10 ServerFiles-8.7.zip"
-            Write-Host "  Extracting ATM10 v8.7 dedicated server..." -ForegroundColor Cyan
+            Write-Host "  Fetching official ATM10 v8.8 ServerFiles-8.8.zip (~1.2 GB)..." -ForegroundColor Cyan
+            $sfZip = Join-Path $tmpDir "ServerFiles-8.8.zip"
+            Download-File $ServerFilesUrl $sfZip "ATM10 ServerFiles-8.8.zip"
+            Write-Host "  Extracting ATM10 v8.8 dedicated server..." -ForegroundColor Cyan
             Expand-ZipFast $sfZip $TargetServerDir
         } else {
             Write-Host "  Detected $existingModCount existing server jars; updating overlays & bots..." -ForegroundColor DarkGray

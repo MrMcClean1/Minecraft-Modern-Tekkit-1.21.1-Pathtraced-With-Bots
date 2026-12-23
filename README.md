@@ -1,6 +1,6 @@
 # All the Mods 10 Path-Traced + Rust FFM AI Bots (Fork of AllTheMods/ATM-10)
 
-A public fork of **[AllTheMods/ATM-10](https://github.com/AllTheMods/ATM-10)** (ATM10 **v8.7**, Minecraft **1.21.1**, NeoForge **21.1.268**, **498 mods**) extended with real-time Vulkan Hardware Ray Tracing, native Rust FFM autonomous AI companions, Pure-AI raw-motor recursive self-learning, live Simple Voice Chat + Whisper voice commands, Distant Horizons, Beta 1.7.3 survival toggles, and Alpha/Beta nostalgia texture packs.
+A public fork of **[AllTheMods/ATM-10](https://github.com/AllTheMods/ATM-10)** (ATM10 **v8.8**, Minecraft **1.21.1**, NeoForge **21.1.268**, **498 mods**; v8.7 backup preserved on `backup/atm10-8.7` / `v8.7-backup`) extended with real-time Vulkan Hardware Ray Tracing, native Rust FFM autonomous AI companions, Pure-AI raw-motor recursive self-learning, live Simple Voice Chat + Whisper voice commands, Distant Horizons, Beta 1.7.3 survival toggles, and Alpha/Beta nostalgia texture packs.
 
 > **Full Documentation:** See **[docs/COMPLETE_GUIDE.md](docs/COMPLETE_GUIDE.md)** for the complete user, Path Tracing, AI Bot, Pure-AI Recursive Sleep-Training, Server Setup, and Troubleshooting guide.
 
@@ -15,8 +15,8 @@ irm https://raw.githubusercontent.com/MrMcClean1/Minecraft-Modern-Tekkit-1.21.1-
 Or clone/download this repository and double-click **`install.bat`**.
 
 The interactive installer sets up any combination of:
-1. **Client (MultiMC / Prism Launcher):** Builds a ready-to-launch 472-mod `ATM10 PT + Bots (1.21.1)` instance with official ATM10 v8.7 + Sodium `0.8.15` + Distant Horizons `3.4.1` + Simple Voice Chat `2.6.22` + `moderntekkitpt-1.0.0.jar` + `moderntekkitbots-1.0.0.jar` + `rust_core.dll` + Alpha `1.1.2_01` and Beta `1.6.6` nostalgia texture packs.
-2. **Dedicated Server (Optimized for 16 GB RAM):** Downloads ATM10 v8.7 `ServerFiles-8.7.zip`, quarantines client-only jars, installs `moderntekkitbots-1.0.0.jar` + `rust_core.dll` + Simple Voice Chat (`UDP 25566`) + Distant Horizons (`3.4.1`) + local `whisper-cli.exe` (`ggml-base.en.bin`), enables Beta No-Hunger + Sprinting + 3 persistent bots (`Ada`, `Steve`, `Brock`), tunes Generational ZGC (`-Xms4G -Xmx12G`), and installs the `mcs` CLI.
+1. **Client (MultiMC / Prism Launcher):** Builds a ready-to-launch 477-mod `ATM10 PT + Bots (1.21.1)` instance with official ATM10 v8.8 + Sodium `0.8.15` + Distant Horizons `3.4.1` + Simple Voice Chat `2.6.22` + `moderntekkitpt-1.0.0.jar` + `moderntekkitbots-1.0.0.jar` + `rust_core.dll` + Alpha `1.1.2_01` and Beta `1.6.6` nostalgia texture packs.
+2. **Dedicated Server (Optimized for 16 GB RAM):** Downloads ATM10 v8.8 `ServerFiles-8.8.zip`, quarantines client-only jars, installs `moderntekkitbots-1.0.0.jar` + `rust_core.dll` + Simple Voice Chat (`UDP 25566`) + Distant Horizons (`3.4.1`) + local `whisper-cli.exe` (`ggml-base.en.bin`), enables Beta No-Hunger + Sprinting + 3 persistent bots (`Ada`, `Steve`, `Brock`), tunes Generational ZGC (`-Xms4G -Xmx12G`), and installs the `mcs` CLI.
 3. **Pre-Trained AI Model (`atm10-qwen:4b` v2):** Downloads the Qwen3.5-4B Q4_K_M + `mmproj-f16` model (`3.41 GB`, `num_ctx=4096`, `98.3%` held-out accuracy vs `49.2%` base, fits GTX 1060 6 GB+) from GitHub Releases, verifies SHA256, and registers `atm10-qwen:4b` in Ollama.
 
 ### Non-Interactive CLI Examples

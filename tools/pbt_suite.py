@@ -315,11 +315,12 @@ def main() -> int:
     assert "getConnection() == null" in opt_scr
     print("  PASS  12_reg_rtx50_stack_and_gui_safe (LWJGL 512KB stack + Title-Screen connection guard)")
 
-    # P13: Regression - Official ATM10 v8.7 CurseForge manifest + optimized server configs
+    # P13: Regression - Official ATM10 v8.8 CurseForge manifest + optimized server configs
     manifest = json.loads((ROOT / "pack/manifest.json").read_text(encoding="utf-8"))
-    assert manifest["name"] == "All the Mods 10" and manifest["minecraft"]["version"] == "1.21.1"
+    assert manifest["name"] == "All the Mods 10" and manifest["version"] == "8.8" and manifest["minecraft"]["version"] == "1.21.1"
     assert any(ml["id"] == "neoforge-21.1.268" for ml in manifest["minecraft"]["modLoaders"])
     assert len(manifest["files"]) >= 450, f"expected full ATM10 manifest (>=450 mods), got {len(manifest['files'])}"
+    assert (ROOT / "kubejs/startup_scripts/Modern-Industrialization/multiblocks/runic_enchantment_printer.js").exists()
     opt_toml = (ROOT / "pack/server-optimized/moderntekkitbots-common.toml").read_text(encoding="utf-8")
     assert "clientOffloadEnabled" in opt_toml and "atm10-qwen:4b" in opt_toml
     zgc_args = (ROOT / "pack/server-optimized/user_jvm_args_zgc.txt").read_text(encoding="utf-8")
@@ -646,7 +647,15 @@ def main() -> int:
     assert "isDeathPoint" in jm_src and "deathGuids" in jm_src
     print("  PASS  33_pbt_fog_spectate_and_jm6fix  (DH fog pushback, airDist fog, admin bot spectate, JM6 getRecord + deathGuids purge)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 33/33 suites PASSED (0 failures)")
+    # P34: PBT - ATM10 v8.8 Mod Encyclopedia & Live FTB Quests Progress Tracker + /guide command
+    assert "dev.ftb.mods.ftbquests.client.ClientQuestFile" in dg_src
+    assert "openBookToQuestObject" in dg_src and "getAllChapters" in dg_src and "ModList.get().getMods()" in dg_src
+    assert "Ask Ada (AI)" in dg_src and "Runic Enchantment Printer" in dg_src
+    assert 'Commands.literal("guide")' in bots_client and '"Mod Guide"' in bots_client
+    assert "ServerFiles-8.8.zip" in inst_root
+    print("  PASS  34_pbt_atm10_88_and_mod_guide   (ATM10 8.8 manifest/installer, live FTB Quests bridge, 480-mod searchable encyclopedia, /guide)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 34/34 suites PASSED (0 failures)")
     return 0
 
 

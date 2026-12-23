@@ -1,5 +1,6 @@
 package com.mrmcclean.moderntekkitbots.betasurvival;
 
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mrmcclean.moderntekkitbots.ModernTekkitBots;
 import com.mrmcclean.moderntekkitbots.client.ChestOrganizerClient;
@@ -13,6 +14,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionResult;
@@ -20,6 +22,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -55,6 +58,7 @@ public final class ModernTekkitBotsClient {
         NeoForge.EVENT_BUS.addListener(this::onClientTickWheel);
         NeoForge.EVENT_BUS.addListener(this::onScreenInit);
         NeoForge.EVENT_BUS.addListener(this::onRightClickDigitalGuide);
+        NeoForge.EVENT_BUS.addListener(this::onRegisterClientCommands);
         NeoForge.EVENT_BUS.addListener(ChestOrganizerClient::onScreenInit);
         NeoForge.EVENT_BUS.addListener(ChestOrganizerClient::onMousePressed);
     }
@@ -69,6 +73,21 @@ public final class ModernTekkitBotsClient {
             Minecraft mc = Minecraft.getInstance();
             mc.execute(() -> mc.setScreen(new DigitalGuideScreen(null)));
         }
+    }
+
+    private void onRegisterClientCommands(RegisterClientCommandsEvent event) {
+        event.getDispatcher().register(Commands.literal("guide")
+                .executes(ctx -> {
+                    Minecraft mc = Minecraft.getInstance();
+                    mc.execute(() -> mc.setScreen(new DigitalGuideScreen(null)));
+                    return 1;
+                })
+                .then(Commands.argument("query", StringArgumentType.greedyString()).executes(ctx -> {
+                    String q = StringArgumentType.getString(ctx, "query");
+                    Minecraft mc = Minecraft.getInstance();
+                    mc.execute(() -> mc.setScreen(new DigitalGuideScreen(null, 2, q)));
+                    return 1;
+                })));
     }
 
     private void onRegisterKeys(RegisterKeyMappingsEvent event) {
@@ -122,6 +141,9 @@ public final class ModernTekkitBotsClient {
             event.addListener(Button.builder(Component.literal("ATM10 PT..."),
                     b -> Minecraft.getInstance().setScreen(new PackOptionsScreen(event.getScreen())))
                     .bounds(x, y, 110, 20).build());
+            event.addListener(Button.builder(Component.literal("Mod Guide"),
+                    b -> Minecraft.getInstance().setScreen(new DigitalGuideScreen(event.getScreen())))
+                    .bounds(x - 86, y, 82, 20).build());
         } else if (event.getScreen() instanceof CreateWorldScreen) {
             int x = event.getScreen().width - 122;
             int y = 8;
