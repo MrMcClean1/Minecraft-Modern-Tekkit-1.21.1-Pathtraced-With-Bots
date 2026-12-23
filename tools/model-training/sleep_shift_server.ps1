@@ -102,8 +102,13 @@ if ($Enable) {
     $selfScript = $MyInvocation.MyCommand.Path
     $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$selfScript`" -RunNow" -WorkingDirectory $ScriptDir
     $trigger = New-ScheduledTaskTrigger -Daily -At $at
+    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 3)
-    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description "Modern Tekkit self-contained server Sleep Shift trainer (disable anytime with sleep_shift_server.ps1 -Disable)" -Force | Out-Null
+    try {
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Modern Tekkit self-contained server Sleep Shift trainer (disable anytime with sleep_shift_server.ps1 -Disable)" -Force | Out-Null
+    } catch {
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description "Modern Tekkit self-contained server Sleep Shift trainer (disable anytime with sleep_shift_server.ps1 -Disable)" -Force | Out-Null
+    }
     Write-Host "[SleepShift] ENABLED! Daily self-contained 0.8B Sleep Shift scheduled at $at on this server."
     Write-Host "[SleepShift] Disable anytime with: .\sleep_shift_server.ps1 -Disable"
     exit 0
@@ -131,23 +136,38 @@ if ($RunNow) {
     Write-Log "[SleepShift] Starting Sleep Shift: pausing ATM10-PT & Ollama to free RAM/VRAM for 0.8B training..."
     $mcWasRunning = $false
     try {
-        $javaProcs = Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.CommandLine -like "*ATM10-PT*" -or $_.CommandLine -like "*neoforge*" }
+        # Match Java server process even when non-elevated (CommandLine may be hidden without elevation)
+        $javaProcs = Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object {
+            ($_.CommandLine -like "*ATM10-PT*") -or ($_.CommandLine -like "*neoforge*") -or (-not $_.CommandLine)
+        }
+        if (-not $javaProcs) {
+            $javaProcs = Get-Process -Name java -ErrorAction SilentlyContinue | ForEach-Object { [PSCustomObject]@{ ProcessId = $_.Id } }
+        }
         if ($javaProcs) {
             $mcWasRunning = $true
             foreach ($jp in $javaProcs) {
                 Stop-Process -Id $jp.ProcessId -Force -ErrorAction SilentlyContinue
             }
-            Start-Sleep -Seconds 5
-            Write-Log "[SleepShift] Stopped ATM10-PT server (freed RAM)."
+            Start-Sleep -Seconds 6
+            Write-Log "[SleepShift] Stopped ATM10-PT server ($($javaProcs.Count) Java process(es), freed RAM)."
         }
 
         Get-Process -Name ollama -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
-        Write-Log "[SleepShift] Stopped Ollama (freed GTX 1060 VRAM)."
+        Write-Log "[SleepShift] Stopped Ollama (freed GPU VRAM)."
 
         Write-Log "[SleepShift] Running sleep_train.py (--target 0.8b --mode sft_dpo)..."
-        & $VenvPy $TrainerPy --config $LocalCfg --target 0.8b --mode sft_dpo 2>&1 | Tee-Object -FilePath $LogFile -Append
-        Write-Log "[SleepShift] sleep_train.py exited with code $LASTEXITCODE."
+        # Use cmd redirection so Python/tqdm stderr warnings NEVER abort PowerShell under ErrorActionPreference=Stop!
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        $trainOutLog = Join-Path $TrainingRoot "sleep-train-last.log"
+        & cmd.exe /c "`"$VenvPy`" `"$TrainerPy`" --config `"$LocalCfg`" --target 0.8b --mode sft_dpo > `"$trainOutLog`" 2>&1"
+        $trainExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if (Test-Path $trainOutLog) {
+            Get-Content $trainOutLog -Tail 40 | ForEach-Object { Write-Log "  | $_" }
+        }
+        Write-Log "[SleepShift] sleep_train.py exited with code $trainExit."
     } finally {
         Write-Log "[SleepShift] Restoring Ollama and ATM10-PT server..."
         if (Test-Path $OllamaStartBat) {

@@ -1,6 +1,8 @@
 # All the Mods 10 Path-Traced + Rust FFM AI Bots (Fork of AllTheMods/ATM-10)
 
-A public fork of **[AllTheMods/ATM-10](https://github.com/AllTheMods/ATM-10)** (ATM10 **v8.7**, Minecraft **1.21.1**, NeoForge **21.1.268**, **498 mods**) extended with real-time Vulkan Hardware Ray Tracing, native Rust FFM autonomous AI companions, live Simple Voice Chat + Whisper voice commands, Distant Horizons, Beta 1.7.3 survival toggles, and Alpha/Beta nostalgia texture packs.
+A public fork of **[AllTheMods/ATM-10](https://github.com/AllTheMods/ATM-10)** (ATM10 **v8.7**, Minecraft **1.21.1**, NeoForge **21.1.268**, **498 mods**) extended with real-time Vulkan Hardware Ray Tracing, native Rust FFM autonomous AI companions, Pure-AI raw-motor recursive self-learning, live Simple Voice Chat + Whisper voice commands, Distant Horizons, Beta 1.7.3 survival toggles, and Alpha/Beta nostalgia texture packs.
+
+> **Full Documentation:** See **[docs/COMPLETE_GUIDE.md](docs/COMPLETE_GUIDE.md)** for the complete user, Path Tracing, AI Bot, Pure-AI Recursive Sleep-Training, Server Setup, and Troubleshooting guide.
 
 ## 1-Click Easy Install (Zero Build Tools Required)
 
@@ -48,7 +50,12 @@ The interactive installer sets up any combination of:
    - **Hybrid Client/Server LLM Offload (`/bot offload <http://client-ip:11434>`):** Offloads bot LLM inference onto an RTX client PC's Ollama server with automatic failover to server-local Ollama (`atm10-qwen:4b`) and deterministic Rust fallback.
    - **Controls & UI (Zero-Conflict Defaults):** Hold **`;`** for the 8-wedge Radial Wheel, tap **`;`** (or click **`ATM10 PT...`** in Pause/Options) for Pack Options including independent Beta 1.7.3 Survival toggles (`betaNoHunger`, `betaNoSprint`, `betaCombat`), Timber (enabled for vanilla & modded trees; extra-large 2x2+ / >64-log trees skipped by default with an opt-in toggle), Death Chest, World Amounts presets, Essentials, Factions, and the 6-Era History Museum. Both **`;`** and **`F6`** have zero keybind overlaps across all 573 ATM10 bindings.
 
-3. **Alpha `1.1.2_01` & Beta `1.6.6` Nostalgia Texture Packs:**
+3. **Pure-AI Raw Motor Mode & Recursive "Learn While You Sleep" Training (`PureAiController` + `ReplayRecorder` + `tools/model-training/sleep_train.py`):**
+   - Toggleable raw-motor Pure-AI mode (`/bot pureai true|false`) driven directly from egocentric 5x3x5 voxel slices + entity radar with zero scripted A* navigation.
+   - Lock-free `ReplayRecorder` scoring every action with objective Minecraft-verified rewards (`+1` raw items, `+2` crafted/modded items, `+3` XP, `-0.5` stuck, `-1.5/heart` damage, `-5` death) plus anonymized human gameplay demos.
+   - Toggleable overnight server collection (`/bot overnight true|false`) + standalone `sleep_shift_server.ps1` (fits 16 GB RAM / GTX 1060 6GB via `FP16` LoRA) and dual-PC `manage_overnight_training.ps1` (RTX `BF16` 4-bit QLoRA SFT/DPO/GRPO, 70/30 anti-forgetting anchor mix, Eval Gate with automatic rollback, GGUF export to Ollama).
+
+4. **Alpha `1.1.2_01` & Beta `1.6.6` Nostalgia Texture Packs:**
    - Path-tracer-compatible nostalgia resource packs included in the GitHub Release and rebuildable via [tools/build_nostalgia_packs.py](tools/build_nostalgia_packs.py).
 
 ## Building From Source (Developers)
@@ -62,7 +69,7 @@ cd ..
 # 2. Build NeoForge 21.1.268 jars
 .\gradlew.bat :bots:jar :pathtracer:jar --no-daemon
 
-# 3. Run formal invariants (8/8) + PBT & Rust FFI regression suite (18/18) + live Vulkan test
+# 3. Run formal invariants (19/19) + PBT & Rust FFI regression suite (30/30) + live Vulkan test
 python tools/verify_invariants.py
 python tools/pbt_suite.py
 .\gradlew.bat :pathtracer:runPtLiveTest --no-daemon
