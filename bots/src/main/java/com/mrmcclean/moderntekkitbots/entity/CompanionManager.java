@@ -293,9 +293,19 @@ public final class CompanionManager {
     public BotState spawn(ServerLevel level, String name, BlockPos pos, String ownerName) {
         UUID uuid = UUID.nameUUIDFromBytes(("ModernTekkitBot:" + name).getBytes(StandardCharsets.UTF_8));
         FakePlayer fp = FakePlayerFactory.get(level, new GameProfile(uuid, name));
-        fp.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0f, 0f);
+        BlockPos safePos = pos;
+        if (level.isLoaded(safePos) && level.getBlockState(safePos).blocksMotion()) {
+            for (int up = 1; up <= 6; up++) {
+                BlockPos c = safePos.above(up);
+                if (level.isLoaded(c.above()) && !level.getBlockState(c).blocksMotion() && !level.getBlockState(c.above()).blocksMotion()) {
+                    safePos = c;
+                    break;
+                }
+            }
+        }
+        fp.moveTo(safePos.getX() + 0.5, safePos.getY(), safePos.getZ() + 0.5, 0f, 0f);
         BotState state = new BotState(name, fp);
-        state.pureAi.anchorOrigin = pos.immutable();
+        state.pureAi.anchorOrigin = safePos.immutable();
         bots.put(name.toLowerCase(Locale.ROOT), state);
 
         if (roster.get(name).isEmpty()) {

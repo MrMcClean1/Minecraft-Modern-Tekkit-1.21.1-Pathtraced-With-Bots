@@ -215,7 +215,7 @@ public final class PureAiController {
             String lastOutcome,
             PureAiState state
     ) {
-        BlockPos feet = agent.blockPosition();
+        BlockPos feet = BlockPos.containing(agent.getX(), agent.getY() + 0.1, agent.getZ());
         float yaw = Mth.wrapDegrees(agent.getYRot());
         float pitch = Mth.clamp(agent.getXRot(), -90f, 90f);
 
@@ -369,7 +369,7 @@ public final class PureAiController {
      * Returns compact bearing tags like " oak_log@4.2m(+35d) iron_ore@6.8m(-20d)" and updates state.currentNearestTargetDist.
      */
     private static String scanNearbyResourceTargets(ServerLevel level, ServerPlayer agent, float yaw, PureAiState state) {
-        BlockPos feet = agent.blockPosition();
+        BlockPos feet = BlockPos.containing(agent.getX(), agent.getY() + 0.1, agent.getZ());
         BlockPos.MutableBlockPos cur = new BlockPos.MutableBlockPos();
 
         BlockPos bestLog = null; String bestLogName = ""; double bestLogD2 = Double.MAX_VALUE;
@@ -686,6 +686,23 @@ public final class PureAiController {
         double curX = bot.getX();
         double curY = bot.getY();
         double curZ = bot.getZ();
+
+        // Auto-unbury: if bot's feet are embedded inside a solid block (e.g. legacy spawn Y), lift cleanly to surface
+        BlockPos curFeet = BlockPos.containing(curX, curY + 0.05, curZ);
+        if (level.isLoaded(curFeet) && level.getBlockState(curFeet).blocksMotion()) {
+            for (int up = 1; up <= 4; up++) {
+                BlockPos cand = curFeet.above(up);
+                BlockPos candHead = cand.above();
+                if (level.isLoaded(candHead)
+                        && !level.getBlockState(cand).blocksMotion()
+                        && !level.getBlockState(candHead).blocksMotion()) {
+                    curY = cand.getY();
+                    bot.moveTo(curX, curY, curZ, newYaw, newPitch);
+                    break;
+                }
+            }
+        }
+
         double nextX = curX + vx;
         double nextY = curY;
         double nextZ = curZ + vz;
@@ -702,7 +719,7 @@ public final class PureAiController {
             }
         }
 
-        BlockPos destFeet = BlockPos.containing(nextX, curY, nextZ);
+        BlockPos destFeet = BlockPos.containing(nextX, curY + 0.05, nextZ);
         BlockPos destHead = destFeet.above();
         if (level.isLoaded(destFeet) && level.isLoaded(destHead)) {
             boolean feetBlocked = level.getBlockState(destFeet).blocksMotion();

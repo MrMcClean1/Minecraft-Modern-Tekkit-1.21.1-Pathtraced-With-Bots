@@ -101,8 +101,8 @@ public final class BotConfig {
                 .defineInRange("clientOffloadTimeoutSeconds", 8, 2, 30);
         USE_JSON_SCHEMA = b.comment("Enforce Ollama native JSON Schema grammar constraints on bot planning responses.")
                 .define("useJsonSchema", true);
-        OLLAMA_NUM_CTX = b.comment("Context cap (4096 keeps KV cache inside GTX 1060 6GB VRAM with zero CPU offload).")
-                .defineInRange("numCtx", 4096, 1024, 16384);
+        OLLAMA_NUM_CTX = b.comment("Context cap (3072 matches atm10-qwen:4b Modelfile for zero HDD reloads on GTX 1060 6GB).")
+                .defineInRange("numCtx", 3072, 1024, 16384);
         PLAN_INTERVAL_SECONDS = b.comment("Minimum seconds between autonomous LLM strategic planning calls per bot.")
                 .defineInRange("planIntervalSeconds", 30, 5, 600);
         QUIET_LOG_COOLDOWN_TICKS = b.comment("Ticks before an identical quiet bot log line may repeat (default 1200 = 60s).")
