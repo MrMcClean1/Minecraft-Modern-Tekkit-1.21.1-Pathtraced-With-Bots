@@ -488,29 +488,66 @@ def resolve_base_and_seed(training_root: pathlib.Path, target: str, state: dict[
     return base, seed_adapter, anchors, tests
 
 
+def detect_device_precision() -> tuple[bool, bool, bool]:
+    """
+    Returns (use_bf16, use_fp16, use_4bit_bnb) safely across RTX 50xx (bf16+4bit)
+    and Pascal GTX 1060 6GB sm_61 (fp16 LoRA without bnb/bf16).
+    """
+    import importlib.util
+    import torch
+
+    if not torch.cuda.is_available():
+        return False, False, False
+    major, _ = torch.cuda.get_device_capability(0)
+    bf16_ok = bool(major >= 8 and torch.cuda.is_bf16_supported())
+    has_bnb = bool(importlib.util.find_spec("bitsandbytes")) and (major >= 7)
+    return bf16_ok, (not bf16_ok), has_bnb
+
+
+def load_base_model_for_device(base_dir: pathlib.Path, for_training: bool = False):
+    """Loads Qwen3.5 (or CausalLM) cleanly in 4-bit NF4 (Ampere+) or FP16 (Pascal GTX 1060)."""
+    import torch
+    from transformers import AutoModelForCausalLM
+
+    use_bf16, use_fp16, use_4bit = detect_device_precision()
+    dtype = torch.bfloat16 if use_bf16 else (torch.float16 if use_fp16 else torch.float32)
+
+    kwargs: dict[str, Any] = {
+        "device_map": "auto",
+        "trust_remote_code": True,
+    }
+    if use_4bit:
+        from transformers import BitsAndBytesConfig
+        kwargs["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=dtype,
+        )
+    else:
+        kwargs["torch_dtype"] = dtype
+
+    try:
+        model = AutoModelForCausalLM.from_pretrained(str(base_dir), **kwargs)
+    except ValueError:
+        # Fallback for VLM config classes like Qwen3_5ForConditionalGeneration
+        from transformers import AutoModelForImageTextToText
+        model = AutoModelForImageTextToText.from_pretrained(str(base_dir), **kwargs)
+    return model, use_bf16, use_fp16, use_4bit
+
+
 def evaluate_model_with_transformers(
     base_dir: pathlib.Path,
     adapter_dir: pathlib.Path | None,
     eval_cases: list[dict[str, Any]],
 ) -> tuple[float, dict[str, Any]]:
-    """Loads 4-bit model + adapter and runs the deterministic Eval Gate benchmark."""
+    """Loads model + adapter (4-bit on Ampere+, FP16 on Pascal GTX 1060) and runs Eval Gate."""
     import torch
     from peft import PeftModel
-    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    from transformers import AutoTokenizer
 
-    bnb = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_use_double_quant=True,
-        bnb_4bit_compute_dtype=torch.bfloat16,
-    )
     tokenizer = AutoTokenizer.from_pretrained(str(base_dir), trust_remote_code=True)
-    model = AutoModelForCausalLM.from_pretrained(
-        str(base_dir),
-        quantization_config=bnb,
-        device_map="auto",
-        trust_remote_code=True,
-    )
+    model, _, _, _ = load_base_model_for_device(base_dir, for_training=False)
     if adapter_dir and adapter_dir.is_dir():
         model = PeftModel.from_pretrained(model, str(adapter_dir))
     model.eval()
@@ -574,33 +611,33 @@ def run_qlora_cycle(
     cfg: dict[str, Any],
     mode: str,
 ) -> pathlib.Path:
-    """Runs 4-bit QLoRA SFT + optional DPO / GRPO using PEFT + TRL (fits 16 GB RTX 5070 Ti)."""
+    """Runs LoRA SFT + optional DPO / GRPO (4-bit BF16 on RTX 30/40/50, FP16 on GTX 1060 6GB)."""
     import torch
     from datasets import Dataset
     from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
-    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    from transformers import AutoTokenizer
     from trl import SFTConfig, SFTTrainer
 
     adapter_out = out_dir / "adapter"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    bnb = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_use_double_quant=True,
-        bnb_4bit_compute_dtype=torch.bfloat16,
-    )
     tokenizer = AutoTokenizer.from_pretrained(str(base_dir), trust_remote_code=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    model = AutoModelForCausalLM.from_pretrained(
-        str(base_dir),
-        quantization_config=bnb,
-        device_map="auto",
-        trust_remote_code=True,
-    )
-    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    model, use_bf16, use_fp16, use_4bit = load_base_model_for_device(base_dir, for_training=True)
+    if use_4bit:
+        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    else:
+        if hasattr(model, "gradient_checkpointing_enable"):
+            model.gradient_checkpointing_enable()
+        if hasattr(model, "enable_input_require_grads"):
+            model.enable_input_require_grads()
+
+    low_vram = (not use_bf16)  # GTX 1060 6GB Pascal mode: batch=1, accum=8, seq=768
+    sft_bs = 1 if low_vram else 2
+    sft_accum = 8 if low_vram else 4
+    max_seq = 768 if low_vram else 1024
 
     if seed_adapter and seed_adapter.is_dir():
         print(f"[train] Chaining LoRA recursively from previous adapter: {seed_adapter}")
@@ -627,14 +664,15 @@ def run_qlora_cycle(
         sft_args = SFTConfig(
             output_dir=str(out_dir / "sft_ckpt"),
             num_train_epochs=float(cfg.get("sft_epochs", 1)),
-            per_device_train_batch_size=2,
-            gradient_accumulation_steps=4,
+            per_device_train_batch_size=sft_bs,
+            gradient_accumulation_steps=sft_accum,
             learning_rate=float(cfg.get("learning_rate", 1.5e-4)),
-            bf16=True,
+            bf16=use_bf16,
+            fp16=use_fp16,
             logging_steps=10,
             save_strategy="no",
             dataset_text_field="text",
-            max_length=1024,
+            max_length=max_seq,
             report_to="none",
         )
         trainer = SFTTrainer(model=model, processing_class=tokenizer, train_dataset=sft_ds, args=sft_args)
@@ -657,10 +695,11 @@ def run_qlora_cycle(
             output_dir=str(out_dir / "dpo_ckpt"),
             num_train_epochs=float(cfg.get("dpo_epochs", 1)),
             per_device_train_batch_size=1,
-            gradient_accumulation_steps=4,
+            gradient_accumulation_steps=sft_accum,
             learning_rate=float(cfg.get("learning_rate", 1.5e-4)) * 0.35,
             beta=float(cfg.get("dpo_beta", 0.1)),
-            bf16=True,
+            bf16=use_bf16,
+            fp16=use_fp16,
             logging_steps=10,
             save_strategy="no",
             report_to="none",
@@ -694,10 +733,11 @@ def run_qlora_cycle(
             max_steps=int(cfg.get("grpo_max_steps", 60)),
             num_generations=int(cfg.get("grpo_num_generations", 4)),
             per_device_train_batch_size=1,
-            gradient_accumulation_steps=4,
+            gradient_accumulation_steps=sft_accum,
             max_completion_length=110,
             learning_rate=float(cfg.get("learning_rate", 1.5e-4)) * 0.25,
-            bf16=True,
+            bf16=use_bf16,
+            fp16=use_fp16,
             logging_steps=5,
             save_strategy="no",
             report_to="none",
@@ -738,7 +778,11 @@ def export_and_register_ollama(
     modelfile = out_dir / "Modelfile.gguf"
 
     print(f"[export] Merging LoRA adapter into {merged_dir} ...")
-    base_model = AutoModelForCausalLM.from_pretrained(str(base_dir), torch_dtype=torch.float16, device_map="cpu", trust_remote_code=True)
+    try:
+        base_model = AutoModelForCausalLM.from_pretrained(str(base_dir), torch_dtype=torch.float16, device_map="cpu", trust_remote_code=True)
+    except ValueError:
+        from transformers import AutoModelForImageTextToText
+        base_model = AutoModelForImageTextToText.from_pretrained(str(base_dir), torch_dtype=torch.float16, device_map="cpu", trust_remote_code=True)
     merged = PeftModel.from_pretrained(base_model, str(adapter_dir)).merge_and_unload()
     merged.save_pretrained(str(merged_dir), safe_serialization=True)
     AutoTokenizer.from_pretrained(str(base_dir), trust_remote_code=True).save_pretrained(str(merged_dir))
@@ -768,7 +812,10 @@ def export_and_register_ollama(
         encoding="utf-8",
     )
     print(f"[export] Registering Ollama model '{ollama_model_name}' ...")
-    subprocess.run(["ollama", "create", ollama_model_name, "-f", str(modelfile)], cwd=str(out_dir), check=True)
+    try:
+        subprocess.run(["ollama", "create", ollama_model_name, "-f", str(modelfile)], cwd=str(out_dir), check=True)
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        print(f"[export] Ollama offline during Sleep Shift ({exc}); saved {modelfile} for post-shift registration.")
     return True
 
 
@@ -779,6 +826,7 @@ def main() -> int:
     parser.add_argument("--mode", choices=["sft", "sft_dpo", "grpo"], default=None, help="Training algorithm")
     parser.add_argument("--replay-dir", action="append", default=[], help="Extra replay directory to ingest")
     parser.add_argument("--dry-run", action="store_true", help="Ingest, build datasets, verify Eval Gate logic, without GPU write")
+    parser.add_argument("--check-ready", action="store_true", help="Exit 0 if enabled & enough new episodes exist, else exit 2")
     parser.add_argument("--force", action="store_true", help="Run even if `enabled` is false in config")
     parser.add_argument("--status", action="store_true", help="Print sleep-training status & exit")
     args = parser.parse_args()
@@ -820,6 +868,12 @@ def main() -> int:
     print(f"[sleep_train] Ingested {len(episodes)} new replay episode(s) from {len(sources)} source(s) (triggers={len(triggers)}).")
 
     min_eps = int(cfg.get("min_new_episodes", 24))
+    if args.check_ready:
+        if len(episodes) >= min_eps or len(triggers) > 0:
+            print(f"[sleep_train] READY ({len(episodes)} new episodes, {len(triggers)} triggers).")
+            return 0
+        print(f"[sleep_train] NOT_READY (have {len(episodes)}/{min_eps} new episodes).")
+        return 2
     if len(episodes) < min_eps and not args.dry_run and not args.force:
         print(f"[sleep_train] Need at least {min_eps} new episodes (have {len(episodes)}). Skipping training until more gameplay is collected.")
         return 0
