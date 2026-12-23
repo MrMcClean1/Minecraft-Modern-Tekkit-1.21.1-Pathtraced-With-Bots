@@ -109,8 +109,8 @@ public final class BotConfig {
         b.pop();
 
         b.push("pure_ai_learning");
-        PURE_AI_MODE_DEFAULT = b.comment("Drive companion bots purely from raw AI motor outputs (WASD, look, jump, attack, use) instead of scripted Rust A* navigation.")
-                .define("pureAiModeDefault", false);
+        PURE_AI_MODE_DEFAULT = b.comment("Drive companion bots purely from raw AI motor outputs (WASD, look, jump, attack, use) paired with 2-tier 4B strategic goals (default true; toggle anytime with /bot pureai).")
+                .define("pureAiModeDefault", true);
         PURE_AI_MODEL = b.comment("Fast lightweight model used for Pure-AI raw motor control (e.g. atm10-pureai:0.8b or minecraft-qwen:0.8b; falls back to ollama.model).")
                 .define("pureAiModel", "minecraft-qwen:0.8b");
         PURE_AI_DECISION_INTERVAL_TICKS = b.comment("Minimum server ticks between Pure-AI motor decisions when players are online (10 = 2 Hz).")

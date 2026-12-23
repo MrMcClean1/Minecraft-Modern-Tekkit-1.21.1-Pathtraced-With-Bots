@@ -110,7 +110,7 @@ public final class CompanionManager {
     private volatile boolean silentUnlessSpokenTo = true;
     private volatile boolean showBotsInTabList = true;
     private volatile boolean showBotsOnMinimap = true;
-    private volatile boolean pureAiMode = false;
+    private volatile boolean pureAiMode = true;
     private volatile boolean overnightTrainingEnabled = false;
 
     public CompanionManager(Path configDir, Path gameDir) {
