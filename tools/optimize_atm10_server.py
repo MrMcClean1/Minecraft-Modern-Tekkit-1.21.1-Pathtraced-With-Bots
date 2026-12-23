@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Automated ATM10 v8.7 Dedicated Server Optimizer & Client-Offload Configurator.
+Automated ATM10 v8.8 Dedicated Server Optimizer & Client-Offload Configurator.
 
-Given an extracted ATM10 v8.7 server directory (`ServerFiles-8.7.zip`), this tool:
+Given an extracted ATM10 v8.8 server directory (`ServerFiles-8.8.zip`), this tool:
   1. Audits `mods/*.jar` and quarantines verified client-only visual/UI/audio/shader mods
      into `mods-client-offloaded/` (never deleting user files destructively).
   2. Ensures `moderntekkitpt` (Vulkan Hardware-RT) is never loaded on the dedicated server.
@@ -23,7 +23,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Verified 100% client-only mods accidentally shipped in ATM10 ServerFiles-8.7.zip
+# Verified 100% client-only mods accidentally shipped in ATM10 ServerFiles-8.8.zip
 # (None of these register blocks, items, recipes, entities, or required server packets.)
 SAFE_CLIENT_ONLY_PREFIXES = (
     "bridgingmod-",
@@ -113,7 +113,7 @@ def apply_modernfix_low_ram(cfg_path: Path) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Optimize an ATM10 v8.7 dedicated server for 16 GB RAM + Client Offload.")
+    ap = argparse.ArgumentParser(description="Optimize an ATM10 v8.8 dedicated server for 16 GB RAM + Client Offload.")
     ap.add_argument("--server-dir", required=True, help="Path to extracted ATM10 server directory")
     ap.add_argument("--gc", choices=("zgc", "g1gc"), default="zgc", help="JVM garbage collector profile (default: zgc)")
     ap.add_argument("--client-offload-url", default="", help="Optional client RTX PC Ollama URL (e.g. http://<CLIENT_IP>:11434)")
@@ -175,7 +175,7 @@ def main() -> int:
                 installed_custom.append(lib_name)
 
     remaining = len(list(mods_dir.glob("*.jar")))
-    print(f"=== ATM10 v8.7 Server Optimization Summary ({'DRY-RUN' if args.dry_run else 'APPLIED'}) ===")
+    print(f"=== ATM10 v8.8 Server Optimization Summary ({'DRY-RUN' if args.dry_run else 'APPLIED'}) ===")
     print(f"  Server dir:           {srv}")
     print(f"  Client-only pruned:   {len(pruned)} jar(s) -> mods-client-offloaded/")
     for name, reason in pruned:

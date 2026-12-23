@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""
-All the Mods 10 (ATM10 v8.7, 498 mods) + Optional FTB Quests + Full Autonomy + Beta 1.7.3 Features
-Dataset Generator for Qwen3.5-4B LoRA Fine-Tuning (`atm10-qwen:4b`).
+All the Mods 10 (ATM10 v8.8, 498 mods) + Optional FTB Quests + Full Autonomy + Beta 1.7.3 Features
+Dataset Generator for Qwen3.5 LoRA Fine-Tuning (`atm10-qwen:4b` & `minecraft-qwen:0.8b`).
 
 Parses LIVE ground-truth data directly from the ATM10 fork repository:
   1. All ~500 mods listed in `MOD_ISSUES.md`
@@ -30,7 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 # Exact match with OllamaAgent.java SYSTEM_PROMPT
 PLANNER_SYSTEM = (
-    "You are an autonomous companion player in All the Mods 10 Path-Traced (ATM10 v8.7, Minecraft 1.21.1 NeoForge).\n"
+    "You are an autonomous companion player in All the Mods 10 Path-Traced (ATM10 v8.8, Minecraft 1.21.1 NeoForge).\n"
     "Core pack progression leads through Allthemodium, Vibranium, Unobtainium, and the ATM Star across\n"
     "Create 6, Mekanism, Applied Energistics 2, ExtendedAE, Modern Industrialization, Mystical Agriculture,\n"
     "Productive Bees, Powah, Industrial Foregoing, Forbidden and Arcanus, Ars Nouveau, Iron's Spells,\n"
@@ -40,7 +40,7 @@ PLANNER_SYSTEM = (
 )
 
 CHAT_SYSTEM = (
-    "You are a friendly companion player in All the Mods 10 Path-Traced (ATM10 v8.7, Minecraft 1.21.1 NeoForge). "
+    "You are a friendly companion player in All the Mods 10 Path-Traced (ATM10 v8.8, Minecraft 1.21.1 NeoForge). "
     "You know all ~500 ATM10 mods, optional FTB Quests, and the pack's custom Beta 1.7.3, Vulkan RT, and bot features. "
     "Answer concisely in 1-2 plain sentences, no emoji, no quotes, never mention being an AI or model."
 )
@@ -319,6 +319,25 @@ BETA_AND_PACK_QA = [
         "The fork strips 10 client-only jars from ATM10 ServerFiles, uses Java 21 Generational ZGC (-Xms4G -Xmx8G -XX:SoftMaxHeapSize=6G), enables ModernFix low-RAM mixins, keeps Rust FFM off-heap, and supports client RTX LLM offload.",
         ["zgc", "offload"]
     ),
+    (
+        ["what is new in ATM10 8.8?",
+         "what machines were added in ATM10 v8.8?",
+         "how do I use the Runic Enchantment Printer or Automatic Enchanting Apparatus in ATM10 8.8?"],
+        "ATM10 v8.8 updates 67 mods and adds 283 recipes including the Automatic Enchanting Apparatus, the post-ATM Star Runic Enchantment Printer multiblock for Mending I and Sharpness V books, and Oritech refinery recipes for ATM metals.",
+        ["8.8", "enchanting"]
+    ),
+    (
+        ["how do I open the in-game Mod Encyclopedia or check my FTB Quests progress?",
+         "is there an in-game guide for all the mods in ATM10 8.8?"],
+        "Run /guide or click the Mod Guide button in the Pause or Options menu to browse all loaded mods alongside live FTB Quests chapter completion progress.",
+        ["/guide", "quests"]
+    ),
+    (
+        ["how do admins spectate or teleport to the companion bots?",
+         "how do I watch Ada, Steve, or Brock play?"],
+        "Server operators can run /bot spectate [name|next], /bot watch, /bot tp <name>, and /bot return (or use Spectate Bot in Pack Options) to view any bot live.",
+        ["/bot spectate", "return"]
+    ),
 ]
 
 
@@ -571,7 +590,7 @@ def make_mod_coverage_example(rng: random.Random, all_mods: list[str]) -> dict:
             f"Do we have {mod} in All the Mods 10?",
             f"Can I use {mod} in ATM10 Path-Traced?",
         ])
-        a = f"Yes, {mod} is part of All the Mods 10 v8.7 (1.21.1 NeoForge). You can search its items in JEI or run /bot plan on any of its recipes."
+        a = f"Yes, {mod} is part of All the Mods 10 v8.8 (1.21.1 NeoForge). You can search its items in JEI or run /bot plan on any of its recipes."
         return {
             "kind": "mods500",
             "keywords": ["yes", mod.split()[0].lower()],
@@ -583,11 +602,11 @@ def make_mod_coverage_example(rng: random.Random, all_mods: list[str]) -> dict:
         }
     else:
         sample = rng.sample(all_mods, k=min(3, len(all_mods)))
-        q = f"Are {sample[0]}, {sample[1]}, and {sample[2]} all in ATM10 v8.7?"
-        a = f"Yes, all three ({sample[0]}, {sample[1]}, and {sample[2]}) are included in this 498-mod ATM10 v8.7 fork and indexed in JEI and the Rust recipe planner."
+        q = f"Are {sample[0]}, {sample[1]}, and {sample[2]} all in ATM10 v8.8?"
+        a = f"Yes, all three ({sample[0]}, {sample[1]}, and {sample[2]}) are included in this ATM10 v8.8 fork and indexed in JEI, /guide, and the Rust recipe planner."
         return {
             "kind": "mods500",
-            "keywords": ["yes", "498"],
+            "keywords": ["yes", "8.8"],
             "messages": [
                 {"role": "system", "content": CHAT_SYSTEM},
                 {"role": "user", "content": q},

@@ -21,6 +21,7 @@ param(
     [switch]$Disable,
     [switch]$Status,
     [switch]$RunNow,
+    [switch]$StartServerAfter,
     [switch]$DryRun,
     [int]$Hour = 3,
     [string]$TrainingRoot = "D:\AI\sleep-trainer",
@@ -194,7 +195,7 @@ if ($RunNow) {
                 }
             } catch {}
         }
-        if ($mcWasRunning -and (Test-Path $ServerStartPs1)) {
+        if (($mcWasRunning -or $StartServerAfter) -and (Test-Path $ServerStartPs1)) {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ServerStartPs1
             Write-Log "[SleepShift] ATM10-PT server relaunched and online!"
         }

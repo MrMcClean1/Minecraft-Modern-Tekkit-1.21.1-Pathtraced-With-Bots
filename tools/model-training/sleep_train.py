@@ -32,6 +32,11 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+# On Windows / Pascal GPUs (sm_61, e.g. GTX 1060) without Triton, disable HuggingFace hub_kernels
+# (e.g. kernels-community/fla) BEFORE importing transformers so Qwen3.5 uses its pure PyTorch fallback.
+if os.name == "nt":
+    os.environ.setdefault("USE_HUB_KERNELS", "0")
+
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 EXAMPLE_CFG = SCRIPT_DIR / "sleep_config.example.json"
 LOCAL_CFG = SCRIPT_DIR / "sleep_config.local.json"
@@ -47,7 +52,7 @@ PURE_AI_SYSTEM_PROMPT = (
 )
 
 PLANNER_SYSTEM_PROMPT = (
-    "You are an autonomous companion player in All the Mods 10 Path-Traced (ATM10 v8.7, Minecraft 1.21.1 NeoForge).\n"
+    "You are an autonomous companion player in All the Mods 10 Path-Traced (ATM10 v8.8, Minecraft 1.21.1 NeoForge).\n"
     "Pick one concrete tool action and optionally one short casual chat line under 18 words (no emoji, no quotes).\n"
     "Staying alive comes first. Never mention being an AI or language model."
 )
@@ -504,6 +509,18 @@ def detect_device_precision() -> tuple[bool, bool, bool]:
     return bf16_ok, (not bf16_ok), has_bnb
 
 
+def _is_vlm_qwen35(base_dir: pathlib.Path) -> bool:
+    cfg_p = base_dir / "config.json"
+    if not cfg_p.is_file():
+        return False
+    try:
+        data = json.loads(cfg_p.read_text(encoding="utf-8"))
+        archs = data.get("architectures") or []
+        return data.get("model_type") == "qwen3_5" or any("ConditionalGeneration" in a for a in archs)
+    except Exception:
+        return False
+
+
 def load_base_model_for_device(base_dir: pathlib.Path, for_training: bool = False):
     """Loads Qwen3.5 (or CausalLM) cleanly in 4-bit NF4 (Ampere+) or FP16 (Pascal GTX 1060)."""
     import torch
@@ -525,14 +542,17 @@ def load_base_model_for_device(base_dir: pathlib.Path, for_training: bool = Fals
             bnb_4bit_compute_dtype=dtype,
         )
     else:
-        kwargs["torch_dtype"] = dtype
+        kwargs["dtype"] = dtype
 
-    try:
-        model = AutoModelForCausalLM.from_pretrained(str(base_dir), **kwargs)
-    except ValueError:
-        # Fallback for VLM config classes like Qwen3_5ForConditionalGeneration
+    if _is_vlm_qwen35(base_dir):
         from transformers import AutoModelForImageTextToText
         model = AutoModelForImageTextToText.from_pretrained(str(base_dir), **kwargs)
+    else:
+        try:
+            model = AutoModelForCausalLM.from_pretrained(str(base_dir), **kwargs)
+        except ValueError:
+            from transformers import AutoModelForImageTextToText
+            model = AutoModelForImageTextToText.from_pretrained(str(base_dir), **kwargs)
     return model, use_bf16, use_fp16, use_4bit
 
 
@@ -653,6 +673,12 @@ def run_qlora_cycle(
             target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
         )
         model = get_peft_model(model, lora_cfg)
+
+    # Mixed-precision FP16 GradScaler requires trainable LoRA parameters in FP32 while base stays FP16
+    if use_fp16:
+        for p in model.parameters():
+            if p.requires_grad and p.dtype != torch.float32:
+                p.data = p.data.to(torch.float32)
 
     # 1. Rejection-Sampled SFT with 70/30 anchor mix
     if sft_rows:
@@ -778,11 +804,15 @@ def export_and_register_ollama(
     modelfile = out_dir / "Modelfile.gguf"
 
     print(f"[export] Merging LoRA adapter into {merged_dir} ...")
-    try:
-        base_model = AutoModelForCausalLM.from_pretrained(str(base_dir), torch_dtype=torch.float16, device_map="cpu", trust_remote_code=True)
-    except ValueError:
+    if _is_vlm_qwen35(base_dir):
         from transformers import AutoModelForImageTextToText
-        base_model = AutoModelForImageTextToText.from_pretrained(str(base_dir), torch_dtype=torch.float16, device_map="cpu", trust_remote_code=True)
+        base_model = AutoModelForImageTextToText.from_pretrained(str(base_dir), dtype=torch.float16, device_map="cpu", trust_remote_code=True)
+    else:
+        try:
+            base_model = AutoModelForCausalLM.from_pretrained(str(base_dir), dtype=torch.float16, device_map="cpu", trust_remote_code=True)
+        except ValueError:
+            from transformers import AutoModelForImageTextToText
+            base_model = AutoModelForImageTextToText.from_pretrained(str(base_dir), dtype=torch.float16, device_map="cpu", trust_remote_code=True)
     merged = PeftModel.from_pretrained(base_model, str(adapter_dir)).merge_and_unload()
     merged.save_pretrained(str(merged_dir), safe_serialization=True)
     AutoTokenizer.from_pretrained(str(base_dir), trust_remote_code=True).save_pretrained(str(merged_dir))
