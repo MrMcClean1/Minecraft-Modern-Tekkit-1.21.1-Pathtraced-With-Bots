@@ -25,6 +25,7 @@ public record BotPositionsPayload(
     public static final int FLAG_PURE_AI = 1;
     public static final int FLAG_AUTO_LEARN = 2;
     public static final int FLAG_OVERNIGHT = 4;
+    public static final int FLAG_CLEAR_DEATH_MARKS = 8;
 
     public record BotMarker(String name, String dimension, int x, int y, int z, String goal) {
         public static final StreamCodec<ByteBuf, BotMarker> CODEC = StreamCodec.composite(
@@ -59,9 +60,14 @@ public record BotPositionsPayload(
     public static volatile boolean clientOvernight = false;
     public static volatile List<BotMarker> clientBots = new ArrayList<>();
     private static volatile Runnable onClientUpdate = null;
+    private static volatile Runnable onClearDeathMarks = null;
 
     public static void setClientUpdateHook(Runnable hook) {
         onClientUpdate = hook;
+    }
+
+    public static void setClearDeathMarksHook(Runnable hook) {
+        onClearDeathMarks = hook;
     }
 
     public static void applyClient(BotPositionsPayload p) {
@@ -73,6 +79,12 @@ public record BotPositionsPayload(
         clientAutoLearn = (f & FLAG_AUTO_LEARN) != 0;
         clientOvernight = (f & FLAG_OVERNIGHT) != 0;
         clientBots = List.copyOf(p.bots());
+        if ((f & FLAG_CLEAR_DEATH_MARKS) != 0) {
+            Runnable clearHook = onClearDeathMarks;
+            if (clearHook != null) {
+                try { clearHook.run(); } catch (Throwable ignored) {}
+            }
+        }
         Runnable hook = onClientUpdate;
         if (hook != null) {
             try { hook.run(); } catch (Throwable ignored) {}

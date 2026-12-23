@@ -64,15 +64,49 @@ public final class JourneyMapBotPlugin implements IClientPlugin {
 
         ClientEventRegistry.MAPPING_EVENT.subscribe(ModernTekkitBots.MOD_ID, event -> refreshMarkers());
         BotPositionsPayload.setClientUpdateHook(this::refreshMarkers);
+        BotPositionsPayload.setClearDeathMarksHook(JourneyMapBotPlugin::clearAllDeathMarkers);
         LOG.info("Registered JourneyMap v2 plugin for AI companion bot markers & minimap options.");
     }
 
     /**
-     * Removes all JourneyMap 6.0 death markers across BOTH client-local and server-managed scopes
-     * (including multiplayer `player_waypoints.dat` death points that JourneyMap hides from IClientAPI.removeWaypoint).
+     * Removes all JourneyMap 6.0 death markers immediately from the live client HUD/minimap
+     * AND from server-managed multiplayer scopes via JourneyMap's `WaypointStore.remove(...)`
+     * + `WaypointBackend.deleteWaypoint(...)`.
      */
     public static int clearAllDeathMarkers() {
         int removed = 0;
+
+        // 0. Live in-memory JourneyMap 6.0 WaypointStore (removes red X & beam INSTANTLY on screen + syncs remote delete!)
+        try {
+            Class<?> storeCls = Class.forName("journeymap.common.waypoint.WaypointStore");
+            Object store = storeCls.getMethod("getInstance").invoke(null);
+            if (store != null) {
+                Object activeScope = storeCls.getMethod("getActiveScope").invoke(store);
+                Object allObj = storeCls.getMethod("getAll").invoke(store);
+                Class<?> cwpCls = Class.forName("journeymap.client.waypoint.ClientWaypointImpl");
+                Class<?> scopeCls = Class.forName("journeymap.common.waypoint.WaypointScope");
+                var removeM = storeCls.getMethod("remove", cwpCls, boolean.class, scopeCls);
+                var removeLocalM = storeCls.getMethod("removeLocal", cwpCls, boolean.class);
+                if (allObj instanceof Iterable<?> it) {
+                    List<Object> targets = new ArrayList<>();
+                    for (Object wp : it) {
+                        if (wp == null) continue;
+                        String name = String.valueOf(wp.getClass().getMethod("getName").invoke(wp)).toLowerCase(Locale.ROOT);
+                        String grp = String.valueOf(wp.getClass().getMethod("getGroupId").invoke(wp)).toLowerCase(Locale.ROOT);
+                        if (name.startsWith("death") || grp.contains("death")) {
+                            targets.add(wp);
+                        }
+                    }
+                    for (Object wp : targets) {
+                        try { removeM.invoke(store, wp, true, activeScope); } catch (Throwable ignored) {}
+                        try { removeLocalM.invoke(store, wp, true); } catch (Throwable ignored) {}
+                        removed++;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            LOG.debug("JourneyMap WaypointStore instant death clear skipped: {}", t.toString());
+        }
 
         // 1. Official JourneyMap 6.0 WaypointBackend path (handles multiplayer server-synced & local death waypoints!)
         try {

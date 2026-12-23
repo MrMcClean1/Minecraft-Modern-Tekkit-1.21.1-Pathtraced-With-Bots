@@ -257,6 +257,7 @@ public final class ModernTekkitBots {
             case "organize_chests" -> sp.sendSystemMessage(Component.literal("[Organizer] " + ChestOrganizer.organizeNearbyChests(sp.serverLevel(), sp.blockPosition(), 8)));
             case "clear_death_marks" -> {
                 int removed = clearServerJourneyMapDeathWaypoints(sp);
+                sendClientClearDeathMarksPulse(sp);
                 if (removed > 0) {
                     sp.sendSystemMessage(Component.literal("[ModernTekkit] Purged " + removed + " server JourneyMap death marker(s) for " + sp.getName().getString() + "."));
                 }
@@ -298,11 +299,26 @@ public final class ModernTekkitBots {
                     }
                     if (removed > 0) {
                         pwdCls.getMethod("setDirty").invoke(pwd);
+                        sp.server.overworld().getDataStorage().save();
                     }
                 }
             }
         } catch (Throwable ignored) {}
         return removed;
+    }
+
+    private void sendClientClearDeathMarksPulse(ServerPlayer sp) {
+        int flags = (manager.isPureAiMode() ? BotPositionsPayload.FLAG_PURE_AI : 0)
+                | (manager.isAutoLearnEnabled() ? BotPositionsPayload.FLAG_AUTO_LEARN : 0)
+                | (manager.isOvernightTrainingEnabled() ? BotPositionsPayload.FLAG_OVERNIGHT : 0)
+                | BotPositionsPayload.FLAG_CLEAR_DEATH_MARKS;
+        PacketDistributor.sendToPlayer(sp, new BotPositionsPayload(
+                manager.isSilentUnlessSpokenTo(),
+                manager.isShowBotsInTabList(),
+                manager.isShowBotsOnMinimap(),
+                flags,
+                java.util.List.of()
+        ));
     }
 
     private void onServerStarted(ServerStartedEvent event) {
@@ -653,13 +669,14 @@ public final class ModernTekkitBots {
             return 1;
         }));
 
-        // /clearmarks (removes stuck server-side JourneyMap 6.0 death waypoints for the player)
+        // /clearmarks (removes stuck server + live client JourneyMap 6.0 death waypoints instantly)
         d.register(Commands.literal("clearmarks").executes(ctx -> {
             ServerPlayer p = ctx.getSource().getPlayerOrException();
             int n = clearServerJourneyMapDeathWaypoints(p);
+            sendClientClearDeathMarksPulse(p);
             ctx.getSource().sendSuccess(() -> Component.literal(
-                    n > 0 ? "[ModernTekkit] Purged " + n + " server JourneyMap death marker(s)! (Rejoin or press Clear Death Marks in ; menu to refresh client map.)"
-                          : "[ModernTekkit] No server JourneyMap death markers found for you."), false);
+                    n > 0 ? "[ModernTekkit] Cleared " + n + " JourneyMap death marker(s) on server & client!"
+                          : "[ModernTekkit] Cleared live client JourneyMap death markers (0 remaining on server)."), false);
             return 1;
         }));
 
