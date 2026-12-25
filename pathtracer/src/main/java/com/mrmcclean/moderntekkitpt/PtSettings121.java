@@ -60,8 +60,8 @@ public final class PtSettings121 {
     public boolean dhBlend = true;                   // Seamless Distant Horizons far LOD blend
     public boolean restirGi = true;                  // ReSTIR DI/GI stratified 16-candidate RIS + spatiotemporal reuse
     public boolean dlssRayReconstruction = true;     // Streamline DLSS-RR (auto-fallback to ReSTIR+SVGF if DLL absent)
-    public int thirdPersonStyle = F5_SHOULDER_RIGHT; // F5 Behind-the-Back OR Alpha 1.0.16 Shoulder Right/Left
-    public float shoulderOffset = 0.85f;             // Alpha 1.0.16 side camera offset (blocks)
+    public int thirdPersonStyle = F5_BEHIND; // 0=Centered (default aligned), 1=Shoulder Right (aim-converged), 2=Shoulder Left
+    public float shoulderOffset = 0.55f;     // Clean over-the-shoulder side camera offset (blocks)
 
     // Effects Page (Path Tracer > Effects...)
     public boolean fxWet = true;
@@ -203,8 +203,8 @@ public final class PtSettings121 {
         dhBlend = true;
         restirGi = true;
         dlssRayReconstruction = true;
-        thirdPersonStyle = F5_SHOULDER_RIGHT;
-        shoulderOffset = 0.85f;
+        thirdPersonStyle = F5_BEHIND;
+        shoulderOffset = 0.55f;
         fxWet = true;
         fxHaze = true;
         fxGodRays = true;

@@ -14,14 +14,16 @@ import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Applies wall-collision-safe Alpha 1.0.16 Over-the-Shoulder Right / Left F5 offset at the TAIL of Camera.setup(),
- * after Minecraft finishes vanilla third-person zoom-back, so Vanilla F5, Distant Horizons, Entity capture, and
- * Vulkan Path Tracing all share the exact same shoulder-shifted camera position with zero clipping or jitter.
+ * Applies wall-collision-safe, aim-converged Over-the-Shoulder Right / Left F5 offset at the TAIL of Camera.setup(),
+ * after Minecraft finishes vanilla third-person zoom-back. Converges camera yaw cleanly toward the player's live
+ * crosshair target distance so the crosshair (+) sits directly on top of the targeted block outline and mobs
+ * across Vanilla F5, Distant Horizons, Entity capture, and Vulkan Path Tracing.
  */
 @Mixin(Camera.class)
 public abstract class ShoulderCameraMixin {
@@ -29,7 +31,12 @@ public abstract class ShoulderCameraMixin {
     @Shadow @Final private Vector3f left;
     @Shadow private Entity entity;
     @Shadow private boolean detached;
+    @Shadow private float yRot;
+    @Shadow private float xRot;
     @Shadow protected abstract void setPosition(Vec3 pos);
+    @Shadow protected abstract void setRotation(float yRot, float xRot);
+
+    @Unique private static double moderntekkitpt$smoothReach = 5.0;
 
     @Inject(method = "setup", at = @At("TAIL"))
     private void moderntekkitpt$applyShoulderOffset(BlockGetter level, Entity renderView, boolean thirdPerson, boolean mirrored, float partialTick, CallbackInfo ci) {
@@ -46,11 +53,26 @@ public abstract class ShoulderCameraMixin {
         Vec3 target = base.add(rightDir.scale(sideSign * wantOffset));
         BlockHitResult hit = level.clip(new ClipContext(
                 base, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, this.entity != null ? this.entity : renderView));
+        double actualSide = wantOffset;
         Vec3 finalPos = target;
         if (hit.getType() != HitResult.Type.MISS) {
-            double safeDist = Math.max(0.0, hit.getLocation().distanceTo(base) - 0.18);
-            finalPos = base.add(rightDir.scale(sideSign * safeDist));
+            actualSide = Math.max(0.0, hit.getLocation().distanceTo(base) - 0.18);
+            finalPos = base.add(rightDir.scale(sideSign * actualSide));
         }
         this.setPosition(finalPos);
+
+        // Dynamic aim-convergence yaw so the crosshair aligns directly with the player's targeted block/mob
+        if (actualSide > 0.01 && renderView != null) {
+            Vec3 eyePos = renderView.getEyePosition(partialTick);
+            double camDist = base.distanceTo(eyePos);
+            double targetDist = 5.5;
+            HitResult aim = mc.hitResult;
+            if (aim != null && aim.getType() != HitResult.Type.MISS) {
+                targetDist = Math.max(2.0, Math.min(16.0, eyePos.distanceTo(aim.getLocation())));
+            }
+            moderntekkitpt$smoothReach += (targetDist - moderntekkitpt$smoothReach) * 0.25;
+            float convergeYaw = (float) Math.toDegrees(Math.atan2(actualSide, camDist + moderntekkitpt$smoothReach));
+            this.setRotation(this.yRot - sideSign * convergeYaw, this.xRot);
+        }
     }
 }
