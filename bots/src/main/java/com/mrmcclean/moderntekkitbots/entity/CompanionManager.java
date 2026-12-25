@@ -518,43 +518,20 @@ public final class CompanionManager {
     }
 
     private ClientboundPlayerInfoUpdatePacket buildTabAddPacket(boolean listed) {
-        List<ClientboundPlayerInfoUpdatePacket.Entry> entries = new ArrayList<>(bots.size());
-        for (BotState b : bots.values()) {
-            ServerPlayer sp = b.player;
-            entries.add(new ClientboundPlayerInfoUpdatePacket.Entry(
-                    sp.getUUID(),
-                    sp.getGameProfile(),
-                    listed,
-                    0,
-                    GameType.SURVIVAL,
-                    sp.getTabListDisplayName(),
-                    null
-            ));
-        }
-        EnumSet<ClientboundPlayerInfoUpdatePacket.Action> actions = EnumSet.of(
-                ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
-                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LISTED,
-                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LATENCY,
-                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE,
-                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME
-        );
-        ClientboundPlayerInfoUpdatePacket pkt = new ClientboundPlayerInfoUpdatePacket(actions, List.of());
-        // Always build via official constructor when listed=true, or copy with explicit listed flag
-        if (listed) {
-            List<ServerPlayer> botPlayers = new ArrayList<>();
-            for (BotState b : bots.values()) botPlayers.add(b.player);
-            return new ClientboundPlayerInfoUpdatePacket(actions, botPlayers);
-        }
         List<ServerPlayer> botPlayers = new ArrayList<>();
         for (BotState b : bots.values()) botPlayers.add(b.player);
-        return new ClientboundPlayerInfoUpdatePacket(
-                EnumSet.of(
+        EnumSet<ClientboundPlayerInfoUpdatePacket.Action> actions = listed
+                ? EnumSet.of(
+                        ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
+                        ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LISTED,
+                        ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LATENCY,
+                        ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE,
+                        ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME)
+                : EnumSet.of(
                         ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
                         ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE,
-                        ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME
-                ),
-                botPlayers
-        );
+                        ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME);
+        return new ClientboundPlayerInfoUpdatePacket(actions, botPlayers);
     }
 
     private void syncTabListToPlayer(ServerPlayer target) {
@@ -610,7 +587,7 @@ public final class CompanionManager {
                     // Client MUST have PlayerInfo entry before AddEntity so RemotePlayer spawns with skin/profile
                     target.connection.send(buildTabAddPacket(showBotsInTabList));
                     target.connection.send(new ClientboundAddEntityPacket(fp, 0, fp.blockPosition()));
-                    var dataVals = fp.getEntityData().packAll();
+                    var dataVals = fp.getEntityData().getNonDefaultValues();
                     if (dataVals != null && !dataVals.isEmpty()) {
                         target.connection.send(new ClientboundSetEntityDataPacket(id, dataVals));
                     }
