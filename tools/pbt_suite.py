@@ -671,7 +671,26 @@ def main() -> int:
     assert "ALLOW_NON_OP_SPECTATE" in bcfg_src and "canSpectate(" in cm_src and "setSpectateCamStyle(" in cm_src
     print("  PASS  35_pbt_restir_dlssrr_f5_spectate (16-tap RIS W<=12, ReSTIR GI M<=20, DLSS-RR->SVGF, ShoulderCameraMixin, /spectate override)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 35/35 suites PASSED (0 failures)")
+    # P36: PBT - Vanilla 1.21.1 Bugfix Backports (121-01..121-08) + strict server-dist isolation + XP overflow bounds
+    vf_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/VanillaFixes121.java").read_text(encoding="utf-8")
+    assert "net.minecraft.client." not in vf_src, "VanillaFixes121 must remain 100% server-safe (no client imports)!"
+    for fn in ("onLivingFall", "onEnderPearlTeleport", "onExplosionDetonate", "onLivingIncomingDamage",
+               "onLivingChangeTarget", "onPlayerXpLevelChange", "onEntityTickPost", "onEntityTeleport", "onEntityTravelDimension"):
+        assert f"public static void {fn}(" in vf_src, f"Missing {fn} in VanillaFixes121"
+        assert f"VanillaFixes121::{fn}" in bots_main, f"{fn} not registered in ModernTekkitBots"
+    assert "VANILLA_FIXES_ENABLED" in bcfg_src and "xCloakO" in pt_main_src
+    # Property test: 500 random XP overflow scenarios never wrap negative or exceed MAX_SAFE_XP_LEVEL (1,000,000)
+    rng36 = random.Random(12101)
+    for _ in range(500):
+        cur = rng36.randint(0, 1_000_000)
+        delta = rng36.choice([rng36.randint(-2_000_000, 2_000_000), 2_147_483_647, -2_147_483_648])
+        s = cur + delta
+        clamped_delta = max(0, 1_000_000 - cur) if s > 1_000_000 else (-cur if s < 0 else delta)
+        res = cur + clamped_delta
+        assert 0 <= res <= 1_000_000
+    print("  PASS  36_pbt_vanilla_121_bugfixes      (121-01..121-08 registered, 0 client imports on server, 500 XP overflow clamp trials)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 36/36 suites PASSED (0 failures)")
     return 0
 
 

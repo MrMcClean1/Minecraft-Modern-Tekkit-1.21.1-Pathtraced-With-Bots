@@ -95,6 +95,17 @@ public final class ModernTekkitBots {
         NeoForge.EVENT_BUS.addListener(Essentials::onDeath);
         NeoForge.EVENT_BUS.addListener(Factions::onBlockBreak);
 
+        // Vanilla 1.21.1 Bugfix Backports (121-01..121-07, toggleable via BotConfig.VANILLA_FIXES_ENABLED)
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onLivingFall);
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onEnderPearlTeleport);
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onExplosionDetonate);
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onLivingIncomingDamage);
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onLivingChangeTarget);
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onPlayerXpLevelChange);
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onEntityTickPost);
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onEntityTeleport);
+        NeoForge.EVENT_BUS.addListener(VanillaFixes121::onEntityTravelDimension);
+
         LOG.info("ModernTekkitBots initialized ({})", RustCore.status());
     }
 

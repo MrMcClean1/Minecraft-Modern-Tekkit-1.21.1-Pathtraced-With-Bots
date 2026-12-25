@@ -118,6 +118,7 @@ public final class ModernTekkitPT {
     private boolean autotestStartedWorld = false;
     private boolean autotestWindowConfigured = false;
     private boolean autotestFinished = false;
+    private net.minecraft.world.item.Item lastChestItem = null;
     private File autotestPendingScreenFile = null;
     private String autotestPendingScreenName = null;
     private boolean autotestScreenCaptured = false;
@@ -208,6 +209,16 @@ public final class ModernTekkitPT {
 
     private void onClientTick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
+        // 121-08 (MC-101376): Immediately resync cape/Elytra cloak interpolation when chest equipment changes
+        if (mc.player != null) {
+            net.minecraft.world.item.Item chest = mc.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).getItem();
+            if (chest != lastChestItem) {
+                lastChestItem = chest;
+                mc.player.xCloakO = mc.player.xCloak = mc.player.getX();
+                mc.player.yCloakO = mc.player.yCloak = mc.player.getY();
+                mc.player.zCloakO = mc.player.zCloak = mc.player.getZ();
+            }
+        }
         while (KEY_TOGGLE_PT.consumeClick()) {
             tracer.toggle();
             if (mc.player != null) {

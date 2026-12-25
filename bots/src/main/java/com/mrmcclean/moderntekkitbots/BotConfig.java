@@ -72,6 +72,7 @@ public final class BotConfig {
     public static final ModConfigSpec.DoubleValue WORLD_LOOT_MULTIPLIER;
     public static final ModConfigSpec.BooleanValue ESSENTIALS_ENABLED;
     public static final ModConfigSpec.BooleanValue FACTIONS_ENABLED;
+    public static final ModConfigSpec.BooleanValue VANILLA_FIXES_ENABLED;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -202,6 +203,8 @@ public final class BotConfig {
                 .define("essentialsEnabled", true);
         FACTIONS_ENABLED = b.comment("Enable /f factions and chunk land claims (off by default).")
                 .define("factionsEnabled", false);
+        VANILLA_FIXES_ENABLED = b.comment("Enable clean-room 1.21.1 vanilla bugfix backports (MC-54532 slime bounce, MC-276605 pearl portal, MC-1673 mobGriefing, MC-110386 self-target, MC-3266 XP overflow, MC-276963 water+lava fire loop, MC-277977 elytra teleport).")
+                .define("vanillaFixesEnabled", true);
         b.pop();
 
         SPEC = b.build();
