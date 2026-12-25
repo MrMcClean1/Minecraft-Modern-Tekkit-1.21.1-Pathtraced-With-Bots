@@ -110,16 +110,6 @@ public final class ModernTekkitPT {
             "key.categories.moderntekkitpt"
     );
 
-    private static final java.lang.reflect.Method CAMERA_SET_POS;
-    static {
-        java.lang.reflect.Method m = null;
-        try {
-            m = Camera.class.getDeclaredMethod("setPosition", Vec3.class);
-            m.setAccessible(true);
-        } catch (Throwable ignored) {}
-        CAMERA_SET_POS = m;
-    }
-
     private final VulkanHardwareTracer tracer = new VulkanHardwareTracer();
     private final String autotestOut;
     private final boolean autotestVisible;
@@ -164,42 +154,6 @@ public final class ModernTekkitPT {
         NeoForge.EVENT_BUS.addListener(this::onScreenRenderPost);
         NeoForge.EVENT_BUS.addListener(this::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(this::onScreenInit);
-        NeoForge.EVENT_BUS.addListener(this::onComputeCameraAngles);
-    }
-
-    /**
-     * Supports BOTH Behind-the-Back (vanilla centered) AND Alpha 1.0.16 Over-the-Shoulder (Right / Left) F5 camera!
-     * Applies wall-collision-safe lateral offset before VulkanHardwareTracer reads camera.getPosition(), keeping
-     * uCamBlock, SVGF/DLSS motion vectors, and player-hand held light 100% locked with zero clipping or F5 jump.
-     */
-    private void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
-        if (CAMERA_SET_POS == null) return;
-        PtSettings121 s = PtSettings121.INSTANCE;
-        if (s.thirdPersonStyle == PtSettings121.F5_BEHIND) return;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.level == null || mc.options == null) return;
-        if (mc.options.getCameraType() != CameraType.THIRD_PERSON_BACK) return;
-        Camera cam = event.getCamera();
-        if (cam == null || !cam.isDetached()) return;
-        float sideSign = (s.thirdPersonStyle == PtSettings121.F5_SHOULDER_RIGHT) ? 1.0f : -1.0f;
-        float wantOffset = Math.max(0.3f, Math.min(1.5f, s.shoulderOffset));
-        // Camera.getLeftVector() points to the viewer's left; negate for right shoulder
-        var left = cam.getLeftVector();
-        Vec3 base = cam.getPosition();
-        Vec3 rightDir = new Vec3(-left.x, -left.y, -left.z);
-        Vec3 target = base.add(rightDir.scale(sideSign * wantOffset));
-        // Wall-clip collision pull-in with 0.18-block margin so shoulder camera never clips inside cave walls
-        BlockHitResult hit = mc.level.clip(new ClipContext(
-                base, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, cam.getEntity()));
-        Vec3 finalPos = target;
-        if (hit.getType() != HitResult.Type.MISS) {
-            double hitDist = hit.getLocation().distanceTo(base);
-            double safeDist = Math.max(0.0, hitDist - 0.18);
-            finalPos = base.add(rightDir.scale(sideSign * safeDist));
-        }
-        try {
-            CAMERA_SET_POS.invoke(cam, finalPos);
-        } catch (Throwable ignored) {}
     }
 
     private void onScreenInit(ScreenEvent.Init.Post event) {
@@ -556,12 +510,79 @@ public final class ModernTekkitPT {
             // Shot 19: Real The Aether Dimension (on a real floating Aether island!)
             lockCamera(mc, 0f, 18f);
             captureShot(dir, "19_dim_aether_pt.png");
+            // Return to Overworld showcase, spawn live companion bots, and test Alpha 1.0.16 Shoulder Right F5!
+            var srv = mc.getSingleplayerServer();
+            if (srv != null && autotestAnchor != null) {
+                srv.execute(() -> {
+                    ServerLevel ov = srv.overworld();
+                    ov.setDayTime(3500L);
+                    var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+                    if (p != null) {
+                        p.teleportTo(ov, autotestAnchor.getX() + 0.5, autotestAnchor.getY() + 1.0, autotestAnchor.getZ() + 0.5, 180f, 0f);
+                        try {
+                            srv.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "bot spawn Ada");
+                            srv.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "bot spawn Steve");
+                        } catch (Throwable ignored) {}
+                        p.teleportTo(ov, autotestAnchor.getX() + 0.5, autotestAnchor.getY() + 1.0, autotestAnchor.getZ() - 4.0, 0f, 10f);
+                    }
+                });
+            }
+            mc.options.hideGui = false;
+            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            PtSettings121.INSTANCE.thirdPersonStyle = PtSettings121.F5_SHOULDER_RIGHT;
+            PtSettings121.INSTANCE.restirGi = true;
+            tracer.invalidateHistory();
+            autotestStage = 20;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 20 && elapsed >= 5000L) {
+            // Shot 20: Alpha 1.0.16 Over-the-Shoulder Right F5 Camera + Live Companion Bots + ReSTIR GI!
+            lockCamera(mc, 0f, 10f);
+            captureShot(dir, "20_f5_shoulder_right_and_bots.png");
+            PtSettings121.INSTANCE.thirdPersonStyle = PtSettings121.F5_BEHIND;
+            tracer.invalidateHistory();
+            autotestStage = 21;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 21 && elapsed >= 2800L) {
+            // Shot 21: Behind-the-Back F5 Camera + Live Companion Bots!
+            lockCamera(mc, 0f, 10f);
+            captureShot(dir, "21_f5_behind_and_bots.png");
+            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+            var srv = mc.getSingleplayerServer();
+            if (srv != null) {
+                srv.execute(() -> {
+                    var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+                    if (p != null) {
+                        try {
+                            srv.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "spectate Ada");
+                        } catch (Throwable ignored) {}
+                    }
+                });
+            }
+            tracer.invalidateHistory();
+            autotestStage = 22;
+            autotestStageSinceMs = now;
+        } else if (autotestStage == 22 && elapsed >= 3200L) {
+            // Shot 22: Live /spectate Ada view (then verify /spectate world + /spectate return cleanly!)
+            captureShot(dir, "22_spectate_bot_view.png");
+            var srv = mc.getSingleplayerServer();
+            if (srv != null) {
+                srv.execute(() -> {
+                    var p = srv.getPlayerList().getPlayers().stream().findFirst().orElse(null);
+                    if (p != null) {
+                        try {
+                            srv.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "spectate world");
+                            srv.getCommands().performPrefixedCommand(p.createCommandSourceStack(), "spectate return");
+                        } catch (Throwable ignored) {}
+                    }
+                });
+            }
             autotestFinished = true;
+            mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             PtSettings121.INSTANCE.resetDefaults();
             try {
                 java.nio.file.Files.writeString(new File(dir, "autotest_report.txt").toPath(), autotestReport.toString());
             } catch (Throwable ignored) {}
-            LOG.info("[ModernTekkitPT-Autotest] COMPREHENSIVE_19_SHOT_PT_COMPLETE: {}", tracer.summary());
+            LOG.info("[ModernTekkitPT-Autotest] COMPREHENSIVE_22_SHOT_PT_COMPLETE: {}", tracer.summary());
             Thread watchdog = new Thread(() -> {
                 try { Thread.sleep(8000L); } catch (InterruptedException ignored) {}
                 Runtime.getRuntime().halt(0);

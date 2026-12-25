@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.mrmcclean.moderntekkitpt.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ShoulderCameraMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

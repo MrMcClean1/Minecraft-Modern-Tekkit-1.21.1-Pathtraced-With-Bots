@@ -569,10 +569,11 @@ public final class EntityAndItemCapture121 {
             }
         } catch (Throwable ignored) {}
 
-        // 2. Dynamic / HTTP player skin texture already bound in Minecraft's TextureManager (online players & bots!)
+        // 2. Dynamic / HTTP player skin texture ALREADY bound in Minecraft's TextureManager (pass null fallback so
+        //    nonexistent virtual modded ResourceLocations never trigger TextureManager.loadTexture errors!)
         try {
             if (mc.getTextureManager() != null) {
-                AbstractTexture at = mc.getTextureManager().getTexture(tex);
+                AbstractTexture at = mc.getTextureManager().getTexture(tex, null);
                 if (at != null && at.getId() > 0) {
                     int prev = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
                     GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, at.getId());

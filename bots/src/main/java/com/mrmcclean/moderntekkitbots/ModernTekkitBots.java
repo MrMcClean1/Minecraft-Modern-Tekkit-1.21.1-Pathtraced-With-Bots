@@ -618,8 +618,20 @@ public final class ModernTekkitBots {
                     return 1;
                 })));
 
-        // /spectate world | bot <name> | next | auto | cam <shoulder|behind|pov|free> | return
-        d.register(Commands.literal("spectate")
+        // Replace vanilla's conflicting /spectate <EntityArgument> root node so /spectate <bot|world|next|return|cam>
+        // never throws "No entity was found" when spectating companion bots or entering free world-observer mode!
+        try {
+            var root = d.getRoot();
+            for (String fName : new String[]{"children", "literals"}) {
+                var f = com.mojang.brigadier.tree.CommandNode.class.getDeclaredField(fName);
+                f.setAccessible(true);
+                Object map = f.get(root);
+                if (map instanceof java.util.Map<?, ?> m) m.remove("spectate");
+            }
+        } catch (Throwable ignored) {}
+
+        // /spectate [world | <botName> | bot <name> | next | auto | cam <shoulder|behind|pov|free> | return]
+        var spectateCmd = Commands.literal("spectate")
                 .executes(ctx -> {
                     ServerPlayer p = ctx.getSource().getPlayerOrException();
                     ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "world")), false);
@@ -661,7 +673,14 @@ public final class ModernTekkitBots {
                             ServerPlayer p = ctx.getSource().getPlayerOrException();
                             ctx.getSource().sendSuccess(() -> Component.literal(manager.setSpectateCamStyle(p, StringArgumentType.getString(ctx, "style"))), false);
                             return 1;
-                        }))));
+                        })))
+                .then(Commands.argument("target", StringArgumentType.word()).executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, StringArgumentType.getString(ctx, "target"))), false);
+                    return 1;
+                }));
+        var spectateNode = d.register(spectateCmd);
+        d.register(Commands.literal("watch").redirect(spectateNode));
 
         // /betasurvival hunger|sprint|combat true|false|status (SEPARATE toggles!)
         d.register(Commands.literal("betasurvival")

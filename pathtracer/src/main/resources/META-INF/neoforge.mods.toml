@@ -13,6 +13,9 @@ backed by Rust FFM parallel greedy AABB/BVH chunk meshing (`pt-engine`), native 
 and automatic Iris/Path A coexistence.
 '''
 
+[[mixins]]
+config="moderntekkitpt.mixins.json"
+
 [[dependencies.moderntekkitpt]]
 modId="neoforge"
 type="required"

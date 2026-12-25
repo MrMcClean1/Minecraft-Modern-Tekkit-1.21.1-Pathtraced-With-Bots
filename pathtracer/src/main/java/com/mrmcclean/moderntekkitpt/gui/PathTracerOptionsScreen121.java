@@ -37,14 +37,18 @@ public final class PathTracerOptionsScreen121 extends Screen {
         int cx = this.width / 2;
         int left = cx - 155;
         int right = cx + 5;
-        int top = Math.max(38, Math.min(this.height / 6 + 6, this.height - 200));
+        boolean compact = this.height < 268;
+        int rowH = compact ? 18 : 20;
+        int step = compact ? 20 : 23;
+        int dimY = compact ? 16 : Math.max(20, this.height / 6 - 16);
+        int top = dimY + step;
 
         // Per-dimension override toggle (Overworld, Nether, End, Twilight Forest, The Aether, etc.)
         Button dimBtn = Button.builder(Component.literal(dimText()), b -> {
             s.setOwnSettings(!s.ownSettings());
             tracer.invalidateHistory();
             this.rebuildWidgets();
-        }).bounds(cx - 115, top - 24, 230, 20).build();
+        }).bounds(cx - 115, dimY, 230, rowH).build();
         dimBtn.active = s.inDimension() && this.minecraft != null && this.minecraft.level != null;
         addRenderableWidget(dimBtn);
 
@@ -52,7 +56,7 @@ public final class PathTracerOptionsScreen121 extends Screen {
         addRenderableWidget(Button.builder(Component.literal(enabledText()), b -> {
             tracer.toggle();
             b.setMessage(Component.literal(enabledText()));
-        }).bounds(left, top, 150, 20).build());
+        }).bounds(left, top, 150, rowH).build());
 
         addRenderableWidget(Button.builder(Component.literal(denoiseText()), b -> {
             if (!s.denoise) {
@@ -66,21 +70,21 @@ public final class PathTracerOptionsScreen121 extends Screen {
             tracer.invalidateHistory();
             b.setMessage(Component.literal(denoiseText()));
             refreshPresetLabels();
-        }).bounds(right, top, 150, 20).build());
+        }).bounds(right, top, 150, rowH).build());
 
         // Row 2: Look (Beta .. Realistic) | Brightness (50% .. 200%)
-        addRenderableWidget(new PtSlider(left, top + 24, 150, 20, s.realism, 20,
+        addRenderableWidget(new PtSlider(left, top + step, 150, rowH, s.realism, 20,
                 v -> "Look: " + lookName(v),
                 v -> { s.realism = v; refreshPresetLabels(); }));
-        addRenderableWidget(new PtSlider(right, top + 24, 150, 20, (s.brightness - 0.5f) / 1.5f, 30,
+        addRenderableWidget(new PtSlider(right, top + step, 150, rowH, (s.brightness - 0.5f) / 1.5f, 30,
                 v -> "Brightness: " + Math.round((0.5f + v * 1.5f) * 100) + "%",
                 v -> s.brightness = 0.5f + v * 1.5f));
 
         // Row 3: Render Scale (50% .. 100%) | Sharpening (OFF .. 100%)
-        addRenderableWidget(new PtSlider(left, top + 48, 150, 20, (s.renderScale - 0.5f) / 0.5f, 10,
+        addRenderableWidget(new PtSlider(left, top + step * 2, 150, rowH, (s.renderScale - 0.5f) / 0.5f, 10,
                 v -> "Render scale: " + Math.round((0.5f + v * 0.5f) * 100) + "%",
                 v -> { s.renderScale = 0.5f + v * 0.5f; refreshPresetLabels(); }));
-        addRenderableWidget(new PtSlider(right, top + 48, 150, 20, s.sharpen, 20,
+        addRenderableWidget(new PtSlider(right, top + step * 2, 150, rowH, s.sharpen, 20,
                 v -> "Sharpening: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"),
                 v -> s.sharpen = v));
 
@@ -89,20 +93,20 @@ public final class PathTracerOptionsScreen121 extends Screen {
             s.entityShadows = !s.entityShadows;
             b.setMessage(Component.literal(mobText()));
             refreshPresetLabels();
-        }).bounds(left, top + 72, 150, 20).build());
+        }).bounds(left, top + step * 3, 150, rowH).build());
 
         Button serBtn = Button.builder(Component.literal(serText()), b -> {
             s.useNvidiaSer = !s.useNvidiaSer;
             b.setMessage(Component.literal(serText()));
-        }).bounds(right, top + 72, 150, 20).build();
+        }).bounds(right, top + step * 3, 150, rowH).build();
         serBtn.active = tracer.isSerSupported();
         addRenderableWidget(serBtn);
 
         // Row 5: Cloud Shadows | Trace Distance
-        addRenderableWidget(new PtSlider(left, top + 96, 150, 20, s.cloudShadows, 20,
+        addRenderableWidget(new PtSlider(left, top + step * 4, 150, rowH, s.cloudShadows, 20,
                 v -> "Cloud shadows: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"),
                 v -> s.cloudShadows = v));
-        addRenderableWidget(new PtSlider(right, top + 96, 150, 20, distanceToSlider(s.traceDistance), 15,
+        addRenderableWidget(new PtSlider(right, top + step * 4, 150, rowH, distanceToSlider(s.traceDistance), 15,
                 v -> "Trace distance: " + distanceName(sliderToDistance(v)),
                 v -> { s.traceDistance = sliderToDistance(v); refreshPresetLabels(); }));
 
@@ -113,7 +117,7 @@ public final class PathTracerOptionsScreen121 extends Screen {
             PtSettings121.StylePreset next = (p == null) ? PtSettings121.StylePreset.FAITHFUL : all[(p.ordinal() + 1) % all.length];
             next.apply(s);
             this.rebuildWidgets();
-        }).bounds(left, top + 120, 150, 20).build());
+        }).bounds(left, top + step * 5, 150, rowH).build());
 
         qualityButton = addRenderableWidget(Button.builder(Component.literal(qualityText()), b -> {
             PtSettings121.QualityPreset q = PtSettings121.QualityPreset.of(s);
@@ -122,56 +126,56 @@ public final class PathTracerOptionsScreen121 extends Screen {
             next.apply(s);
             tracer.invalidateHistory();
             this.rebuildWidgets();
-        }).bounds(right, top + 120, 150, 20).build());
+        }).bounds(right, top + step * 5, 150, rowH).build());
 
         // Row 7 (4 buttons): Reset | Bounces | Leaves | Done
         addRenderableWidget(Button.builder(Component.literal("Reset"), b -> {
             s.resetDefaults();
             tracer.invalidateHistory();
             this.rebuildWidgets();
-        }).bounds(left, top + 144, 74, 20).build());
+        }).bounds(left, top + step * 6, 74, rowH).build());
 
         addRenderableWidget(Button.builder(Component.literal(bounceText()), b -> {
             s.bounces = (s.bounces % 3) + 1;
             b.setMessage(Component.literal(bounceText()));
             refreshPresetLabels();
-        }).bounds(left + 78, top + 144, 76, 20).build());
+        }).bounds(left + 78, top + step * 6, 76, rowH).build());
 
         addRenderableWidget(Button.builder(Component.literal(leavesText()), b -> {
             s.fastLeaves = !s.fastLeaves;
             b.setMessage(Component.literal(leavesText()));
             refreshPresetLabels();
-        }).bounds(left + 158, top + 144, 76, 20).build());
+        }).bounds(left + 158, top + step * 6, 76, rowH).build());
 
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-                .bounds(left + 238, top + 144, 72, 20).build());
+                .bounds(left + 238, top + step * 6, 72, rowH).build());
 
         // Row 8 (4 buttons): Torch | Reflect | DH Blend | Effects...
         addRenderableWidget(Button.builder(Component.literal(heldText()), b -> {
             s.heldLights = (s.heldLights + 2) % 3;
             b.setMessage(Component.literal(heldText()));
-        }).bounds(left, top + 168, 74, 20).build());
+        }).bounds(left, top + step * 7, 74, rowH).build());
 
         addRenderableWidget(Button.builder(Component.literal(reflectText()), b -> {
             s.reflections = (s.reflections + 2) % 3;
             b.setMessage(Component.literal(reflectText()));
             refreshPresetLabels();
-        }).bounds(left + 78, top + 168, 76, 20).build());
+        }).bounds(left + 78, top + step * 7, 76, rowH).build());
 
         addRenderableWidget(Button.builder(Component.literal(dhText()), b -> {
             s.dhBlend = !s.dhBlend;
             b.setMessage(Component.literal(dhText()));
-        }).bounds(left + 158, top + 168, 76, 20).build());
+        }).bounds(left + 158, top + step * 7, 76, rowH).build());
 
         addRenderableWidget(Button.builder(Component.literal("Effects..."),
                 b -> Minecraft.getInstance().setScreen(new PathTracerEffectsScreen121(this, tracer)))
-                .bounds(left + 238, top + 168, 72, 20).build());
+                .bounds(left + 238, top + step * 7, 72, rowH).build());
 
         // Row 9: F5 Third-Person Camera (Behind-the-Back / Alpha 1.0.16 Shoulder Right / Shoulder Left) + ReSTIR / DLSS-RR
         addRenderableWidget(Button.builder(Component.literal(f5CamText()), b -> {
             s.thirdPersonStyle = (s.thirdPersonStyle + 1) % 3;
             b.setMessage(Component.literal(f5CamText()));
-        }).bounds(left, top + 192, 150, 20).build());
+        }).bounds(left, top + step * 8, 150, rowH).build());
 
         addRenderableWidget(Button.builder(Component.literal(rrText()), b -> {
             if (s.restirGi && s.dlssRayReconstruction) {
@@ -184,7 +188,7 @@ public final class PathTracerOptionsScreen121 extends Screen {
             }
             tracer.invalidateHistory();
             b.setMessage(Component.literal(rrText()));
-        }).bounds(right, top + 192, 150, 20).build());
+        }).bounds(right, top + step * 8, 150, rowH).build());
     }
 
     private void refreshPresetLabels() {
@@ -285,13 +289,13 @@ public final class PathTracerOptionsScreen121 extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
-        int titleY = Math.max(6, Math.min(this.height / 6 - 30, this.height - 234));
+        int titleY = this.height < 268 ? 4 : Math.max(6, this.height / 6 - 30);
         g.drawCenteredString(this.font, this.title, this.width / 2, titleY, 0xFFFFFF);
         List<String> others = PtSettings121.INSTANCE.otherDimensionsWithOwnSettings();
         String footer = others.isEmpty()
-                ? "GPU: " + tracer.deviceName() + "  |  [F6] Toggle Path Tracer"
+                ? "GPU: " + tracer.deviceName() + "  |  [F6] Toggle PT  |  [F8] F5 Cam"
                 : "Own settings also in: " + String.join(", ", others);
-        g.drawCenteredString(this.font, Component.literal(footer), this.width / 2, this.height - 12, 0xA8D8FF);
+        g.drawCenteredString(this.font, Component.literal(footer), this.width / 2, this.height - 10, 0xA8D8FF);
     }
 
     @Override

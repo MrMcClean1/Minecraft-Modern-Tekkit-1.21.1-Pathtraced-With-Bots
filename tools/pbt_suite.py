@@ -665,9 +665,11 @@ def main() -> int:
     assert "RESTIR_GI_COMP" in gl_comp_src and "GL30C.GL_RGBA32F" in gl_comp_src and "s.restirGi" in gl_comp_src
     assert "Auto->SVGF" in sl_src and "StreamlineRrBridge.probe()" in vk_tracer_src
     assert "F5_BEHIND = 0" in pts_src and "F5_SHOULDER_RIGHT = 1" in pts_src and "F5_SHOULDER_LEFT = 2" in pts_src
-    assert "KEY_F5_CAMERA_STYLE" in pt_main_src and "ComputeCameraAngles" in pt_main_src
+    mixin_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/mixin/ShoulderCameraMixin.java").read_text(encoding="utf-8")
+    assert "KEY_F5_CAMERA_STYLE" in pt_main_src and "moderntekkitpt$applyShoulderOffset" in mixin_src and '@At("TAIL")' in mixin_src
+    assert 'm.remove("spectate")' in bots_main and "getTexture(tex, null)" in ent_src
     assert "ALLOW_NON_OP_SPECTATE" in bcfg_src and "canSpectate(" in cm_src and "setSpectateCamStyle(" in cm_src
-    print("  PASS  35_pbt_restir_dlssrr_f5_spectate (16-tap RIS W<=12, ReSTIR GI M<=20, DLSS-RR->SVGF, Shoulder+Behind F5, /spectate world)")
+    print("  PASS  35_pbt_restir_dlssrr_f5_spectate (16-tap RIS W<=12, ReSTIR GI M<=20, DLSS-RR->SVGF, ShoulderCameraMixin, /spectate override)")
 
     print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 35/35 suites PASSED (0 failures)")
     return 0
