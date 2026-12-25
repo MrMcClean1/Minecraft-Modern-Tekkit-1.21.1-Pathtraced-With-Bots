@@ -198,6 +198,51 @@ Bringing back the iconic **Alpha `a1.0.11` to `a1.0.16` off-center over-the-shou
 
 ---
 
+### 2.6 Universal Spectate Bots & World Mode (All Eras) + Fixing ATM10 Invisible Bots/Entities
+
+#### A. Root-Cause Diagnosis: Why ATM10 v8.8 Bots & Some Modded Entities Do Not Show Up
+Direct code audit of `CompanionManager.java` and `EntityAndItemCapture121.java` identified **three concrete bugs** causing missing bots and entities in ATM10 v8.8:
+
+1. **Bug 1 (Invisible AI Bots): `FakePlayer` Is Never Spawned/Tracked on Clients (`CompanionManager.java` lines 293-315):**
+   - `FakePlayerFactory.get(level, profile)` creates a **server-only** `FakePlayer` that is never registered in `ChunkMap` entity tracking and never sends entity spawn/movement packets to real clients.
+   - Because `CompanionManager` only sends `ClientboundPlayerInfoUpdatePacket` (TAB list) and `BotPositionsPayload` (JourneyMap markers) plus `END_ROD` spectator particles, **no `RemotePlayer` entity ever exists inside `ClientLevel`**, so neither vanilla rendering nor our path tracer can draw Ada, Steve, or Brock!
+   - **Exact Fix:** Add a lightweight per-player bot entity tracker inside `CompanionManager`:
+     - Send `ClientboundPlayerInfoUpdatePacket` (already done) **followed by** `ClientboundAddEntityPacket(bot.player, 0, bot.player.blockPosition())`, `ClientboundSetEntityDataPacket` (player outer-skin layer bitmask `0x7F`), and `ClientboundSetEquipmentPacket` (mainhand, offhand, armor) whenever a player logs in, changes dimension, or comes within `128` blocks of a bot.
+     - Broadcast `ClientboundTeleportEntityPacket` + `ClientboundRotateHeadPacket` whenever a bot moves/turns (throttled every 2 ticks) and `ClientboundAnimatePacket` on attack/mine swings, plus `ClientboundRemoveEntitiesPacket` when out of range.
+     - This keeps `FakePlayer` 100% crash-safe with all 501 mods while making every bot appear as a full 3D player with skin, armor, held tools, nametag, and real-time path-traced shadows!
+2. **Bug 2 (Missing Modded Entities in Path Tracing): Quad Budget Exhaustion & Silent `RenderType` Drops (`EntityAndItemCapture121.java` lines 225-320):**
+   - `MAX_QUADS = 32768` can saturate in dense ATM10 bases (chests + machines + mobs), silently skipping remaining entities once `quadCount >= MAX_QUADS - 32`.
+   - `captureRealEntityQuads` wraps `renderer.render(...)` in `catch (Throwable ignored)`, and `rtInfoCache` returns `RT_SKIP` (`-2`) for custom modded `RenderType` subclasses (such as GeckoLib/AzureLib/Cataclysm/Ice and Fire multi-texture or custom-shader layers), silently making those mobs vanish with zero fallback!
+   - Fixed `72m` cull distance also hides distant large entities (Ghasts, Dragons, distant bots in Spectate World mode).
+   - **Exact Fix:**
+     - Raise `MAX_QUADS` to `65536` and capture **nearby players/bots/living entities BEFORE distant BlockEntities** so chests can never starve mobs out of the quad buffer.
+     - Track `int startQuads = quadCount;` around `captureRealEntityQuads(...)`: if a modded `EntityRenderer` throws or emits `0` quads, fall back to a clean **textured/tinted 3D mob fallback box** using `renderer.getTextureLocation(e)` (and log once per `EntityType` for diagnostics) so **no living entity or bot can ever turn invisible**.
+     - Scale capture radius dynamically up to `128m` for `Player`, bosses (`bbWidth >= 2.0`), long-range flyers (Ghasts/Dragons), and whenever Spectate Mode is active.
+3. **Bug 3 (First-Person Bot POV & Spectator Chunk Sync):**
+   - `/bot spectate` currently warps the admin near the bot with `END_ROD` particles, without a smooth **Chase-Cam**, **Bot First-Person POV**, or **Free World Observer** mode.
+
+#### B. Universal "Spectate Bots & World Mode" Design Across ALL Versions
+
+| Era / Repo | Vanilla Spectator? | Spectate Bot Modes | Spectate World (Free-Cam) | Implementation Hook |
+|---|:---:|---|---|---|
+| **ATM10 v8.8 (`1.21.1`, `moderntekkit-pt`)** | Yes | Chase-Shoulder, 1st-Person POV (`setCamera`), Free-Orbit, Auto-Tour | Native `GameType.SPECTATOR` + speed boost + `/spectate world` & `/spectate return` | Visible `FakePlayer` entity packets + `CompanionManager` + `Camera.setup` |
+| **Tekkit SMP (`1.12.2`, `tekkitsmp-pt`)** | Yes | Chase-Shoulder, 1st-Person POV (`setSpectatingEntity`), Free-Orbit, Auto-Tour | Native `GameType.SPECTATOR` + saved Survival return | `BotManager` + `EntityRenderer.orientCamera` |
+| **`1.7.10` (Planned Golden Age / GTNH)** | No (added in 1.8) | Virtual Spectator + Bot Follow / POV / Auto-Tour | Noclip flying, invulnerable, mob-ignored, block-interact blocked | Virtual Spectator player state + camera mixin |
+| **Beta `1.7.3` (`betapt` / `modpack-repo`)** | No | Bot Follow (Chase-Shoulder / 1st-Person / Auto-Tour) | Detached Free-Cam (`WASD` + `Space/Shift` + wheel speed), player body protected at anchor | `GameRenderer.setupCamera` + `BotEntity` hook + `VkLive` `uCamBlock` sync |
+| **Alpha `1.1.2_01` & `a1.0.16` (`alphapt`)** | No | Bot Follow (Chase-Shoulder / 1st-Person / Auto-Tour) | Detached Free-Cam, player body protected at anchor | `GameRenderer.setupCamera` + `BotEntity` hook + `VkLive` `uCamBlock` sync |
+| **Classic `0.30` / Indev (`classicpt`)** | No | Bot Follow (Chase-Shoulder / Auto-Tour) | Detached Free-Cam fly-through across the finite island/world | Classic camera hook + `VkLive` sync |
+
+#### C. Unified UX & Controls (Same Across Every Era)
+- **Commands & Pause/Bot Menu Buttons:**
+  - `/bot spectate <name|next|auto>` (or click a bot in the Bot Menu / `H` radial menu): jumps straight to that bot. `auto` cycles smoothly between bots every `45s` (great for watching bots build, mine, and fight autonomously like a live simulation!).
+  - `/spectate world` (or Pause Menu -> **"Spectate World"**): detaches into smooth noclip Free-Cam (mouse wheel adjusts fly speed `0.2x` to `5.0x`, `V` toggles HUD for clean cinematic path-traced shots).
+  - `/spectate cam <chase|shoulder|pov|free>`: switches live between Over-the-Shoulder Chase, First-Person Bot POV, and Free-Orbit.
+  - `/spectate return` (or `/bot return`): cleanly restores original position, dimension, rotation, and Survival gamemode (also auto-restores safely on disconnect so players are never stranded in Spectator mode!).
+- **Live Observer HUD (toggleable):** Minimal top/actionbar readout showing `[Spectating: Ada | HP 20/20 | Goal: mine_osmium | Motor: 0.8b fwd+turnR (+0.50) | Cam: Shoulder | /spectate next | /spectate return]`.
+- **Singleplayer & Multiplayer Safety:** Works in Singleplayer for everyone (no OP hassle!) and is OP-gated (or configurable `allowNonOpSpectate`) on dedicated multiplayer servers so Survival fairness is protected.
+
+---
+
 ## 3. CHANGE / UPGRADE: Existing Projects Parity & Tuning
 
 ### 3.1 Backport Today's ATM10 Bot Fixes Across Every Repo
@@ -252,7 +297,7 @@ Bringing back the iconic **Alpha `a1.0.11` to `a1.0.16` off-center over-the-shou
 | Phase | Scope | Impact | Effort | Dependencies |
 |---|---|---:|---:|---|
 | **Phase 1 (Quick Wins, 1 session)** | Backport deep unbury, variable combat ranges, `keep_alive`, `num_predict=180`, & deadlock breaker to `betapt`, `modpack-repo`, `classicpt`, `tekkitsmp-pt`, `alphapt` + retrain `0.8b` v2 (`8/8` native) | Very High | Low | None |
-| **Phase 2 (Ops, Shoulder F5 & Polish, 1 session)** | Add native **Alpha 1.0.16 Over-the-Shoulder F5 camera** (with crosshair raycast fix, wall pull-in, and held-light hand anchoring) across packs + upgrade `Dedicated Server PC Server Manager` (live bot telemetry, clean Ollama restart, Sleep-Shift button, RAM/port guard, ATM10 version watcher) + automated daily world backups + `ollama.log` rotation + `sync_multimc.ps1` | Very High | Low-Med | None |
+| **Phase 2 (Ops, Visibility, Spectate, Shoulder F5 & Polish, 1-2 sessions)** | Fix **ATM10 v8.8 invisible bots/entities** (`FakePlayer` client spawn/move/equipment packets + `EntityAndItemCapture121` `65k` quad budget, entity-first priority, & fallback renderer), add **Universal Spectate Bots & World Mode** + native **Alpha 1.0.16 Over-the-Shoulder F5 camera** across all eras + upgrade `Dedicated Server PC Server Manager` (live bot telemetry, clean Ollama restart, Sleep-Shift button, RAM/port guard, ATM10 version watcher) + automated daily world backups + `ollama.log` rotation + `sync_multimc.ps1` | Very High | Medium | None |
 | **Phase 3 (Storage & Google Drive Backup, 30 min)** | Connect Google Drive plugin for cloud archive of trained GGUFs/adapters + world backups; safely reclaim `~200+ GB` of duplicate/stale caches on Dedicated Server PC `D:\` | High | Low | Google Drive plugin sign-in |
 | **Phase 4 (Graphics Leap, 2-3 sessions)** | Port `rr_guides.comp` + `Streamline 2.14.16` DLSS-RR (`sl.dlss_d.dll`) + ReSTIR DI/GI emissive resampling into `moderntekkit-pt` and extract shared `mc-vk-pathtracer-core` | Transformative | High | Streamline SDK `sl.dlss_d.dll` |
 | **Phase 5 (New Eras, 2-4 sessions)** | Launch **`Alpha a1.0.16` PT** (Ornithe/Ploceus sibling target with authentic `a1.0.16` shoulder F5), **`1.7.10` Golden Age / GTNH PT** (`lwjgl3ify` Java 21/25 + Angelica + Rust FFM DAG + Vulkan PT), and **`1.2.5` Tekkit Classic PT** (Path B modern remake or Path A JNI sidecar); monitor `26.1.2` ATM11 | High | Medium-High | Phase 4 shared core makes this 3x faster |
