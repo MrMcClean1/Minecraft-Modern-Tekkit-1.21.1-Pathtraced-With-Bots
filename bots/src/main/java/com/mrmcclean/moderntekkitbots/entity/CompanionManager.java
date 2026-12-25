@@ -93,9 +93,12 @@ public final class CompanionManager {
         final double returnX, returnY, returnZ;
         final float returnYaw, returnPitch;
         final GameType returnGameMode;
+        String mode = "bot"; // "bot" | "auto" | "world"
+        String camStyle = "shoulder"; // "shoulder" | "behind" | "pov" | "free"
         String botKey;
+        long nextAutoCycleTick = 0L;
 
-        SpectateSession(ServerPlayer admin, String botKey) {
+        SpectateSession(ServerPlayer admin, String botKey, String mode) {
             this.returnLevel = admin.serverLevel();
             this.returnX = admin.getX();
             this.returnY = admin.getY();
@@ -104,6 +107,7 @@ public final class CompanionManager {
             this.returnPitch = admin.getXRot();
             this.returnGameMode = admin.gameMode.getGameModeForPlayer();
             this.botKey = botKey;
+            this.mode = mode;
         }
     }
 
@@ -367,28 +371,49 @@ public final class CompanionManager {
         return null;
     }
 
+    public boolean canSpectate(ServerPlayer player) {
+        if (player == null) return false;
+        if (player.server != null && player.server.isSingleplayer()) return true;
+        return player.hasPermissions(2) || BotConfig.ALLOW_NON_OP_SPECTATE.get();
+    }
+
     /**
-     * Admin-only bot inspection: switches the admin into Spectator mode, teleports behind the target bot,
-     * shows live glowing particles + ActionBar HUD telemetry, and saves original Survival position for `/bot return`.
+     * Universal Spectate Bots & World Mode:
+     * - Singleplayer: open to all players; Dedicated Server: OP-only by default (or allowNonOpSpectate=true).
+     * - Supports `/spectate world` (free-cam world observer), `/spectate bot <name>`, `/spectate next`,
+     *   `/spectate auto` (45s tour across bots), `/spectate cam <shoulder|behind|pov|free>`, and `/spectate return`.
      */
     public String spectateBot(ServerPlayer admin, String targetArg) {
-        if (admin == null || !admin.hasPermissions(2)) {
-            return "Requires operator permission (OP level 2) to spectate bots.";
+        if (!canSpectate(admin)) {
+            return "Requires operator permission (OP level 2) or allowNonOpSpectate=true on dedicated servers.";
         }
         String arg = targetArg == null ? "" : targetArg.trim();
         if ("stop".equalsIgnoreCase(arg) || "off".equalsIgnoreCase(arg) || "return".equalsIgnoreCase(arg)) {
             return stopSpectating(admin);
         }
+        if ("world".equalsIgnoreCase(arg) || "free".equalsIgnoreCase(arg)) {
+            SpectateSession existing = activeSpectators.get(admin.getUUID());
+            SpectateSession session = existing != null ? existing : new SpectateSession(admin, "", "world");
+            session.mode = "world";
+            session.camStyle = "free";
+            activeSpectators.put(admin.getUUID(), session);
+            if (admin.gameMode.getGameModeForPlayer() != GameType.SPECTATOR) {
+                admin.setGameMode(GameType.SPECTATOR);
+            }
+            syncVisibleBotEntitiesToPlayer(admin, true);
+            return "[SpectateWorld] Free-Cam World Observer ON. Fly anywhere freely; /spectate bot <name> to jump to a bot, or /spectate return to go back.";
+        }
         if (bots.isEmpty()) {
-            return "[AdminSpectate] No active bots are spawned yet.";
+            return "[Spectate] No active bots are spawned yet (use /spectate world to fly freely).";
         }
         List<BotState> ordered = new ArrayList<>(bots.values());
         ordered.sort(Comparator.comparing(b -> b.name, String.CASE_INSENSITIVE_ORDER));
 
         SpectateSession existing = activeSpectators.get(admin.getUUID());
+        boolean autoTour = "auto".equalsIgnoreCase(arg) || "tour".equalsIgnoreCase(arg);
         BotState target;
-        if (arg.isEmpty() || "next".equalsIgnoreCase(arg) || "cycle".equalsIgnoreCase(arg)) {
-            if (existing == null) {
+        if (arg.isEmpty() || "next".equalsIgnoreCase(arg) || "cycle".equalsIgnoreCase(arg) || autoTour) {
+            if (existing == null || existing.botKey == null || existing.botKey.isEmpty()) {
                 target = ordered.get(0);
             } else {
                 int idx = -1;
@@ -405,24 +430,42 @@ public final class CompanionManager {
             target = resolveBotByName(arg);
             if (target == null) {
                 List<String> names = ordered.stream().map(b -> b.name).toList();
-                return "[AdminSpectate] Bot '" + arg + "' not found. Active bots: " + String.join(", ", names);
+                return "[Spectate] Bot '" + arg + "' not found. Active bots: " + String.join(", ", names);
             }
         }
 
-        SpectateSession session = existing != null ? existing : new SpectateSession(admin, target.name);
+        SpectateSession session = existing != null ? existing : new SpectateSession(admin, target.name, autoTour ? "auto" : "bot");
         session.botKey = target.name;
+        session.mode = autoTour ? "auto" : "bot";
+        session.nextAutoCycleTick = serverTick + 900L; // 45s per bot in auto-tour
         activeSpectators.put(admin.getUUID(), session);
 
         if (admin.gameMode.getGameModeForPlayer() != GameType.SPECTATOR) {
             admin.setGameMode(GameType.SPECTATOR);
         }
-        warpAdminNearBot(admin, target);
+        warpAdminNearBot(admin, target, session.camStyle);
         syncTabListToPlayer(admin);
         syncVisibleBotEntitiesToPlayer(admin, true);
         BlockPos bp = target.player.blockPosition();
-        return "[AdminSpectate] Watching " + target.name + " at (" + bp.getX() + ", " + bp.getY() + ", " + bp.getZ()
-                + ") [Goal: " + target.activeGoal + ", PureAI: " + (pureAiMode ? "ON" : "OFF")
-                + "]. Free-fly to inspect, /bot spectate next to cycle, or /bot return to go back.";
+        return "[Spectate] Watching " + target.name + " (" + session.mode + ", cam=" + session.camStyle + ") at ("
+                + bp.getX() + ", " + bp.getY() + ", " + bp.getZ()
+                + ") [Goal: " + target.activeGoal + "]. Use /spectate cam <shoulder|behind|pov|free>, /spectate next, /spectate world, or /spectate return.";
+    }
+
+    public String setSpectateCamStyle(ServerPlayer admin, String style) {
+        if (!canSpectate(admin)) return "Requires operator permission or Singleplayer.";
+        SpectateSession s = activeSpectators.get(admin.getUUID());
+        if (s == null) return "[Spectate] Start spectating first with /spectate bot <name> or /spectate world.";
+        String low = style == null ? "shoulder" : style.trim().toLowerCase(Locale.ROOT);
+        if (!low.equals("shoulder") && !low.equals("behind") && !low.equals("pov") && !low.equals("free")) {
+            return "[Spectate] Valid camera styles: shoulder, behind, pov, free.";
+        }
+        s.camStyle = low;
+        if (!"world".equals(s.mode)) {
+            BotState b = resolveBotByName(s.botKey);
+            if (b != null) warpAdminNearBot(admin, b, s.camStyle);
+        }
+        return "[Spectate] Camera style set to: " + low;
     }
 
     public String stopSpectating(ServerPlayer admin) {
@@ -453,19 +496,35 @@ public final class CompanionManager {
         return "[BotTP] Teleported to " + target.name + " at (" + bp.getX() + ", " + bp.getY() + ", " + bp.getZ() + ").";
     }
 
-    private static void warpAdminNearBot(ServerPlayer admin, BotState target) {
+    private static void warpAdminNearBot(ServerPlayer admin, BotState target, String camStyle) {
         ServerLevel botLevel = target.player.serverLevel();
         double bx = target.player.getX();
         double by = target.player.getY();
         double bz = target.player.getZ();
-        double yawRad = Math.toRadians(target.player.getYRot());
-        double vx = bx + Math.sin(yawRad) * 3.0;
-        double vy = by + 2.2;
-        double vz = bz - Math.cos(yawRad) * 3.0;
-        float lookYaw = (float) Math.toDegrees(Math.atan2(bx - vx, bz - vz));
-        // Minecraft yaw: 0=+Z, -90=+X, 90=-X, 180=-Z
+        float bYaw = target.player.getYRot();
+        double yawRad = Math.toRadians(bYaw);
+        double vx, vy, vz;
+        float pitch = 18.0f;
+        if ("pov".equals(camStyle)) {
+            vx = bx;
+            vy = by + 1.62;
+            vz = bz;
+            admin.teleportTo(botLevel, vx, vy, vz, bYaw, target.player.getXRot());
+            return;
+        } else if ("behind".equals(camStyle)) {
+            vx = bx + Math.sin(yawRad) * 3.4;
+            vy = by + 2.1;
+            vz = bz - Math.cos(yawRad) * 3.4;
+        } else {
+            // Default Alpha 1.0.16 Over-the-Shoulder side+rear angle
+            double rightX = -Math.cos(yawRad);
+            double rightZ = -Math.sin(yawRad);
+            vx = bx + Math.sin(yawRad) * 3.0 + rightX * 0.95;
+            vy = by + 2.0;
+            vz = bz - Math.cos(yawRad) * 3.0 + rightZ * 0.95;
+        }
         float mcYaw = (float) Math.toDegrees(Math.atan2(-(bx - vx), (bz - vz)));
-        admin.teleportTo(botLevel, vx, vy, vz, Float.isFinite(mcYaw) ? mcYaw : lookYaw, 22.0f);
+        admin.teleportTo(botLevel, vx, vy, vz, Float.isFinite(mcYaw) ? mcYaw : bYaw, pitch);
     }
 
     private void tickSpectators(MinecraftServer server) {
@@ -482,6 +541,37 @@ public final class CompanionManager {
                 continue;
             }
             SpectateSession s = entry.getValue();
+            if ("world".equals(s.mode)) {
+                BlockPos ap = admin.blockPosition();
+                String nearestInfo = "none";
+                double bestD2 = Double.MAX_VALUE;
+                for (BotState b : bots.values()) {
+                    if (b.player.serverLevel() == admin.serverLevel()) {
+                        double d2 = b.player.distanceToSqr(admin);
+                        if (d2 < bestD2) {
+                            bestD2 = d2;
+                            nearestInfo = b.name + " " + String.format(Locale.ROOT, "%.0fm", Math.sqrt(d2));
+                        }
+                    }
+                }
+                String hud = String.format(Locale.ROOT,
+                        "[Spectate World] (%d, %d, %d) | Nearest Bot: %s | /spectate bot <name> | /spectate return",
+                        ap.getX(), ap.getY(), ap.getZ(), nearestInfo);
+                admin.displayClientMessage(Component.literal(hud).withStyle(ChatFormatting.AQUA), true);
+                continue;
+            }
+            if ("auto".equals(s.mode) && serverTick >= s.nextAutoCycleTick && bots.size() > 1) {
+                List<BotState> ordered = new ArrayList<>(bots.values());
+                ordered.sort(Comparator.comparing(b -> b.name, String.CASE_INSENSITIVE_ORDER));
+                int idx = 0;
+                for (int i = 0; i < ordered.size(); i++) {
+                    if (ordered.get(i).name.equalsIgnoreCase(s.botKey)) { idx = i; break; }
+                }
+                BotState nxt = ordered.get((idx + 1) % ordered.size());
+                s.botKey = nxt.name;
+                s.nextAutoCycleTick = serverTick + 900L;
+                warpAdminNearBot(admin, nxt, s.camStyle);
+            }
             BotState bot = resolveBotByName(s.botKey);
             if (bot == null) {
                 it.remove();
@@ -489,16 +579,15 @@ public final class CompanionManager {
             }
             ServerLevel botLevel = bot.player.serverLevel();
             double bx = bot.player.getX(), by = bot.player.getY(), bz = bot.player.getZ();
-            if (admin.serverLevel() != botLevel || admin.distanceToSqr(bx, by, bz) > 28.0 * 28.0) {
-                warpAdminNearBot(admin, bot);
+            double maxDrift = "pov".equals(s.camStyle) ? 1.5 : ("free".equals(s.camStyle) ? 48.0 : 12.0);
+            if (admin.serverLevel() != botLevel || admin.distanceToSqr(bx, by, bz) > maxDrift * maxDrift) {
+                warpAdminNearBot(admin, bot, s.camStyle);
             }
-            // Render visible glowing particles at the FakePlayer's body & head so admins can track every move in 3D
-            botLevel.sendParticles(admin, ParticleTypes.END_ROD, true, bx, by + 1.1, bz, 3, 0.16, 0.40, 0.16, 0.008);
             double dist = Math.sqrt(admin.distanceToSqr(bx, by, bz));
             BlockPos bp = bot.player.blockPosition();
             String hud = String.format(Locale.ROOT,
-                    "[Watching %s] (%d, %d, %d) | Goal: %s | %.1fm | /bot spectate next | /bot return",
-                    bot.name, bp.getX(), bp.getY(), bp.getZ(), bot.activeGoal, dist);
+                    "[Spectate %s (%s)] (%d, %d, %d) | Goal: %s | %.1fm | /spectate next | /spectate return",
+                    bot.name, s.camStyle, bp.getX(), bp.getY(), bp.getZ(), bot.activeGoal, dist);
             admin.displayClientMessage(Component.literal(hud).withStyle(ChatFormatting.AQUA), true);
         }
     }

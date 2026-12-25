@@ -13,6 +13,7 @@ public final class BotConfig {
     public static final ModConfigSpec.BooleanValue BOT_SILENT_UNLESS_SPOKEN_TO;
     public static final ModConfigSpec.BooleanValue SHOW_BOTS_IN_TAB_LIST;
     public static final ModConfigSpec.BooleanValue SHOW_BOTS_ON_MINIMAP;
+    public static final ModConfigSpec.BooleanValue ALLOW_NON_OP_SPECTATE;
 
     // Ollama LLM (GTX 1060 6GB server defaults + optional Client RTX GPU Offload)
     public static final ModConfigSpec.ConfigValue<String> OLLAMA_URL;
@@ -88,6 +89,8 @@ public final class BotConfig {
                 .define("showBotsInTabList", true);
         SHOW_BOTS_ON_MINIMAP = b.comment("Sync active AI companion bot positions to JourneyMap minimap & fullscreen map markers (default true).")
                 .define("showBotsOnMinimap", true);
+        ALLOW_NON_OP_SPECTATE = b.comment("Allow non-operator players on dedicated servers to use /spectate world and /bot spectate (default false; Singleplayer is always open to all).")
+                .define("allowNonOpSpectate", false);
         b.pop();
 
         b.push("ollama");

@@ -166,6 +166,25 @@ public final class PathTracerOptionsScreen121 extends Screen {
         addRenderableWidget(Button.builder(Component.literal("Effects..."),
                 b -> Minecraft.getInstance().setScreen(new PathTracerEffectsScreen121(this, tracer)))
                 .bounds(left + 238, top + 168, 72, 20).build());
+
+        // Row 9: F5 Third-Person Camera (Behind-the-Back / Alpha 1.0.16 Shoulder Right / Shoulder Left) + ReSTIR / DLSS-RR
+        addRenderableWidget(Button.builder(Component.literal(f5CamText()), b -> {
+            s.thirdPersonStyle = (s.thirdPersonStyle + 1) % 3;
+            b.setMessage(Component.literal(f5CamText()));
+        }).bounds(left, top + 192, 150, 20).build());
+
+        addRenderableWidget(Button.builder(Component.literal(rrText()), b -> {
+            if (s.restirGi && s.dlssRayReconstruction) {
+                s.dlssRayReconstruction = false;
+            } else if (s.restirGi) {
+                s.restirGi = false;
+            } else {
+                s.restirGi = true;
+                s.dlssRayReconstruction = true;
+            }
+            tracer.invalidateHistory();
+            b.setMessage(Component.literal(rrText()));
+        }).bounds(right, top + 192, 150, 20).build());
     }
 
     private void refreshPresetLabels() {
@@ -227,6 +246,18 @@ public final class PathTracerOptionsScreen121 extends Screen {
 
     private static String dhText() {
         return "DH Blend: " + (PtSettings121.INSTANCE.dhBlend ? "ON" : "OFF");
+    }
+
+    private static String f5CamText() {
+        int m = PtSettings121.INSTANCE.thirdPersonStyle;
+        return "F5 Cam: " + (m == PtSettings121.F5_SHOULDER_RIGHT ? "Shoulder R (1.0.16)"
+                : (m == PtSettings121.F5_SHOULDER_LEFT ? "Shoulder L" : "Behind"));
+    }
+
+    private static String rrText() {
+        PtSettings121 s = PtSettings121.INSTANCE;
+        if (!s.restirGi) return "ReSTIR/RR: SVGF Only";
+        return "ReSTIR: ON | " + com.mrmcclean.moderntekkitpt.vk.StreamlineRrBridge.statusLabel(s.dlssRayReconstruction);
     }
 
     private static String lookName(float v) {

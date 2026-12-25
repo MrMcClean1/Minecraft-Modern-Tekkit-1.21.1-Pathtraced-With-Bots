@@ -33,6 +33,10 @@ public final class PtSettings121 {
     public static final int HELD_MINE = 1;
     public static final int HELD_EVERYONE = 2;
 
+    public static final int F5_BEHIND = 0;
+    public static final int F5_SHOULDER_RIGHT = 1;
+    public static final int F5_SHOULDER_LEFT = 2;
+
     public static final float DEFAULT_REALISM = 0.70f;
     public static final float DEFAULT_CLOUD_SHADOWS = 0.35f;
 
@@ -54,6 +58,10 @@ public final class PtSettings121 {
     public int heldLights = HELD_EVERYONE;           // All / Yours / OFF
     public int reflections = REFLECT_WATER;          // All / Water / OFF
     public boolean dhBlend = true;                   // Seamless Distant Horizons far LOD blend
+    public boolean restirGi = true;                  // ReSTIR DI/GI stratified 16-candidate RIS + spatiotemporal reuse
+    public boolean dlssRayReconstruction = true;     // Streamline DLSS-RR (auto-fallback to ReSTIR+SVGF if DLL absent)
+    public int thirdPersonStyle = F5_SHOULDER_RIGHT; // F5 Behind-the-Back OR Alpha 1.0.16 Shoulder Right/Left
+    public float shoulderOffset = 0.85f;             // Alpha 1.0.16 side camera offset (blocks)
 
     // Effects Page (Path Tracer > Effects...)
     public boolean fxWet = true;
@@ -193,6 +201,10 @@ public final class PtSettings121 {
         heldLights = HELD_EVERYONE;
         reflections = REFLECT_WATER;
         dhBlend = true;
+        restirGi = true;
+        dlssRayReconstruction = true;
+        thirdPersonStyle = F5_SHOULDER_RIGHT;
+        shoulderOffset = 0.85f;
         fxWet = true;
         fxHaze = true;
         fxGodRays = true;
@@ -346,6 +358,10 @@ public final class PtSettings121 {
         p.setProperty("heldLights", Integer.toString(heldLights));
         p.setProperty("reflections", Integer.toString(reflections));
         p.setProperty("dhBlend", Boolean.toString(dhBlend));
+        p.setProperty("restirGi", Boolean.toString(restirGi));
+        p.setProperty("dlssRayReconstruction", Boolean.toString(dlssRayReconstruction));
+        p.setProperty("camera.f5Style", Integer.toString(thirdPersonStyle));
+        p.setProperty("camera.shoulderOffset", Float.toString(shoulderOffset));
         p.setProperty("fx.wet", Boolean.toString(fxWet));
         p.setProperty("fx.rainHaze", Boolean.toString(fxHaze));
         p.setProperty("fx.godRays", Boolean.toString(fxGodRays));
@@ -378,6 +394,10 @@ public final class PtSettings121 {
             heldLights = Math.max(0, Math.min(2, integer(p, "heldLights", heldLights)));
             reflections = Math.max(0, Math.min(2, integer(p, "reflections", reflections)));
             dhBlend = bool(p, "dhBlend", dhBlend);
+            restirGi = bool(p, "restirGi", restirGi);
+            dlssRayReconstruction = bool(p, "dlssRayReconstruction", dlssRayReconstruction);
+            thirdPersonStyle = Math.max(0, Math.min(2, integer(p, "camera.f5Style", thirdPersonStyle)));
+            shoulderOffset = clamp(flt(p, "camera.shoulderOffset", shoulderOffset), 0.3f, 1.5f);
             fxWet = bool(p, "fx.wet", fxWet);
             fxHaze = bool(p, "fx.rainHaze", fxHaze);
             fxGodRays = bool(p, "fx.godRays", fxGodRays);

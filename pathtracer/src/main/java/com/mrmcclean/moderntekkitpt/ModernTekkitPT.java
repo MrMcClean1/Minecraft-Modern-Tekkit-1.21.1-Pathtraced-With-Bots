@@ -68,6 +68,10 @@ import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+import net.minecraft.client.Camera;
+import net.minecraft.client.CameraType;
+import net.minecraft.world.level.ClipContext;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.lwjgl.glfw.GLFW;
@@ -98,6 +102,23 @@ public final class ModernTekkitPT {
             GLFW.GLFW_KEY_F6,
             "key.categories.moderntekkitpt"
     );
+
+    public static final KeyMapping KEY_F5_CAMERA_STYLE = new KeyMapping(
+            "key.moderntekkitpt.f5_camera_style",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_F8,
+            "key.categories.moderntekkitpt"
+    );
+
+    private static final java.lang.reflect.Method CAMERA_SET_POS;
+    static {
+        java.lang.reflect.Method m = null;
+        try {
+            m = Camera.class.getDeclaredMethod("setPosition", Vec3.class);
+            m.setAccessible(true);
+        } catch (Throwable ignored) {}
+        CAMERA_SET_POS = m;
+    }
 
     private final VulkanHardwareTracer tracer = new VulkanHardwareTracer();
     private final String autotestOut;
@@ -143,6 +164,42 @@ public final class ModernTekkitPT {
         NeoForge.EVENT_BUS.addListener(this::onScreenRenderPost);
         NeoForge.EVENT_BUS.addListener(this::onLevelUnload);
         NeoForge.EVENT_BUS.addListener(this::onScreenInit);
+        NeoForge.EVENT_BUS.addListener(this::onComputeCameraAngles);
+    }
+
+    /**
+     * Supports BOTH Behind-the-Back (vanilla centered) AND Alpha 1.0.16 Over-the-Shoulder (Right / Left) F5 camera!
+     * Applies wall-collision-safe lateral offset before VulkanHardwareTracer reads camera.getPosition(), keeping
+     * uCamBlock, SVGF/DLSS motion vectors, and player-hand held light 100% locked with zero clipping or F5 jump.
+     */
+    private void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+        if (CAMERA_SET_POS == null) return;
+        PtSettings121 s = PtSettings121.INSTANCE;
+        if (s.thirdPersonStyle == PtSettings121.F5_BEHIND) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null || mc.options == null) return;
+        if (mc.options.getCameraType() != CameraType.THIRD_PERSON_BACK) return;
+        Camera cam = event.getCamera();
+        if (cam == null || !cam.isDetached()) return;
+        float sideSign = (s.thirdPersonStyle == PtSettings121.F5_SHOULDER_RIGHT) ? 1.0f : -1.0f;
+        float wantOffset = Math.max(0.3f, Math.min(1.5f, s.shoulderOffset));
+        // Camera.getLeftVector() points to the viewer's left; negate for right shoulder
+        var left = cam.getLeftVector();
+        Vec3 base = cam.getPosition();
+        Vec3 rightDir = new Vec3(-left.x, -left.y, -left.z);
+        Vec3 target = base.add(rightDir.scale(sideSign * wantOffset));
+        // Wall-clip collision pull-in with 0.18-block margin so shoulder camera never clips inside cave walls
+        BlockHitResult hit = mc.level.clip(new ClipContext(
+                base, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, cam.getEntity()));
+        Vec3 finalPos = target;
+        if (hit.getType() != HitResult.Type.MISS) {
+            double hitDist = hit.getLocation().distanceTo(base);
+            double safeDist = Math.max(0.0, hitDist - 0.18);
+            finalPos = base.add(rightDir.scale(sideSign * safeDist));
+        }
+        try {
+            CAMERA_SET_POS.invoke(cam, finalPos);
+        } catch (Throwable ignored) {}
     }
 
     private void onScreenInit(ScreenEvent.Init.Post event) {
@@ -188,6 +245,7 @@ public final class ModernTekkitPT {
 
     private void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(KEY_TOGGLE_PT);
+        event.register(KEY_F5_CAMERA_STYLE);
     }
 
     private void onRegisterReloadListeners(RegisterClientReloadListenersEvent event) {
@@ -200,6 +258,16 @@ public final class ModernTekkitPT {
             tracer.toggle();
             if (mc.player != null) {
                 mc.player.displayClientMessage(Component.literal("[ModernTekkitPT] " + tracer.summary()), true);
+            }
+        }
+        while (KEY_F5_CAMERA_STYLE.consumeClick()) {
+            PtSettings121 s = PtSettings121.INSTANCE;
+            s.thirdPersonStyle = (s.thirdPersonStyle + 1) % 3;
+            s.save();
+            if (mc.player != null) {
+                String label = s.thirdPersonStyle == PtSettings121.F5_SHOULDER_RIGHT ? "Shoulder Right (Alpha 1.0.16)"
+                        : (s.thirdPersonStyle == PtSettings121.F5_SHOULDER_LEFT ? "Shoulder Left" : "Behind-the-Back");
+                mc.player.displayClientMessage(Component.literal("[F5 Camera] " + label), true);
             }
         }
         if (!autotestOut.isEmpty() && !autotestWindowConfigured && mc.getWindow() != null) {

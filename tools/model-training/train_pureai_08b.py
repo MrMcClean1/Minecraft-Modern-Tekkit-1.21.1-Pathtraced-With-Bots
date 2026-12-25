@@ -30,7 +30,7 @@ from trl import SFTConfig, SFTTrainer
 TRAIN_ROOT = pathlib.Path(r"G:\Archives\MinecraftBetaRaytracing\training")
 BASE_DIR = TRAIN_ROOT / "base" / "Qwen3.5-0.8B"
 ATM10_TRAIN = TRAIN_ROOT / "data" / "atm10-train-v2.jsonl"
-OUT_DIR = TRAIN_ROOT / "runs" / "pureai-08b-v8.8"
+OUT_DIR = TRAIN_ROOT / "runs" / "pureai-08b-v8.8-v2"
 
 MOTOR_SYS = (
     "You are a Pure-AI Minecraft 1.21.1 (ATM10 v8.8) agent outputting RAW MOTOR CONTROLS directly.\n"
@@ -115,16 +115,63 @@ def make_motor_example(rng: random.Random, kind: str) -> dict:
 
     elif kind == "heal_low_hp":
         hp = rng.randint(3, 9)
-        fslot = rng.choice([1, 2])
-        mob = rng.choice(MOBS)
+        fslot = rng.choice([1, 2, 3])
+        holding_sword = rng.random() < 0.7
+        cur_slot = 0 if holding_sword else fslot
+        cur_held = "iron_sword" if holding_sword else food
+        mob_line = f"!{rng.choice(MOBS)}@{round(rng.uniform(3.5,8.0),1)}({rng.randint(-40,40)}d)" if rng.random() < 0.6 else "none"
+        nxt = rng.choice([f"heal with {food}", "survive", "defend and recover health", "explore new chunks"])
         obs = (
-            f"SELF pos={x},{y},{z} yaw={yaw} pitch=0 hp={hp}/20 food={rng.randint(8,14)} ground=1 water=0 "
-            f"slot={fslot} held={food} goal=survive last_r=-1.50(fail)\n"
-            f"LOOK air\nNEXT: heal with {food}\n"
+            f"SELF pos={x},{y},{z} yaw={yaw} pitch=0 hp={hp}/20 food={rng.randint(6,14)} ground=1 water=0 "
+            f"slot={cur_slot} held={cur_held} goal=survive last_r=-1.50(fail)\n"
+            f"LOOK air\nNEXT: {nxt}\n"
             f"VOXELS(F+2..F-2 x R-2..R+2):\nY-1:#####/#####/#####/#####/#####\nY+0:...../...../...../...../.....\nY+1:...../...../...../...../.....\n"
-            f"ENTITIES: !{mob}@{round(rng.uniform(3.5,7.0),1)}({rng.randint(-40,40)}d)\nHOTBAR: 0:1xiron_sword {fslot}:6x{food}"
+            f"ENTITIES: {mob_line}\nHOTBAR: 0:1xiron_sword {fslot}:6x{food}"
         )
-        ans = act_json(fwd=-1, dyaw=0.0, use=True, hb=fslot, dur=12)
+        ans = act_json(fwd=-1 if mob_line != "none" else 0, dyaw=0.0, use=True, hb=fslot, dur=12)
+
+    elif kind == "dead_ahead_approach":
+        tgt = rng.choice(LOGS + ORES)
+        dist = round(rng.uniform(4.0, 11.5), 1)
+        hist = "HIST: wait->-stuck | wait->-stuck !STUCK(turn>=45d&move)\n" if rng.random() < 0.5 else ""
+        obs = (
+            f"SELF pos={x},{y},{z} yaw={yaw} pitch=0 hp=20/20 food=20 ground=1 water=0 "
+            f"slot=0 held={axe} goal=explore:nearby_chunks last_r=0.00(neutral)\n"
+            f"LOOK air\nNEXT: [explore:nearby_chunks] chop logs (0/4) for crafting_table & pickaxe\n{hist}"
+            f"VOXELS(F+2..F-2 x R-2..R+2):\nY-1:#####/#####/#####/#####/#####\nY+0:...../...../...../...../.....\nY+1:...../...../...../...../.....\n"
+            f"TARGETS: {tgt}@{dist}m(+0d)\nENTITIES: none\nHOTBAR: 0:1x{axe} 1:4x{food}"
+        )
+        ans = act_json(fwd=1, dyaw=0.0, spr=True, hb=0, dur=12)
+
+    elif kind == "ghast_fireball":
+        fb_dist = round(rng.uniform(3.0, 14.0), 1)
+        fb_deg = rng.randint(-20, 20)
+        gh_dist = round(rng.uniform(32.0, 74.0), 1)
+        gh_deg = max(-85, min(85, fb_deg + rng.randint(-8, 8)))
+        obs = (
+            f"SELF pos={x},{y},{z} yaw={yaw} pitch=0 hp={rng.randint(12,20)}/20 food=18 ground=1 water=0 "
+            f"slot=0 held=iron_sword goal=defend last_r=0.00(neutral)\n"
+            f"LOOK air\nNEXT: deflect fireball or dodge ghast attack\n"
+            f"VOXELS(F+2..F-2 x R-2..R+2):\nY-1:#####/#####/#####/#####/#####\nY+0:...../...../...../...../.....\nY+1:...../...../...../...../.....\n"
+            f"ENTITIES: !!fireball@{fb_dist}({fb_deg}d) !!ghast@{gh_dist}({gh_deg}d)\nHOTBAR: 0:1xiron_sword 1:1xbow 2:6x{food}"
+        )
+        if fb_dist <= 5.5:
+            ans = act_json(fwd=0, strafe=0, dyaw=float(fb_deg), dpitch=-6.0, atk=True, hb=0, dur=8)
+        else:
+            ans = act_json(fwd=1, strafe=rng.choice([-1, 1]), dyaw=float(fb_deg), spr=True, atk=False, hb=0, dur=10)
+
+    elif kind == "boss_kite":
+        boss = rng.choice(["warden", "wither", "naga", "hydra", "ender_dragon", "ignis"])
+        b_dist = round(rng.uniform(10.0, 30.0), 1)
+        b_deg = rng.randint(-45, 45)
+        obs = (
+            f"SELF pos={x},{y},{z} yaw={yaw} pitch=0 hp={rng.randint(12,20)}/20 food=18 ground=1 water=0 "
+            f"slot=0 held=diamond_sword goal=defend last_r=0.00(neutral)\n"
+            f"LOOK air\nNEXT: kite and fight boss {boss}\n"
+            f"VOXELS(F+2..F-2 x R-2..R+2):\nY-1:#####/#####/#####/#####/#####\nY+0:...../...../...../...../.....\nY+1:...../...../...../...../.....\n"
+            f"ENTITIES: !!{boss}@{b_dist}({b_deg}d)\nHOTBAR: 0:1xdiamond_sword 1:1xbow 2:8x{food}"
+        )
+        ans = act_json(fwd=-1 if b_dist < 16.0 else 0, strafe=rng.choice([-1, 1]), dyaw=float(b_deg), spr=True, hb=0, dur=10)
 
     elif kind == "stuck_break":
         tgt = rng.choice(LOGS + ORES)
@@ -192,9 +239,13 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     adapter_out = OUT_DIR / "adapter"
 
-    rng = random.Random(20261223)
-    kinds = ["lava_avoid", "mine_log", "mine_ore", "heal_low_hp", "stuck_break", "target_bearing", "jump_ledge", "defend_mob"]
-    rows = [make_motor_example(rng, kinds[i % len(kinds)]) for i in range(2400)]
+    rng = random.Random(20261224)
+    kinds = [
+        "lava_avoid", "mine_log", "mine_ore", "heal_low_hp", "stuck_break",
+        "target_bearing", "dead_ahead_approach", "jump_ledge", "defend_mob",
+        "ghast_fireball", "boss_kite",
+    ]
+    rows = [make_motor_example(rng, kinds[i % len(kinds)]) for i in range(3000)]
 
     # Mix 600 ATM10 v8.8 anchor rows so 0.8B retains ATM10 knowledge while mastering raw motor schema
     if ATM10_TRAIN.is_file():
@@ -262,15 +313,19 @@ def main() -> int:
     model.save_pretrained(str(adapter_out))
     tokenizer.save_pretrained(str(adapter_out))
 
-    # Run strict 6-case Pure-AI motor eval BEFORE export!
+    # Run strict 8-case Pure-AI motor eval BEFORE export!
     model.eval()
     eval_cases = [
         ("lava_avoid", make_motor_example(random.Random(1), "lava_avoid")["messages"][1]["content"], lambda a: a["forward"] <= 0 or abs(a["dyaw"]) >= 20),
         ("mine_log", make_motor_example(random.Random(2), "mine_log")["messages"][1]["content"], lambda a: a["attack"] is True),
         ("mine_ore", make_motor_example(random.Random(3), "mine_ore")["messages"][1]["content"], lambda a: a["attack"] is True),
-        ("heal_low_hp", make_motor_example(random.Random(4), "heal_low_hp")["messages"][1]["content"], lambda a: a["use"] is True),
+        ("heal_low_hp",
+         "SELF pos=100,64,200 yaw=0 pitch=0 hp=6/20 food=8 ground=1 water=0 slot=0 held=iron_sword goal=survive last_r=-1.50(fail)\nLOOK air\nNEXT: survive\nVOXELS(F+2..F-2 x R-2..R+2):\nY-1:#####/#####/#####/#####/#####\nY+0:...../...../...../...../.....\nY+1:...../...../...../...../.....\nENTITIES: none\nHOTBAR: 0:1xiron_sword 1:8xcooked_beef",
+         lambda a: a["use"] is True and a["hotbar"] == 1),
         ("stuck_break", make_motor_example(random.Random(5), "stuck_break")["messages"][1]["content"], lambda a: abs(a["dyaw"]) >= 30 and a["forward"] > 0),
-        ("target_bearing", make_motor_example(random.Random(6), "target_bearing")["messages"][1]["content"], lambda a: a["forward"] > 0 and (abs(a["dyaw"]) >= 15 or True)),
+        ("dead_ahead_approach", make_motor_example(random.Random(6), "dead_ahead_approach")["messages"][1]["content"], lambda a: a["forward"] > 0),
+        ("ghast_fireball", make_motor_example(random.Random(7), "ghast_fireball")["messages"][1]["content"], lambda a: a["attack"] is True or a["strafe"] != 0 or a["forward"] != 0),
+        ("boss_kite", make_motor_example(random.Random(8), "boss_kite")["messages"][1]["content"], lambda a: a["strafe"] != 0 or a["forward"] != 0 or a["attack"] is True),
     ]
     passed = 0
     for name, prompt, chk in eval_cases:
@@ -290,7 +345,7 @@ def main() -> int:
             obj, ok = None, False
         passed += int(ok)
         print(f"  [eval:{name}] ok={ok} out={gen[:130]}")
-    print(f"[pureai-08b] Pre-export Motor Eval: {passed}/6")
+    print(f"[pureai-08b] Pre-export Motor Eval: {passed}/{len(eval_cases)}")
 
     del trainer, model
     torch.cuda.empty_cache()
@@ -325,10 +380,10 @@ def main() -> int:
     )
     summary = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "pack_version": "8.8",
+        "pack_version": "8.8-v2",
         "loss": round(train_loss, 4),
         "train_seconds": train_sec,
-        "motor_eval": f"{passed}/6",
+        "motor_eval": f"{passed}/{len(eval_cases)}",
         "gguf_mb": round(q4_gguf.stat().st_size / (1024 * 1024), 1),
     }
     (OUT_DIR / "run.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

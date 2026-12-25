@@ -65,6 +65,7 @@ public final class VulkanHardwareTracer {
     public void init() {
         PtSettings121.INSTANCE.load();
         probeVulkanLwjgl();
+        StreamlineRrBridge.probe();
 
         String shaderRes = (serSupported && PtConfig.USE_NVIDIA_SER.get() && PtSettings121.INSTANCE.useNvidiaSer)
                 ? "/assets/moderntekkitpt/shaders/vk/vkpath_ser.spv"
@@ -76,8 +77,11 @@ public final class VulkanHardwareTracer {
             activePathB = spirvBytes > 0;
         }
 
-        LOG.info("Vulkan Hardware-RT init: device='{}', vulkan={}, hwRT={}, SER={}, shader='{}' ({} bytes), irisLoaded={}, pathBActive={}",
-                deviceName, vulkanAvailable, hwRtSupported, serSupported, shaderRes, spirvBytes, irisLoaded, activePathB);
+        LOG.info("Vulkan Hardware-RT init: device='{}', vulkan={}, hwRT={}, SER={}, ReSTIR-GI={}, DLSS-RR='{}', shader='{}' ({} bytes), irisLoaded={}, pathBActive={}",
+                deviceName, vulkanAvailable, hwRtSupported, serSupported,
+                PtSettings121.INSTANCE.restirGi,
+                StreamlineRrBridge.statusLabel(PtSettings121.INSTANCE.dlssRayReconstruction),
+                shaderRes, spirvBytes, irisLoaded, activePathB);
     }
 
     private void probeVulkanLwjgl() {

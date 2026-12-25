@@ -576,7 +576,6 @@ public final class ModernTekkitBots {
                             return 1;
                         }))
                 .then(Commands.literal("spectate")
-                        .requires(s -> s.hasPermission(2))
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayerOrException();
                             ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "next")), false);
@@ -589,7 +588,6 @@ public final class ModernTekkitBots {
                             return 1;
                         })))
                 .then(Commands.literal("watch")
-                        .requires(s -> s.hasPermission(2))
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayerOrException();
                             ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "next")), false);
@@ -602,7 +600,6 @@ public final class ModernTekkitBots {
                             return 1;
                         })))
                 .then(Commands.literal("return")
-                        .requires(s -> s.hasPermission(2))
                         .executes(ctx -> {
                             ServerPlayer p = ctx.getSource().getPlayerOrException();
                             ctx.getSource().sendSuccess(() -> Component.literal(manager.stopSpectating(p)), false);
@@ -620,6 +617,51 @@ public final class ModernTekkitBots {
                     ctx.getSource().sendSuccess(() -> Component.literal("[RustVulkanProbe] " + RustCore.probeVulkanJson()), false);
                     return 1;
                 })));
+
+        // /spectate world | bot <name> | next | auto | cam <shoulder|behind|pov|free> | return
+        d.register(Commands.literal("spectate")
+                .executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "world")), false);
+                    return 1;
+                })
+                .then(Commands.literal("world").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "world")), false);
+                    return 1;
+                }))
+                .then(Commands.literal("next").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "next")), false);
+                    return 1;
+                }))
+                .then(Commands.literal("auto").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "auto")), false);
+                    return 1;
+                }))
+                .then(Commands.literal("return").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ctx.getSource().sendSuccess(() -> Component.literal(manager.stopSpectating(p)), false);
+                    return 1;
+                }))
+                .then(Commands.literal("bot")
+                        .executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, "next")), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("name", StringArgumentType.word()).executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.spectateBot(p, StringArgumentType.getString(ctx, "name"))), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("cam")
+                        .then(Commands.argument("style", StringArgumentType.word()).executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            ctx.getSource().sendSuccess(() -> Component.literal(manager.setSpectateCamStyle(p, StringArgumentType.getString(ctx, "style"))), false);
+                            return 1;
+                        }))));
 
         // /betasurvival hunger|sprint|combat true|false|status (SEPARATE toggles!)
         d.register(Commands.literal("betasurvival")

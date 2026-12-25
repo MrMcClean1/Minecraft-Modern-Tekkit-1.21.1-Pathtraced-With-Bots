@@ -655,7 +655,21 @@ def main() -> int:
     assert "ServerFiles-8.8.zip" in inst_root
     print("  PASS  34_pbt_atm10_88_and_mod_guide   (ATM10 8.8 manifest/installer, live FTB Quests bridge, 480-mod searchable encyclopedia, /guide)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 34/34 suites PASSED (0 failures)")
+    # P35: PBT - ReSTIR DI/GI reservoir clamp, StreamlineRrBridge auto-SVGF fallback, Shoulder+Behind F5 camera & /spectate world
+    rr_src = (ROOT / "pathtracer/src/main/resources/assets/moderntekkitpt/shaders/compute/rr_restir_gi.comp").read_text(encoding="utf-8")
+    sl_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/vk/StreamlineRrBridge.java").read_text(encoding="utf-8")
+    pts_src = (ROOT / "pathtracer/src/main/java/com/mrmcclean/moderntekkitpt/PtSettings121.java").read_text(encoding="utf-8")
+    bcfg_src = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/BotConfig.java").read_text(encoding="utf-8")
+    assert "min((wSum / float(M)) / chosenPHat, 12.0)" in pt_light_src
+    assert "float maxM = isEnt ? 4.0 : 20.0;" in rr_src
+    assert "RESTIR_GI_COMP" in gl_comp_src and "GL30C.GL_RGBA32F" in gl_comp_src and "s.restirGi" in gl_comp_src
+    assert "Auto->SVGF" in sl_src and "StreamlineRrBridge.probe()" in vk_tracer_src
+    assert "F5_BEHIND = 0" in pts_src and "F5_SHOULDER_RIGHT = 1" in pts_src and "F5_SHOULDER_LEFT = 2" in pts_src
+    assert "KEY_F5_CAMERA_STYLE" in pt_main_src and "ComputeCameraAngles" in pt_main_src
+    assert "ALLOW_NON_OP_SPECTATE" in bcfg_src and "canSpectate(" in cm_src and "setSpectateCamStyle(" in cm_src
+    print("  PASS  35_pbt_restir_dlssrr_f5_spectate (16-tap RIS W<=12, ReSTIR GI M<=20, DLSS-RR->SVGF, Shoulder+Behind F5, /spectate world)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 35/35 suites PASSED (0 failures)")
     return 0
 
 

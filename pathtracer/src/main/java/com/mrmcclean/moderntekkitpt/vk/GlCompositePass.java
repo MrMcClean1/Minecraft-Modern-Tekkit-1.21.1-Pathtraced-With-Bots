@@ -28,6 +28,107 @@ import java.nio.ByteBuffer;
 public final class GlCompositePass {
     private static final int[] ATROUS_STEPS = {1, 2, 4, 8, 16};
 
+    private static final String RESTIR_GI_COMP = """
+            #version 430
+            layout(local_size_x = 8, local_size_y = 8) in;
+            layout(rgba16f, binding = 0) uniform readonly image2D uLight;
+            layout(rgba16f, binding = 1) uniform readonly image2D uGeom;
+            layout(rgba32f, binding = 2) uniform readonly image2D uPrevReservoir;
+            layout(rgba16f, binding = 3) uniform readonly image2D uPrevGeom;
+            layout(rgba32f, binding = 4) uniform writeonly image2D outReservoir;
+            layout(rgba16f, binding = 5) uniform writeonly image2D outRestirLight;
+
+            uniform ivec2 uResolution;
+            uniform vec3  uCamForward, uCamRight, uCamUp;
+            uniform float uTanHalfFov;
+            uniform vec3  uPrevForward, uPrevRight, uPrevUp;
+            uniform float uPrevTanHalfFov;
+            uniform vec3  uEyeDelta;
+            uniform int   uHistoryValid;
+            uniform int   uFrame;
+
+            vec3 octDecode(vec2 e) {
+                vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+                if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+                return normalize(n);
+            }
+            float lum(vec3 c) { return max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0); }
+            vec3 rayDir(vec2 pixel, vec3 f, vec3 r, vec3 u, float tanHalf) {
+                vec2 ndc = (pixel + 0.5) / vec2(uResolution) * 2.0 - 1.0;
+                float aspect = float(uResolution.x) / float(uResolution.y);
+                return normalize(f + ndc.x * tanHalf * aspect * r + ndc.y * tanHalf * u);
+            }
+
+            void main() {
+                ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+                if (px.x >= uResolution.x || px.y >= uResolution.y) return;
+
+                vec4 g = imageLoad(uGeom, px);
+                vec3 cur = max(imageLoad(uLight, px).rgb, vec3(0.0));
+                if (g.w < 0.5) {
+                    imageStore(outReservoir, px, vec4(0.0));
+                    imageStore(outRestirLight, px, vec4(cur, 1.0));
+                    return;
+                }
+
+                vec3 n = octDecode(g.xy);
+                bool isEnt = g.w >= 1.5;
+                bool isPlant = g.w < 0.9;
+                vec3 pos = rayDir(vec2(px), uCamForward, uCamRight, uCamUp, uTanHalfFov) * g.z;
+                vec3 prevPos = pos + uEyeDelta;
+
+                vec3 resRad = cur;
+                float resM = 1.0;
+                float maxM = isEnt ? 4.0 : 20.0;
+                float z = dot(prevPos, uPrevForward);
+                if (uHistoryValid != 0 && z > 0.05) {
+                    float aspect = float(uResolution.x) / float(uResolution.y);
+                    vec2 ndc = vec2(dot(prevPos, uPrevRight) / (z * uPrevTanHalfFov * aspect),
+                                    dot(prevPos, uPrevUp) / (z * uPrevTanHalfFov));
+                    ivec2 q = ivec2(floor((ndc * 0.5 + 0.5) * vec2(uResolution)));
+                    if (q.x >= 0 && q.y >= 0 && q.x < uResolution.x && q.y < uResolution.y) {
+                        vec4 pg = imageLoad(uPrevGeom, q);
+                        if (pg.w > 0.5 && (pg.w >= 1.5) == isEnt && (pg.w < 0.9) == isPlant && dot(octDecode(pg.xy), n) >= 0.92) {
+                            vec3 qPos = rayDir(vec2(q), uPrevForward, uPrevRight, uPrevUp, uPrevTanHalfFov) * pg.z;
+                            float tol = 0.06 + 0.02 * g.z;
+                            if (abs(dot(qPos - prevPos, n)) <= tol) {
+                                vec4 prevR = imageLoad(uPrevReservoir, q);
+                                float pm = min(prevR.a, maxM - 1.0);
+                                if (pm > 0.0 && all(greaterThanEqual(prevR.rgb, vec3(0.0)))) {
+                                    float totM = pm + 1.0;
+                                    resRad = (prevR.rgb * pm + cur) / totM;
+                                    resM = min(totM, maxM);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                vec3 spSum = resRad * resM;
+                float spW = resM;
+                if (!isEnt) {
+                    float baseAng = fract(sin(dot(vec2(px) + float(uFrame & 63), vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+                    for (int i = 0; i < 5; i++) {
+                        float rad = sqrt((float(i) + 0.5) / 5.0) * 8.0;
+                        float ang = baseAng + float(i) * 2.3999632;
+                        ivec2 q = clamp(px + ivec2(round(vec2(cos(ang), sin(ang)) * rad)), ivec2(0), uResolution - 1);
+                        vec4 qg = imageLoad(uGeom, q);
+                        if (qg.w < 0.5 || (qg.w >= 1.5) || (qg.w < 0.9) != isPlant) continue;
+                        if (dot(octDecode(qg.xy), n) < 0.93) continue;
+                        if (abs(qg.z - g.z) > 0.15 + 0.03 * g.z) continue;
+                        vec3 qL = max(imageLoad(uLight, q).rgb, vec3(0.0));
+                        float ratio = lum(qL) / max(lum(resRad) + 0.15, 0.15);
+                        float mis = 1.0 / (1.0 + 0.35 * max(ratio - 2.0, 0.0));
+                        spSum += qL * mis;
+                        spW += mis;
+                    }
+                }
+                vec3 outRad = max(spSum / max(spW, 1.0), vec3(0.0));
+                imageStore(outReservoir, px, vec4(resRad, resM));
+                imageStore(outRestirLight, px, vec4(outRad, 1.0));
+            }
+            """;
+
     private static final String TEMPORAL_COMP = """
             #version 430
             layout(local_size_x = 8, local_size_y = 8) in;
@@ -484,10 +585,13 @@ public final class GlCompositePass {
             }
             """;
 
-    private int temporalProg, atrousProg, exposureProg, bloomProg, tonemapProg, presentProg;
+    private int restirProg, temporalProg, atrousProg, exposureProg, bloomProg, tonemapProg, presentProg;
     private int vao = 0;
     private int exposureSsbo = 0;
     private int rtW = 0, rtH = 0, bloomW = 0, bloomH = 0;
+    private final int[] reservoirTex = new int[2];
+    private int restirLightTex = 0;
+    private int restirFrame = 0;
     private final int[] accumTex = new int[2];
     private final int[] momentsTex = new int[2];
     private final int[] filtTex = new int[2];
@@ -561,6 +665,7 @@ public final class GlCompositePass {
 
     public boolean init() {
         if (presentProg != 0) return true;
+        restirProg = compileCompute(RESTIR_GI_COMP);
         temporalProg = compileCompute(TEMPORAL_COMP);
         atrousProg = compileCompute(ATROUS_COMP);
         exposureProg = compileCompute(EXPOSURE_COMP);
@@ -586,6 +691,9 @@ public final class GlCompositePass {
         rtH = h;
         bloomW = Math.max(16, w / 4);
         bloomH = Math.max(16, h / 4);
+        reservoirTex[0] = makeTex(w, h, GL30C.GL_RGBA32F, GL11C.GL_NEAREST);
+        reservoirTex[1] = makeTex(w, h, GL30C.GL_RGBA32F, GL11C.GL_NEAREST);
+        restirLightTex = makeTex(w, h, GL30C.GL_RGBA16F, GL11C.GL_NEAREST);
         accumTex[0] = makeTex(w, h, GL30C.GL_RGBA16F, GL11C.GL_NEAREST);
         accumTex[1] = makeTex(w, h, GL30C.GL_RGBA16F, GL11C.GL_NEAREST);
         momentsTex[0] = makeTex(w, h, GL30C.GL_RGBA16F, GL11C.GL_NEAREST);
@@ -662,6 +770,34 @@ public final class GlCompositePass {
         PtSettings121 s = PtSettings121.INSTANCE;
         float maxHist = !s.denoise ? 1.0f : (s.denoiserMode == PtSettings121.DENOISER_ADVANCED ? 24.0f : 8.0f);
 
+        // 0. Spatiotemporal ReSTIR GI/DI Reservoir Reuse (optional, default ON when denoising)
+        int lightInputTex = glTex[0];
+        if (s.restirGi && s.denoise && restirProg != 0 && restirLightTex != 0) {
+            GL20C.glUseProgram(restirProg);
+            GL20C.glUniform2i(GL20C.glGetUniformLocation(restirProg, "uResolution"), traceW, traceH);
+            GL20C.glUniform3f(GL20C.glGetUniformLocation(restirProg, "uCamForward"), fx, fy, fz);
+            GL20C.glUniform3f(GL20C.glGetUniformLocation(restirProg, "uCamRight"), rx, ry, rz);
+            GL20C.glUniform3f(GL20C.glGetUniformLocation(restirProg, "uCamUp"), ux, uy, uz);
+            GL20C.glUniform1f(GL20C.glGetUniformLocation(restirProg, "uTanHalfFov"), tanHalfFov);
+            GL20C.glUniform3f(GL20C.glGetUniformLocation(restirProg, "uPrevForward"), prevFx, prevFy, prevFz);
+            GL20C.glUniform3f(GL20C.glGetUniformLocation(restirProg, "uPrevRight"), prevRx, prevRy, prevRz);
+            GL20C.glUniform3f(GL20C.glGetUniformLocation(restirProg, "uPrevUp"), prevUx, prevUy, prevUz);
+            GL20C.glUniform1f(GL20C.glGetUniformLocation(restirProg, "uPrevTanHalfFov"), prevTanHalf);
+            GL20C.glUniform3f(GL20C.glGetUniformLocation(restirProg, "uEyeDelta"), (float) dx, (float) dy, (float) dz);
+            GL20C.glUniform1i(GL20C.glGetUniformLocation(restirProg, "uHistoryValid"), historyValid ? 1 : 0);
+            GL20C.glUniform1i(GL20C.glGetUniformLocation(restirProg, "uFrame"), restirFrame++);
+
+            bindImg16f(0, glTex[0], GL15C.GL_READ_ONLY);
+            bindImg16f(1, curGeom, GL15C.GL_READ_ONLY);
+            GL42C.glBindImageTexture(2, reservoirTex[prvHist], 0, false, 0, GL15C.GL_READ_ONLY, GL30C.GL_RGBA32F);
+            bindImg16f(3, prvGeom, GL15C.GL_READ_ONLY);
+            GL42C.glBindImageTexture(4, reservoirTex[curHist], 0, false, 0, GL15C.GL_WRITE_ONLY, GL30C.GL_RGBA32F);
+            bindImg16f(5, restirLightTex, GL15C.GL_WRITE_ONLY);
+            GL43C.glDispatchCompute(gx, gy, 1);
+            GL42C.glMemoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            lightInputTex = restirLightTex;
+        }
+
         // 1. Temporal reprojection + accumulation + ReLAX firefly cut
         GL20C.glUseProgram(temporalProg);
         GL20C.glUniform2i(GL20C.glGetUniformLocation(temporalProg, "uResolution"), traceW, traceH);
@@ -677,7 +813,7 @@ public final class GlCompositePass {
         GL20C.glUniform1i(GL20C.glGetUniformLocation(temporalProg, "uHistoryValid"), (historyValid && s.denoise) ? 1 : 0);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(temporalProg, "uMaxHistory"), maxHist);
 
-        bindImg16f(0, glTex[0], GL15C.GL_READ_ONLY);
+        bindImg16f(0, lightInputTex, GL15C.GL_READ_ONLY);
         bindImg16f(1, curGeom, GL15C.GL_READ_ONLY);
         bindImg16f(2, accumTex[prvHist], GL15C.GL_READ_ONLY);
         bindImg16f(3, momentsTex[prvHist], GL15C.GL_READ_ONLY);
@@ -884,7 +1020,8 @@ public final class GlCompositePass {
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, filter);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL12C.GL_CLAMP_TO_EDGE);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
-        int type = (internalFmt == GL11C.GL_RGBA8) ? GL11C.GL_UNSIGNED_BYTE : GL30C.GL_HALF_FLOAT;
+        int type = (internalFmt == GL11C.GL_RGBA8) ? GL11C.GL_UNSIGNED_BYTE
+                : (internalFmt == GL30C.GL_RGBA32F ? GL11C.GL_FLOAT : GL30C.GL_HALF_FLOAT);
         GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, internalFmt, w, h, 0, GL11C.GL_RGBA, type, (ByteBuffer) null);
         return t;
     }
@@ -933,10 +1070,12 @@ public final class GlCompositePass {
 
     private void deleteTextures() {
         for (int i = 0; i < 2; i++) {
+            if (reservoirTex[i] != 0) { GL11C.glDeleteTextures(reservoirTex[i]); reservoirTex[i] = 0; }
             if (accumTex[i] != 0) { GL11C.glDeleteTextures(accumTex[i]); accumTex[i] = 0; }
             if (momentsTex[i] != 0) { GL11C.glDeleteTextures(momentsTex[i]); momentsTex[i] = 0; }
             if (filtTex[i] != 0) { GL11C.glDeleteTextures(filtTex[i]); filtTex[i] = 0; }
         }
+        if (restirLightTex != 0) { GL11C.glDeleteTextures(restirLightTex); restirLightTex = 0; }
         if (hdrTex != 0) { GL11C.glDeleteTextures(hdrTex); hdrTex = 0; }
         if (bloomA != 0) { GL11C.glDeleteTextures(bloomA); bloomA = 0; }
         if (bloomB != 0) { GL11C.glDeleteTextures(bloomB); bloomB = 0; }
@@ -947,6 +1086,7 @@ public final class GlCompositePass {
 
     public void close() {
         deleteTextures();
+        if (restirProg != 0) { GL20C.glDeleteProgram(restirProg); restirProg = 0; }
         if (temporalProg != 0) { GL20C.glDeleteProgram(temporalProg); temporalProg = 0; }
         if (atrousProg != 0) { GL20C.glDeleteProgram(atrousProg); atrousProg = 0; }
         if (exposureProg != 0) { GL20C.glDeleteProgram(exposureProg); exposureProg = 0; }
