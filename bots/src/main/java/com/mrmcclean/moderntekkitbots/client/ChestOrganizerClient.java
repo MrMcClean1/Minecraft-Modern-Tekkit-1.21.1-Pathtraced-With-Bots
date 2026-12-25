@@ -33,20 +33,23 @@ import java.util.Properties;
 
 /**
  * Toggleable Inventory Tweaks QoL & Chest Organizer UI (enabled by default; toggle in Pack Options
- * or config/inventorycontrols.properties / moderntekkitbots-common.toml):
- *  - Compact [Sort] [Match] [Restock] [Inv] buttons above chests/barrels/modded containers
- *  - [Sort] above player InventoryScreen; [Clear] above CraftingScreen (returns crafting grid to inventory)
- *  - Middle-Click OR R key sorts hovered chest or player inventory (hotbar-safe, 100% SMP server-authoritative)
- *  - Ctrl+Shift+Click moves ALL matching stacks between container and player inventory (vanilla QUICK_MOVE packets)
- *  - Ctrl+Click on Crafting Result crafts up to 1 full stack cleanly
- *  - Mouse wheel scroll over slot moves items between container/inventory (auto-defers to MouseTweaks if installed)
+ * or config/inventorycontrols.properties / moderntekkitbots-common.toml).
+ *
+ * Strict zero-conflict deferral when dedicated mods are installed (e.g. ATM10 v8.8):
+ *  - Defers R / Middle-Click sort, [Sort]/[Inv] buttons, and Ctrl+Shift transfer when `invtweaks` is loaded
+ *  - Defers mouse-wheel transfer and multi-stack transfer when `mousetweaks` is loaded
+ *  - Defers [Clear] button and Ctrl+Click crafting when `craftingtweaks` is loaded
+ *  - Keeps unique [Match] and [Restock] chest buttons (not provided by invtweaks) cleanly above chests
+ *  - Activates the full built-in suite automatically on packs without those mods (e.g. Tekkit Classic PT)
  */
 public final class ChestOrganizerClient {
     private ChestOrganizerClient() {}
 
     private static volatile boolean loaded = false;
     private static volatile boolean clientEnabled = true;
+    private static volatile Boolean invTweaksLoaded = null;
     private static volatile Boolean mouseTweaksLoaded = null;
+    private static volatile Boolean craftingTweaksLoaded = null;
 
     public static boolean isInvTweaksEnabled() {
         if (!loaded) loadLocalToggle();
@@ -84,9 +87,21 @@ public final class ChestOrganizerClient {
         } catch (Exception ignored) {}
     }
 
+    private static boolean hasInvTweaks() {
+        if (invTweaksLoaded == null) {
+            invTweaksLoaded = ModList.get().isLoaded("invtweaks") || ModList.get().isLoaded("inventorytweaks");
+        }
+        return invTweaksLoaded;
+    }
+
     private static boolean hasMouseTweaks() {
         if (mouseTweaksLoaded == null) mouseTweaksLoaded = ModList.get().isLoaded("mousetweaks");
         return mouseTweaksLoaded;
+    }
+
+    private static boolean hasCraftingTweaks() {
+        if (craftingTweaksLoaded == null) craftingTweaksLoaded = ModList.get().isLoaded("craftingtweaks");
+        return craftingTweaksLoaded;
     }
 
     public static void onScreenInit(ScreenEvent.Init.Post event) {
@@ -100,25 +115,42 @@ public final class ChestOrganizerClient {
         int guiTop = scr.getGuiTop();
         int xSize = scr.getXSize();
         int y = Math.max(4, guiTop - 19);
+        boolean extInv = hasInvTweaks();
 
         if (scr instanceof InventoryScreen) {
-            event.addListener(Button.builder(Component.literal("Sort"), b -> send("sort_player"))
-                    .bounds(guiLeft + xSize - 38, y, 38, 16).build());
+            if (!extInv) {
+                event.addListener(Button.builder(Component.literal("Sort"), b -> send("sort_player"))
+                        .bounds(guiLeft + xSize - 38, y, 38, 16).build());
+            }
             return;
         }
 
         if (scr instanceof CraftingScreen) {
-            event.addListener(Button.builder(Component.literal("Clear"), b -> clearCraftingGrid(mc, scr.getMenu()))
-                    .bounds(guiLeft + xSize - 80, y, 40, 16).build());
-            event.addListener(Button.builder(Component.literal("Sort"), b -> send("sort_player"))
-                    .bounds(guiLeft + xSize - 38, y, 38, 16).build());
+            if (!hasCraftingTweaks()) {
+                event.addListener(Button.builder(Component.literal("Clear"), b -> clearCraftingGrid(mc, scr.getMenu()))
+                        .bounds(guiLeft + xSize - (extInv ? 40 : 80), y, 40, 16).build());
+            }
+            if (!extInv) {
+                event.addListener(Button.builder(Component.literal("Sort"), b -> send("sort_player"))
+                        .bounds(guiLeft + xSize - 38, y, 38, 16).build());
+            }
             return;
         }
 
         int containerSlotCount = ChestOrganizer.findContainerSlots(scr.getMenu(), mc.player.getInventory()).size();
         if (containerSlotCount < 9) return;
 
-        // 4 compact buttons neatly aligned across the top edge of the container (never overlaps JEI or side tabs!)
+        if (extInv) {
+            // Defer Sort buttons to invtweaks; expose only our unique [Match] and [Restock] buttons cleanly
+            int bx = guiLeft + xSize - 94;
+            event.addListener(Button.builder(Component.literal("Match"), b -> send("deposit_matching"))
+                    .bounds(bx, y, 42, 16).build());
+            event.addListener(Button.builder(Component.literal("Restock"), b -> send("restock_container"))
+                    .bounds(bx + 44, y, 50, 16).build());
+            return;
+        }
+
+        // Standalone / Tekkit Classic PT: full 4-button organizer bar above container
         int bx = guiLeft + xSize - 172;
         event.addListener(Button.builder(Component.literal("Sort"), b -> send("sort_container"))
                 .bounds(bx, y, 36, 16).build());
@@ -141,21 +173,23 @@ public final class ChestOrganizerClient {
         if (hovered == null) return;
 
         if (event.getButton() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
-            if (triggerSortForSlot(mc, scr, hovered)) {
+            if (!hasInvTweaks() && triggerSortForSlot(mc, scr, hovered)) {
                 event.setCanceled(true);
             }
             return;
         }
 
         if (event.getButton() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            // Ctrl+Shift+Click: transfer ALL matching stacks from the clicked side across (100% SMP safe)
-            if (Screen.hasShiftDown() && Screen.hasControlDown() && hovered.hasItem() && !(hovered instanceof ResultSlot)) {
+            // Ctrl+Shift+Click: transfer ALL matching stacks (deferred if invtweaks or mousetweaks handles it)
+            if (!hasInvTweaks() && !hasMouseTweaks() && Screen.hasShiftDown() && Screen.hasControlDown()
+                    && hovered.hasItem() && !(hovered instanceof ResultSlot)) {
                 moveAllMatching(mc, scr.getMenu(), hovered);
                 event.setCanceled(true);
                 return;
             }
-            // Ctrl+Click on Crafting Result: craft up to 1 full stack cleanly
-            if (Screen.hasControlDown() && !Screen.hasShiftDown() && hovered instanceof ResultSlot && hovered.hasItem()) {
+            // Ctrl+Click on Crafting Result: craft up to 1 full stack (deferred if craftingtweaks is loaded)
+            if (!hasCraftingTweaks() && Screen.hasControlDown() && !Screen.hasShiftDown()
+                    && hovered instanceof ResultSlot && hovered.hasItem()) {
                 craftOneStack(mc, scr.getMenu(), hovered);
                 event.setCanceled(true);
             }
@@ -163,7 +197,7 @@ public final class ChestOrganizerClient {
     }
 
     public static void onKeyPressed(ScreenEvent.KeyPressed.Pre event) {
-        if (!isInvTweaksEnabled()) return;
+        if (!isInvTweaksEnabled() || hasInvTweaks()) return;
         if (event.getKeyCode() != GLFW.GLFW_KEY_R) return;
         if (!(event.getScreen() instanceof AbstractContainerScreen<?> scr)) return;
         if (scr instanceof CreativeModeInventoryScreen) return;

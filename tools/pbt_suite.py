@@ -696,6 +696,7 @@ def main() -> int:
     assert "isInvTweaksEnabled()" in co_cli and "toggleInvTweaks()" in co_cli
     assert "moveAllMatching(" in co_cli and "craftOneStack(" in co_cli and "clearCraftingGrid(" in co_cli
     assert "onKeyPressed(" in co_cli and "onMouseScrolled(" in co_cli and "hasMouseTweaks()" in co_cli
+    assert "hasInvTweaks()" in co_cli and "hasCraftingTweaks()" in co_cli
     assert "ChestOrganizerClient::onKeyPressed" in bots_client and "ChestOrganizerClient::onMouseScrolled" in bots_client
     assert 'labelInvTweaks()' in opt_scr and '"Inv Tweaks: "' in opt_scr
     print("  PASS  37_pbt_inventory_tweaks_qol      (enabled by default, toggleable in PackOptions+config, Ctrl+Shift move all, R/mid sort, Clear grid, wheel fallback)")

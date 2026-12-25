@@ -173,13 +173,13 @@ def test_8_inventory_tweaks_all_versions() -> None:
     m_opt = (BASE / "modpack-repo/pack-mod/src/main/java/com/mrmcclean/eebalance/PackOptionsScreen.java").read_text(encoding="utf-8")
     assert "sortInventory = true" in b_inv and "moveAllMatching = true" in b_inv and '"Inventory tweaks: "' in b_fx
     assert "clickSlot(handler.syncId" in b_mx and '"Inv tweaks: "' in m_opt
-    # Release 1.12.2
+    # Release 1.12.2 (zero conflict deferral when inventorytweaks / mousetweaks loaded)
     t_inv = (BASE / "tekkitsmp-pt/pathtracer/src/main/java/com/mrmcclean/betapt/client/InvTweaks112.java").read_text(encoding="utf-8")
     t_fx = (BASE / "tekkitsmp-pt/pathtracer/src/main/java/com/mrmcclean/betapt/gui/EffectsScreen.java").read_text(encoding="utf-8")
-    assert "public static boolean enabled = true;" in t_inv and "moveAllMatching(" in t_inv and '"Inventory tweaks: "' in t_fx
-    # Release 1.21.1
+    assert "public static boolean enabled = true;" in t_inv and "if (invTweaksModLoaded()) return;" in t_inv and '"Inventory tweaks: "' in t_fx
+    # Release 1.21.1 (zero conflict deferral when invtweaks / mousetweaks / craftingtweaks loaded)
     m_co = (BASE / "moderntekkit-pt/bots/src/main/java/com/mrmcclean/moderntekkitbots/client/ChestOrganizerClient.java").read_text(encoding="utf-8")
-    assert "isInvTweaksEnabled()" in m_co and "toggleInvTweaks()" in m_co and "moveAllMatching(" in m_co
+    assert "isInvTweaksEnabled()" in m_co and "hasInvTweaks()" in m_co and "hasMouseTweaks()" in m_co and "hasCraftingTweaks()" in m_co
     print("  [PASS] Inventory Tweaks QoL: All 7 versions verified (enabled by default, GUI + config toggleable, SMP safe)")
 
 
