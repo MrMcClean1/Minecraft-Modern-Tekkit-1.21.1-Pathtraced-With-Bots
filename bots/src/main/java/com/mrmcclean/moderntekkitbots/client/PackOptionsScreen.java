@@ -18,7 +18,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 public final class PackOptionsScreen extends Screen {
     private final Screen parent;
     private Button btnNoHunger, btnNoSprint, btnCombat, btnBotSilent, btnBotTab, btnBotMap;
-    private Button btnPureAi, btnAutoLearn, btnOvernight;
+    private Button btnPureAi, btnAutoLearn, btnOvernight, btnInvTweaks;
     private boolean inWorld;
 
     public PackOptionsScreen(Screen parent) {
@@ -161,9 +161,14 @@ public final class PackOptionsScreen extends Screen {
         }).bounds(left + 3 * (w4 + 4), y, w4, 20).build());
         y += 24;
 
-        // Done
+        // Bottom row: Inventory Tweaks QoL toggle (works anywhere) + Done
+        int bottomY = Math.min(y, this.height - 28);
+        btnInvTweaks = addRenderableWidget(Button.builder(labelInvTweaks(), b -> {
+            ChestOrganizerClient.toggleInvTweaks();
+            b.setMessage(labelInvTweaks());
+        }).bounds(left, bottomY, w2, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-                .bounds(cx - 75, Math.min(y, this.height - 28), 150, 20).build());
+                .bounds(right, bottomY, w2, 20).build());
     }
 
     private static int clearDeathMarkersSafe() {
@@ -191,6 +196,11 @@ public final class PackOptionsScreen extends Screen {
         if (btnPureAi != null) btnPureAi.setMessage(labelPureAi());
         if (btnAutoLearn != null) btnAutoLearn.setMessage(labelAutoLearn());
         if (btnOvernight != null) btnOvernight.setMessage(labelOvernight());
+        if (btnInvTweaks != null) btnInvTweaks.setMessage(labelInvTweaks());
+    }
+
+    private static Component labelInvTweaks() {
+        return Component.literal("Inv Tweaks: " + (ChestOrganizerClient.isInvTweaksEnabled() ? "ON" : "OFF"));
     }
 
     private static Component labelPureAi() {

@@ -61,6 +61,8 @@ public final class ModernTekkitBotsClient {
         NeoForge.EVENT_BUS.addListener(this::onRegisterClientCommands);
         NeoForge.EVENT_BUS.addListener(ChestOrganizerClient::onScreenInit);
         NeoForge.EVENT_BUS.addListener(ChestOrganizerClient::onMousePressed);
+        NeoForge.EVENT_BUS.addListener(ChestOrganizerClient::onKeyPressed);
+        NeoForge.EVENT_BUS.addListener(ChestOrganizerClient::onMouseScrolled);
     }
 
     /** Intercepts right-click on ValkyrieLib's unfinished Digital Guide stub (`valkyrielib:guide`) and opens our working 4-tab ATM10 Digital Guide! */

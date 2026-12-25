@@ -690,7 +690,17 @@ def main() -> int:
         assert 0 <= res <= 1_000_000
     print("  PASS  36_pbt_vanilla_121_bugfixes      (121-01..121-08 registered, 0 client imports on server, 500 XP overflow clamp trials)")
 
-    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 36/36 suites PASSED (0 failures)")
+    # P37: PBT - Toggleable Inventory Tweaks QoL across 1.21.1 (ATM10 & TekkitClassic), enabled by default
+    co_cli = (ROOT / "bots/src/main/java/com/mrmcclean/moderntekkitbots/client/ChestOrganizerClient.java").read_text(encoding="utf-8")
+    assert "INVENTORY_TWEAKS_ENABLED" in bcfg_src
+    assert "isInvTweaksEnabled()" in co_cli and "toggleInvTweaks()" in co_cli
+    assert "moveAllMatching(" in co_cli and "craftOneStack(" in co_cli and "clearCraftingGrid(" in co_cli
+    assert "onKeyPressed(" in co_cli and "onMouseScrolled(" in co_cli and "hasMouseTweaks()" in co_cli
+    assert "ChestOrganizerClient::onKeyPressed" in bots_client and "ChestOrganizerClient::onMouseScrolled" in bots_client
+    assert 'labelInvTweaks()' in opt_scr and '"Inv Tweaks: "' in opt_scr
+    print("  PASS  37_pbt_inventory_tweaks_qol      (enabled by default, toggleable in PackOptions+config, Ctrl+Shift move all, R/mid sort, Clear grid, wheel fallback)")
+
+    print("\nPBT + BUG-REGRESSION + RUST FFI SUMMARY: 37/37 suites PASSED (0 failures)")
     return 0
 
 

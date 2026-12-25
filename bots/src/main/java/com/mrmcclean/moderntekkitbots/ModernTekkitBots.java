@@ -264,11 +264,21 @@ public final class ModernTekkitBots {
             case "home" -> sp.sendSystemMessage(Component.literal(Essentials.goHome(sp)));
             case "spawn" -> sp.sendSystemMessage(Component.literal(Essentials.goSpawn(sp)));
             case "back" -> sp.sendSystemMessage(Component.literal(Essentials.goBack(sp)));
-            case "sort_container" -> sp.displayClientMessage(Component.literal(ChestOrganizer.sortOpenContainer(sp)), true);
-            case "sort_player" -> sp.displayClientMessage(Component.literal(ChestOrganizer.sortPlayerInventory(sp)), true);
-            case "deposit_matching" -> sp.displayClientMessage(Component.literal(ChestOrganizer.depositMatching(sp)), true);
-            case "restock_container" -> sp.displayClientMessage(Component.literal(ChestOrganizer.restockFromContainer(sp)), true);
-            case "deposit_all" -> sp.displayClientMessage(Component.literal(ChestOrganizer.depositAll(sp)), true);
+            case "sort_container" -> {
+                if (BotConfig.INVENTORY_TWEAKS_ENABLED.get()) sp.displayClientMessage(Component.literal(ChestOrganizer.sortOpenContainer(sp)), true);
+            }
+            case "sort_player" -> {
+                if (BotConfig.INVENTORY_TWEAKS_ENABLED.get()) sp.displayClientMessage(Component.literal(ChestOrganizer.sortPlayerInventory(sp)), true);
+            }
+            case "deposit_matching" -> {
+                if (BotConfig.INVENTORY_TWEAKS_ENABLED.get()) sp.displayClientMessage(Component.literal(ChestOrganizer.depositMatching(sp)), true);
+            }
+            case "restock_container" -> {
+                if (BotConfig.INVENTORY_TWEAKS_ENABLED.get()) sp.displayClientMessage(Component.literal(ChestOrganizer.restockFromContainer(sp)), true);
+            }
+            case "deposit_all" -> {
+                if (BotConfig.INVENTORY_TWEAKS_ENABLED.get()) sp.displayClientMessage(Component.literal(ChestOrganizer.depositAll(sp)), true);
+            }
             case "organize_chests" -> sp.sendSystemMessage(Component.literal("[Organizer] " + ChestOrganizer.organizeNearbyChests(sp.serverLevel(), sp.blockPosition(), 8)));
             case "clear_death_marks" -> {
                 int removed = clearServerJourneyMapDeathWaypoints(sp);
