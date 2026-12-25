@@ -61,7 +61,14 @@ public final class PtSettings121 {
     public boolean restirGi = true;                  // ReSTIR DI/GI stratified 16-candidate RIS + spatiotemporal reuse
     public boolean dlssRayReconstruction = true;     // Streamline DLSS-RR (auto-fallback to ReSTIR+SVGF if DLL absent)
     public int thirdPersonStyle = F5_BEHIND; // 0=Centered (default aligned), 1=Shoulder Right (aim-converged), 2=Shoulder Left
-    public float shoulderOffset = 0.55f;     // Clean over-the-shoulder side camera offset (blocks)
+    public float shoulderOffset = 0.55f;     // Over-the-shoulder side camera offset (blocks)
+    public float shoulderLiftY = 0.08f;      // Subtle shoulder camera vertical lift (blocks)
+    public float wallClipPadding = 0.18f;    // Wall collision clearance for shoulder camera
+    public boolean aimConvergenceEnabled = true;
+    public float defaultAimDistance = 5.5f;  // Fallback convergence distance when looking at sky
+    public float minAimDistance = 2.0f;      // Minimum convergence distance clamp
+    public float maxAimDistance = 16.0f;     // Maximum convergence distance clamp
+    public float aimConvergeSmoothing = 0.25f; // Per-frame reach smoothing factor (0.05..1.0)
 
     // Effects Page (Path Tracer > Effects...)
     public boolean fxWet = true;
@@ -205,6 +212,13 @@ public final class PtSettings121 {
         dlssRayReconstruction = true;
         thirdPersonStyle = F5_BEHIND;
         shoulderOffset = 0.55f;
+        shoulderLiftY = 0.08f;
+        wallClipPadding = 0.18f;
+        aimConvergenceEnabled = true;
+        defaultAimDistance = 5.5f;
+        minAimDistance = 2.0f;
+        maxAimDistance = 16.0f;
+        aimConvergeSmoothing = 0.25f;
         fxWet = true;
         fxHaze = true;
         fxGodRays = true;
@@ -362,6 +376,13 @@ public final class PtSettings121 {
         p.setProperty("dlssRayReconstruction", Boolean.toString(dlssRayReconstruction));
         p.setProperty("camera.f5Style", Integer.toString(thirdPersonStyle));
         p.setProperty("camera.shoulderOffset", Float.toString(shoulderOffset));
+        p.setProperty("camera.shoulderLiftY", Float.toString(shoulderLiftY));
+        p.setProperty("camera.wallClipPadding", Float.toString(wallClipPadding));
+        p.setProperty("camera.aimConvergenceEnabled", Boolean.toString(aimConvergenceEnabled));
+        p.setProperty("camera.defaultAimDistance", Float.toString(defaultAimDistance));
+        p.setProperty("camera.minAimDistance", Float.toString(minAimDistance));
+        p.setProperty("camera.maxAimDistance", Float.toString(maxAimDistance));
+        p.setProperty("camera.aimConvergeSmoothing", Float.toString(aimConvergeSmoothing));
         p.setProperty("fx.wet", Boolean.toString(fxWet));
         p.setProperty("fx.rainHaze", Boolean.toString(fxHaze));
         p.setProperty("fx.godRays", Boolean.toString(fxGodRays));
@@ -397,7 +418,14 @@ public final class PtSettings121 {
             restirGi = bool(p, "restirGi", restirGi);
             dlssRayReconstruction = bool(p, "dlssRayReconstruction", dlssRayReconstruction);
             thirdPersonStyle = Math.max(0, Math.min(2, integer(p, "camera.f5Style", thirdPersonStyle)));
-            shoulderOffset = clamp(flt(p, "camera.shoulderOffset", shoulderOffset), 0.3f, 1.5f);
+            shoulderOffset = clamp(flt(p, "camera.shoulderOffset", shoulderOffset), 0.15f, 1.5f);
+            shoulderLiftY = clamp(flt(p, "camera.shoulderLiftY", shoulderLiftY), -0.5f, 1.0f);
+            wallClipPadding = clamp(flt(p, "camera.wallClipPadding", wallClipPadding), 0.05f, 0.5f);
+            aimConvergenceEnabled = bool(p, "camera.aimConvergenceEnabled", aimConvergenceEnabled);
+            defaultAimDistance = clamp(flt(p, "camera.defaultAimDistance", defaultAimDistance), 1.5f, 32.0f);
+            minAimDistance = clamp(flt(p, "camera.minAimDistance", minAimDistance), 0.5f, 16.0f);
+            maxAimDistance = clamp(flt(p, "camera.maxAimDistance", maxAimDistance), Math.max(2.0f, minAimDistance), 64.0f);
+            aimConvergeSmoothing = clamp(flt(p, "camera.aimConvergeSmoothing", aimConvergeSmoothing), 0.05f, 1.0f);
             fxWet = bool(p, "fx.wet", fxWet);
             fxHaze = bool(p, "fx.rainHaze", fxHaze);
             fxGodRays = bool(p, "fx.godRays", fxGodRays);

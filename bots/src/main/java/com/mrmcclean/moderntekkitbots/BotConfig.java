@@ -96,16 +96,16 @@ public final class BotConfig {
         b.pop();
 
         b.push("ollama");
-        OLLAMA_URL = b.comment("Local server Ollama base URL (fallback when client offload is disabled or offline).")
-                .define("url", "http://127.0.0.1:11434");
-        OLLAMA_MODEL = b.comment("Dedicated ATM10 Qwen3.5-4B model (fits GTX 1060 6GB at Q4_K_M; or use qwen3:0.6b/1.7b on tight RAM).")
-                .define("model", "atm10-qwen:4b");
+        OLLAMA_URL = b.comment("Local server Ollama base URL (fallback when client offload is disabled or offline; honors BOT_MODEL_URL or OLLAMA_HOST env vars).")
+                .define("url", envUrl("BOT_MODEL_URL", envUrl("OLLAMA_HOST", "http://127.0.0.1:11434")));
+        OLLAMA_MODEL = b.comment("Dedicated ATM10 Qwen3.5-4B model (honors BOT_MODEL env var; fits GTX 1060 6GB at Q4_K_M).")
+                .define("model", envStr("BOT_MODEL", "atm10-qwen:4b"));
         CLIENT_OFFLOAD_ENABLED = b.comment("Route bot LLM inference to a client PC's Ollama server first to free 100% of server RAM/VRAM for ATM10.")
                 .define("clientOffloadEnabled", false);
         CLIENT_OFFLOAD_URL = b.comment("Optional client PC Ollama base URL (e.g. http://<CLIENT_IP>:11434). Can also be changed live with /bot offload <url>.")
-                .define("clientOffloadUrl", "");
+                .define("clientOffloadUrl", envUrl("BOT_OFFLOAD_URL", ""));
         CLIENT_OFFLOAD_MODEL = b.comment("Model to request on the client PC Ollama endpoint (e.g. atm10-qwen:4b or qwen3.5:9b).")
-                .define("clientOffloadModel", "atm10-qwen:4b");
+                .define("clientOffloadModel", envStr("BOT_OFFLOAD_MODEL", "atm10-qwen:4b"));
         CLIENT_OFFLOAD_TIMEOUT_SECONDS = b.comment("Fast failover timeout in seconds before falling back from client offload to local server Ollama.")
                 .defineInRange("clientOffloadTimeoutSeconds", 8, 2, 30);
         USE_JSON_SCHEMA = b.comment("Enforce Ollama native JSON Schema grammar constraints on bot planning responses.")
@@ -131,8 +131,8 @@ public final class BotConfig {
                 .defineInRange("microAiBossRange", 32.0, 12.0, 64.0);
         MICRO_AI_LONG_RANGE = b.comment("Max variable combat range (blocks) for long-range artillery/flyers (Ghasts, Blazes, Dragons, Withers, high-follow-range mobs) and active attackers with line of sight (default 64.0, up to 100.0).")
                 .defineInRange("microAiLongRange", 64.0, 24.0, 100.0);
-        PURE_AI_MODEL = b.comment("Fast lightweight model used for Pure-AI raw motor control (e.g. atm10-pureai:0.8b or minecraft-qwen:0.8b; falls back to ollama.model).")
-                .define("pureAiModel", "minecraft-qwen:0.8b");
+        PURE_AI_MODEL = b.comment("Fast lightweight model used for Pure-AI raw motor control (honors BOT_PURE_AI_MODEL env var; falls back to ollama.model).")
+                .define("pureAiModel", envStr("BOT_PURE_AI_MODEL", "minecraft-qwen:0.8b"));
         PURE_AI_DECISION_INTERVAL_TICKS = b.comment("Minimum server ticks between Pure-AI motor decisions when players are online (10 = 2 Hz).")
                 .defineInRange("pureAiDecisionIntervalTicks", 10, 4, 40);
         REPLAY_RECORDING_ENABLED = b.comment("Automatically record verified-reward (state, action, reward, next_state) episodes to JSONL for sleep-cycle recursive training.")
@@ -211,6 +211,18 @@ public final class BotConfig {
         b.pop();
 
         SPEC = b.build();
+    }
+
+    private static String envStr(String key, String def) {
+        String v = System.getProperty(key);
+        if (v == null || v.trim().isEmpty()) v = System.getenv(key);
+        return (v != null && !v.trim().isEmpty()) ? v.trim() : def;
+    }
+
+    private static String envUrl(String key, String def) {
+        String v = envStr(key, "");
+        if (v.isEmpty()) return def;
+        return (v.startsWith("http://") || v.startsWith("https://")) ? v : ("http://" + v);
     }
 
     private BotConfig() {}

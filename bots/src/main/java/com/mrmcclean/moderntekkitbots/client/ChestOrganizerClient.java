@@ -47,6 +47,12 @@ public final class ChestOrganizerClient {
 
     private static volatile boolean loaded = false;
     private static volatile boolean clientEnabled = true;
+    private static volatile String sortKeyName = "R";
+    private static volatile int minContainerSlots = 9;
+    private static volatile int maxCraftClicks = 64;
+    private static volatile String deferInvTweaksMods = "invtweaks,inventorytweaks";
+    private static volatile String deferMouseTweaksMods = "mousetweaks";
+    private static volatile String deferCraftingTweaksMods = "craftingtweaks";
     private static volatile Boolean invTweaksLoaded = null;
     private static volatile Boolean mouseTweaksLoaded = null;
     private static volatile Boolean craftingTweaksLoaded = null;
@@ -74,6 +80,15 @@ public final class ChestOrganizerClient {
             try (FileInputStream in = new FileInputStream(f)) { p.load(in); } catch (Exception ignored) {}
         }
         clientEnabled = Boolean.parseBoolean(p.getProperty("enabled", "true").trim());
+        sortKeyName = p.getProperty("sortKey", sortKeyName).trim().toUpperCase(java.util.Locale.ROOT);
+        try { minContainerSlots = Math.max(1, Math.min(54, Integer.parseInt(p.getProperty("minContainerSlots", "9").trim()))); } catch (Exception ignored) {}
+        try { maxCraftClicks = Math.max(1, Math.min(256, Integer.parseInt(p.getProperty("maxCraftClicks", "64").trim()))); } catch (Exception ignored) {}
+        deferInvTweaksMods = p.getProperty("deferInvTweaksMods", deferInvTweaksMods).trim();
+        deferMouseTweaksMods = p.getProperty("deferMouseTweaksMods", deferMouseTweaksMods).trim();
+        deferCraftingTweaksMods = p.getProperty("deferCraftingTweaksMods", deferCraftingTweaksMods).trim();
+        invTweaksLoaded = null;
+        mouseTweaksLoaded = null;
+        craftingTweaksLoaded = null;
         saveLocalToggle();
     }
 
@@ -81,26 +96,49 @@ public final class ChestOrganizerClient {
         File f = new File(FMLPaths.CONFIGDIR.get().toFile(), "inventorycontrols.properties");
         Properties p = new Properties();
         p.setProperty("enabled", "" + clientEnabled);
+        p.setProperty("sortKey", sortKeyName);
+        p.setProperty("minContainerSlots", "" + minContainerSlots);
+        p.setProperty("maxCraftClicks", "" + maxCraftClicks);
+        p.setProperty("deferInvTweaksMods", deferInvTweaksMods);
+        p.setProperty("deferMouseTweaksMods", deferMouseTweaksMods);
+        p.setProperty("deferCraftingTweaksMods", deferCraftingTweaksMods);
         if (f.getParentFile() != null) f.getParentFile().mkdirs();
         try (FileOutputStream out = new FileOutputStream(f)) {
             p.store(out, "Inventory Tweaks QoL controls (enabled by default; toggle in Pack Options)");
         } catch (Exception ignored) {}
     }
 
-    private static boolean hasInvTweaks() {
-        if (invTweaksLoaded == null) {
-            invTweaksLoaded = ModList.get().isLoaded("invtweaks") || ModList.get().isLoaded("inventorytweaks");
+    private static boolean anyModLoaded(String csv) {
+        if (csv == null || csv.isEmpty()) return false;
+        for (String id : csv.split(",")) {
+            String t = id.trim();
+            if (!t.isEmpty() && ModList.get().isLoaded(t)) return true;
         }
+        return false;
+    }
+
+    private static int resolveSortKeyCode() {
+        if (sortKeyName == null || sortKeyName.isEmpty() || "NONE".equalsIgnoreCase(sortKeyName)) return -1;
+        if (sortKeyName.length() == 1) {
+            char c = sortKeyName.charAt(0);
+            if (c >= 'A' && c <= 'Z') return GLFW.GLFW_KEY_A + (c - 'A');
+            if (c >= '0' && c <= '9') return GLFW.GLFW_KEY_0 + (c - '0');
+        }
+        return GLFW.GLFW_KEY_R;
+    }
+
+    private static boolean hasInvTweaks() {
+        if (invTweaksLoaded == null) invTweaksLoaded = anyModLoaded(deferInvTweaksMods);
         return invTweaksLoaded;
     }
 
     private static boolean hasMouseTweaks() {
-        if (mouseTweaksLoaded == null) mouseTweaksLoaded = ModList.get().isLoaded("mousetweaks");
+        if (mouseTweaksLoaded == null) mouseTweaksLoaded = anyModLoaded(deferMouseTweaksMods);
         return mouseTweaksLoaded;
     }
 
     private static boolean hasCraftingTweaks() {
-        if (craftingTweaksLoaded == null) craftingTweaksLoaded = ModList.get().isLoaded("craftingtweaks");
+        if (craftingTweaksLoaded == null) craftingTweaksLoaded = anyModLoaded(deferCraftingTweaksMods);
         return craftingTweaksLoaded;
     }
 
@@ -138,7 +176,7 @@ public final class ChestOrganizerClient {
         }
 
         int containerSlotCount = ChestOrganizer.findContainerSlots(scr.getMenu(), mc.player.getInventory()).size();
-        if (containerSlotCount < 9) return;
+        if (containerSlotCount < minContainerSlots) return;
 
         if (extInv) {
             // Defer Sort buttons to invtweaks; expose only our unique [Match] and [Restock] buttons cleanly
@@ -198,7 +236,8 @@ public final class ChestOrganizerClient {
 
     public static void onKeyPressed(ScreenEvent.KeyPressed.Pre event) {
         if (!isInvTweaksEnabled() || hasInvTweaks()) return;
-        if (event.getKeyCode() != GLFW.GLFW_KEY_R) return;
+        int sortKey = resolveSortKeyCode();
+        if (sortKey < 0 || event.getKeyCode() != sortKey) return;
         if (!(event.getScreen() instanceof AbstractContainerScreen<?> scr)) return;
         if (scr instanceof CreativeModeInventoryScreen) return;
         if (scr.getFocused() instanceof EditBox) return;
@@ -228,7 +267,7 @@ public final class ChestOrganizerClient {
             send("sort_player");
             return true;
         }
-        if (ChestOrganizer.findContainerSlots(scr.getMenu(), mc.player.getInventory()).size() >= 9) {
+        if (ChestOrganizer.findContainerSlots(scr.getMenu(), mc.player.getInventory()).size() >= minContainerSlots) {
             send("sort_container");
             return true;
         }
@@ -269,7 +308,7 @@ public final class ChestOrganizerClient {
         if (first.isEmpty()) return;
         int maxStack = first.getMaxStackSize();
         int crafted = 0;
-        for (int i = 0; i < 64 && crafted < maxStack; i++) {
+        for (int i = 0; i < maxCraftClicks && crafted < maxStack; i++) {
             ItemStack cur = resultSlot.getItem();
             if (cur.isEmpty() || !ItemStack.isSameItemSameComponents(cur, first)) break;
             if (crafted > 0 && crafted + cur.getCount() > maxStack) break;
