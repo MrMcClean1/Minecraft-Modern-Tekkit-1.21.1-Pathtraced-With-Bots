@@ -116,6 +116,7 @@ public final class PureAiController {
         public String strategicSubGoal = "";
         public String lastModelUsed = "";
         public BlockPos anchorOrigin = null;
+        public boolean pendingSwingBroadcast = false;
         public boolean overnightChunksForced = false;
         public int forcedCenterCx = 0;
         public int forcedCenterCz = 0;
@@ -923,6 +924,7 @@ public final class PureAiController {
         if (state.ticksRemaining == state.totalChunkTicks) {
             if (act.attack()) {
                 state.chunkAttemptedAction = true;
+                state.pendingSwingBroadcast = true;
                 if (performRawAttack(level, bot)) {
                     state.chunkActionSucceeded = true;
                 }

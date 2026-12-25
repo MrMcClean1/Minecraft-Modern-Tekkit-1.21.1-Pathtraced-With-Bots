@@ -10,17 +10,27 @@ import com.mrmcclean.moderntekkitbots.net.BotPositionsPayload;
 import com.mrmcclean.moderntekkitbots.think.OllamaAgent;
 import com.mrmcclean.moderntekkitbots.think.PureAiController;
 import com.mrmcclean.moderntekkitbots.think.ReplayRecorder;
+import com.mojang.datafixers.util.Pair;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket;
+import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
@@ -62,6 +72,8 @@ public final class CompanionManager {
         public long nextPlanTick = 0;
         public String lastQuietLog = "";
         public long lastQuietTick = -10000;
+        public double lastSyncX = Double.NaN, lastSyncY = Double.NaN, lastSyncZ = Double.NaN;
+        public float lastSyncYaw = Float.NaN, lastSyncPitch = Float.NaN;
         public final PureAiController.PureAiState pureAi = new PureAiController.PureAiState();
         public ReplayRecorder.StateSnapshot lastPlannerSnapshot = null;
 
@@ -96,6 +108,7 @@ public final class CompanionManager {
     }
 
     private final Map<String, BotState> bots = new ConcurrentHashMap<>();
+    private final Map<UUID, Set<Integer>> visibleBotEntities = new ConcurrentHashMap<>();
     private final Map<UUID, SpectateSession> activeSpectators = new ConcurrentHashMap<>();
     private final Map<UUID, HumanDemoTracker> humanDemoTrackers = new ConcurrentHashMap<>();
     private final Map<Long, Long> sectionUploadTick = new HashMap<>(512);
@@ -313,18 +326,22 @@ public final class CompanionManager {
         }
         ensureBotScoreboardTeam(level.getServer(), name);
         syncTabListToAll(level.getServer());
+        syncVisibleBotEntitiesToAll(level.getServer(), true);
         syncPositionsToAll(level.getServer());
         return state;
     }
 
     public void onPlayerLoggedIn(ServerPlayer player) {
         if (player == null || player instanceof FakePlayer) return;
+        visibleBotEntities.remove(player.getUUID());
         syncTabListToPlayer(player);
+        syncVisibleBotEntitiesToPlayer(player, true);
         PacketDistributor.sendToPlayer(player, buildPositionsPayload());
     }
 
     public void onPlayerLoggedOut(ServerPlayer player) {
         if (player == null || player instanceof FakePlayer) return;
+        visibleBotEntities.remove(player.getUUID());
         SpectateSession s = activeSpectators.remove(player.getUUID());
         if (s != null) {
             try {
@@ -400,6 +417,8 @@ public final class CompanionManager {
             admin.setGameMode(GameType.SPECTATOR);
         }
         warpAdminNearBot(admin, target);
+        syncTabListToPlayer(admin);
+        syncVisibleBotEntitiesToPlayer(admin, true);
         BlockPos bp = target.player.blockPosition();
         return "[AdminSpectate] Watching " + target.name + " at (" + bp.getX() + ", " + bp.getY() + ", " + bp.getZ()
                 + ") [Goal: " + target.activeGoal + ", PureAI: " + (pureAiMode ? "ON" : "OFF")
@@ -498,10 +517,19 @@ public final class CompanionManager {
         } catch (Throwable ignored) {}
     }
 
-    private ClientboundPlayerInfoUpdatePacket buildTabAddPacket() {
-        List<ServerPlayer> botPlayers = new ArrayList<>();
+    private ClientboundPlayerInfoUpdatePacket buildTabAddPacket(boolean listed) {
+        List<ClientboundPlayerInfoUpdatePacket.Entry> entries = new ArrayList<>(bots.size());
         for (BotState b : bots.values()) {
-            botPlayers.add(b.player);
+            ServerPlayer sp = b.player;
+            entries.add(new ClientboundPlayerInfoUpdatePacket.Entry(
+                    sp.getUUID(),
+                    sp.getGameProfile(),
+                    listed,
+                    0,
+                    GameType.SURVIVAL,
+                    sp.getTabListDisplayName(),
+                    null
+            ));
         }
         EnumSet<ClientboundPlayerInfoUpdatePacket.Action> actions = EnumSet.of(
                 ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
@@ -510,16 +538,132 @@ public final class CompanionManager {
                 ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE,
                 ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME
         );
-        return new ClientboundPlayerInfoUpdatePacket(actions, botPlayers);
+        ClientboundPlayerInfoUpdatePacket pkt = new ClientboundPlayerInfoUpdatePacket(actions, List.of());
+        // Always build via official constructor when listed=true, or copy with explicit listed flag
+        if (listed) {
+            List<ServerPlayer> botPlayers = new ArrayList<>();
+            for (BotState b : bots.values()) botPlayers.add(b.player);
+            return new ClientboundPlayerInfoUpdatePacket(actions, botPlayers);
+        }
+        List<ServerPlayer> botPlayers = new ArrayList<>();
+        for (BotState b : bots.values()) botPlayers.add(b.player);
+        return new ClientboundPlayerInfoUpdatePacket(
+                EnumSet.of(
+                        ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
+                        ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE,
+                        ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME
+                ),
+                botPlayers
+        );
     }
 
     private void syncTabListToPlayer(ServerPlayer target) {
         if (target == null || target instanceof FakePlayer || target.connection == null || bots.isEmpty()) return;
+        // Always register bots in the client's playerInfoMap so RemotePlayer entities spawn and render in 3D,
+        // while respecting showBotsInTabList for TAB-list visibility!
         if (showBotsInTabList) {
-            target.connection.send(buildTabAddPacket());
+            target.connection.send(buildTabAddPacket(true));
         } else {
             List<UUID> ids = bots.values().stream().map(b -> b.player.getUUID()).toList();
             target.connection.send(new ClientboundPlayerInfoRemovePacket(ids));
+            target.connection.send(buildTabAddPacket(false));
+        }
+    }
+
+    private static List<Pair<EquipmentSlot, ItemStack>> buildBotEquipment(ServerPlayer bot) {
+        List<Pair<EquipmentSlot, ItemStack>> eq = new ArrayList<>(6);
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            eq.add(Pair.of(slot, bot.getItemBySlot(slot).copy()));
+        }
+        return eq;
+    }
+
+    /**
+     * Synchronizes visible 3D RemotePlayer bot entities to a real client via standard NeoForge/vanilla packets.
+     * FakePlayerFactory creates server-only FakePlayers that ChunkMap does not track, so explicit entity packets
+     * ensure every bot renders with full 3D player model, skin, armor, held tool, head rotation, and arm swings!
+     */
+    private void syncVisibleBotEntitiesToPlayer(ServerPlayer target, boolean forceEquipment) {
+        if (target == null || target instanceof FakePlayer || target.connection == null || bots.isEmpty()) return;
+        Set<Integer> tracked = visibleBotEntities.computeIfAbsent(target.getUUID(), k -> new HashSet<>());
+        List<Integer> toRemove = null;
+        double spawnRadiusSq = 128.0 * 128.0;
+        double despawnRadiusSq = 144.0 * 144.0;
+
+        for (BotState b : bots.values()) {
+            FakePlayer fp = b.player;
+            int id = fp.getId();
+            boolean sameDim = fp.serverLevel() == target.serverLevel();
+            double d2 = sameDim ? fp.distanceToSqr(target) : Double.MAX_VALUE;
+            boolean alreadyShown = tracked.contains(id);
+
+            if (!sameDim || (alreadyShown && d2 > despawnRadiusSq)) {
+                if (alreadyShown) {
+                    tracked.remove(id);
+                    if (toRemove == null) toRemove = new ArrayList<>();
+                    toRemove.add(id);
+                }
+                continue;
+            }
+            if (!alreadyShown && d2 <= spawnRadiusSq) {
+                try {
+                    // Client MUST have PlayerInfo entry before AddEntity so RemotePlayer spawns with skin/profile
+                    target.connection.send(buildTabAddPacket(showBotsInTabList));
+                    target.connection.send(new ClientboundAddEntityPacket(fp, 0, fp.blockPosition()));
+                    var dataVals = fp.getEntityData().packAll();
+                    if (dataVals != null && !dataVals.isEmpty()) {
+                        target.connection.send(new ClientboundSetEntityDataPacket(id, dataVals));
+                    }
+                    target.connection.send(new ClientboundSetEquipmentPacket(id, buildBotEquipment(fp)));
+                    byte headByte = (byte) Mth.floor(fp.getYHeadRot() * 256.0F / 360.0F);
+                    target.connection.send(new ClientboundRotateHeadPacket(fp, headByte));
+                    tracked.add(id);
+                } catch (Throwable t) {
+                    LOG.debug("Bot entity spawn packet sync failed for {}: {}", b.name, t.getMessage());
+                }
+            } else if (alreadyShown) {
+                try {
+                    boolean moved = Double.isNaN(b.lastSyncX)
+                            || Math.abs(fp.getX() - b.lastSyncX) > 0.01
+                            || Math.abs(fp.getY() - b.lastSyncY) > 0.01
+                            || Math.abs(fp.getZ() - b.lastSyncZ) > 0.01
+                            || Math.abs(fp.getYRot() - b.lastSyncYaw) > 1.0f
+                            || Math.abs(fp.getXRot() - b.lastSyncPitch) > 1.0f;
+                    if (moved) {
+                        target.connection.send(new ClientboundTeleportEntityPacket(fp));
+                        byte headByte = (byte) Mth.floor(fp.getYHeadRot() * 256.0F / 360.0F);
+                        target.connection.send(new ClientboundRotateHeadPacket(fp, headByte));
+                    }
+                    if (b.pureAi.pendingSwingBroadcast) {
+                        target.connection.send(new ClientboundAnimatePacket(fp, ClientboundAnimatePacket.SWING_MAIN_HAND));
+                    }
+                    if (forceEquipment) {
+                        target.connection.send(new ClientboundSetEquipmentPacket(id, buildBotEquipment(fp)));
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        if (toRemove != null && !toRemove.isEmpty()) {
+            int[] ids = new int[toRemove.size()];
+            for (int i = 0; i < toRemove.size(); i++) ids[i] = toRemove.get(i);
+            target.connection.send(new ClientboundRemoveEntitiesPacket(ids));
+        }
+    }
+
+    private void syncVisibleBotEntitiesToAll(MinecraftServer server, boolean forceEquipment) {
+        if (server == null || bots.isEmpty()) return;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (!(p instanceof FakePlayer)) {
+                syncVisibleBotEntitiesToPlayer(p, forceEquipment);
+            }
+        }
+        for (BotState b : bots.values()) {
+            b.lastSyncX = b.player.getX();
+            b.lastSyncY = b.player.getY();
+            b.lastSyncZ = b.player.getZ();
+            b.lastSyncYaw = b.player.getYRot();
+            b.lastSyncPitch = b.player.getXRot();
+            b.pureAi.pendingSwingBroadcast = false;
         }
     }
 
@@ -565,6 +709,9 @@ public final class CompanionManager {
         boolean hasRealPlayers = false;
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!(p instanceof FakePlayer)) { hasRealPlayers = true; break; }
+        }
+        if (hasRealPlayers && serverTick % 2 == 0 && !bots.isEmpty()) {
+            syncVisibleBotEntitiesToAll(server, serverTick % 40 == 0);
         }
         if (hasRealPlayers && serverTick % 40 == 0 && !bots.isEmpty()) {
             syncPositionsToAll(server);

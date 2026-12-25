@@ -69,9 +69,9 @@ import java.util.*;
  */
 public final class EntityAndItemCapture121 {
     public static final int MAX_BOXES = 2048;
-    public static final int MAX_QUADS = 32768;
+    public static final int MAX_QUADS = 65536;
     public static final int MAX_LIGHTS = 128;
-    public static final int MAX_SKIN_LAYERS = 512;
+    public static final int MAX_SKIN_LAYERS = 1024;
 
     // Reflection handles for extracting ResourceLocation texture & active block-breaking cracks (one-time init)
     private static final Field RT_STATE_FIELD;
@@ -148,6 +148,7 @@ public final class EntityAndItemCapture121 {
 
     private final PoseStack sharedPose = new PoseStack();
     private final QuadCaptureBufferSource captureSource = new QuadCaptureBufferSource();
+    private final List<Entity> sortedEntitiesScratch = new ArrayList<>(128);
     private int activeEntId = 1;
     private int activeOverlay = 0;
 
@@ -224,11 +225,24 @@ public final class EntityAndItemCapture121 {
 
         int entIndex = 1;
         if (s.entityShadows) {
+            boolean isSpectating = localPlayer != null && localPlayer.isSpectator();
+            sortedEntitiesScratch.clear();
             for (Entity e : level.entitiesForRendering()) {
                 if (e == localPlayer && !camera.isDetached()) continue;
                 if (shouldSkipEntity(e)) continue;
-                if (e.distanceToSqr(camPos) > 72.0 * 72.0) continue;
-
+                double maxDist = (isSpectating || e instanceof Player || e.getBbWidth() >= 1.8f || e.getBbHeight() >= 2.5f)
+                        ? 128.0 : 80.0;
+                if (e.distanceToSqr(camPos) > maxDist * maxDist) continue;
+                sortedEntitiesScratch.add(e);
+            }
+            // Priority sort: nearby players/bots/mobs ALWAYS claim quads before distant entities & chests
+            sortedEntitiesScratch.sort((a, b) -> {
+                double da = a.distanceToSqr(camPos) * (a instanceof Player ? 0.25 : 1.0);
+                double db = b.distanceToSqr(camPos) * (b instanceof Player ? 0.25 : 1.0);
+                return Double.compare(da, db);
+            });
+            for (int ei = 0, en = sortedEntitiesScratch.size(); ei < en; ei++) {
+                Entity e = sortedEntitiesScratch.get(ei);
                 double ex = e.xo + (e.getX() - e.xo) * partialTick;
                 double ey = (e.yo + (e.getY() - e.yo) * partialTick) - yOrigin;
                 double ez = e.zo + (e.getZ() - e.zo) * partialTick;
@@ -292,27 +306,65 @@ public final class EntityAndItemCapture121 {
     @SuppressWarnings("unchecked")
     private void captureRealEntityQuads(EntityRenderDispatcher dispatcher, Entity e, double ex, double ey, double ez, float partialTick, int entId) {
         if (quadCount >= MAX_QUADS - 32) return;
+        int beforeQuads = quadCount;
+        EntityRenderer<Entity> renderer = null;
         try {
-            EntityRenderer<Entity> renderer = (EntityRenderer<Entity>) dispatcher.getRenderer(e);
-            if (renderer == null) return;
-            Vec3 off = renderer.getRenderOffset(e, partialTick);
-            float rx = (float) (ex + off.x - originBx);
-            float ry = (float) (ey + off.y - originBy);
-            float rz = (float) (ez + off.z - originBz);
-            float yaw = Mth.lerp(partialTick, e.yRotO, e.getYRot());
+            renderer = (EntityRenderer<Entity>) dispatcher.getRenderer(e);
+            if (renderer != null) {
+                Vec3 off = renderer.getRenderOffset(e, partialTick);
+                float rx = (float) (ex + off.x - originBx);
+                float ry = (float) (ey + off.y - originBy);
+                float rz = (float) (ez + off.z - originBz);
+                float yaw = Mth.lerp(partialTick, e.yRotO, e.getYRot());
 
-            activeEntId = entId;
-            activeOverlay = (e instanceof LivingEntity le && (le.hurtTime > 0 || le.deathTime > 0)) ? 0xC8FF1818 : 0;
+                activeEntId = entId;
+                activeOverlay = (e instanceof LivingEntity le && (le.hurtTime > 0 || le.deathTime > 0)) ? 0xC8FF1818 : 0;
 
-            sharedPose.setIdentity();
-            sharedPose.pushPose();
-            sharedPose.translate(rx, ry, rz);
-            captureSource.beginEntity();
-            renderer.render(e, yaw, partialTick, sharedPose, captureSource, LightTexture.FULL_BRIGHT);
-            captureSource.finishEntity();
-            sharedPose.popPose();
+                sharedPose.setIdentity();
+                sharedPose.pushPose();
+                sharedPose.translate(rx, ry, rz);
+                captureSource.beginEntity();
+                renderer.render(e, yaw, partialTick, sharedPose, captureSource, LightTexture.FULL_BRIGHT);
+                captureSource.finishEntity();
+                sharedPose.popPose();
+            }
         } catch (Throwable ignored) {
             try { captureSource.finishEntity(); } catch (Throwable ignored2) {}
+        }
+
+        // Zero-invisible-entity fallback: if a modded renderer (e.g. GeckoLib/AzureLib/custom RenderType) threw or emitted 0 quads,
+        // emit a clean textured/tinted silhouette sized to the entity's actual hitbox so no bot or mob ever vanishes!
+        if (quadCount == beforeQuads && (e instanceof LivingEntity || e instanceof Player)) {
+            int skin = -1;
+            try {
+                if (renderer != null) {
+                    ResourceLocation tex = renderer.getTextureLocation(e);
+                    if (tex != null) skin = loadTextureIntoSkinAtlasCached(tex);
+                }
+            } catch (Throwable ignored) {}
+            float yawRad = (float) Math.toRadians(Mth.lerp(partialTick, e.yRotO, e.getYRot()));
+            if (e instanceof Player) {
+                // Humanoid silhouette (head + torso + legs) so companion bots / players are unmistakable
+                int tint = (skin >= 0) ? 0xFFFFFF : 0x58B4D1;
+                if (skin >= 0) {
+                    emitTexturedCubeQuads((float) ex, (float) ey + 0.38f, (float) ez, 0.22f, 0.38f, 0.14f, yawRad, skin, tint, entId);
+                    emitTexturedCubeQuads((float) ex, (float) ey + 1.10f, (float) ez, 0.26f, 0.36f, 0.14f, yawRad, skin, tint, entId);
+                    emitTexturedCubeQuads((float) ex, (float) ey + 1.66f, (float) ez, 0.22f, 0.22f, 0.22f, yawRad, skin, tint, entId);
+                } else {
+                    emitSolidCubeQuads((float) ex, (float) ey + 0.38f, (float) ez, 0.22f, 0.38f, 0.14f, yawRad, 0x3B5998, entId);
+                    emitSolidCubeQuads((float) ex, (float) ey + 1.10f, (float) ez, 0.26f, 0.36f, 0.14f, yawRad, 0x43B5C6, entId);
+                    emitSolidCubeQuads((float) ex, (float) ey + 1.66f, (float) ez, 0.22f, 0.22f, 0.22f, yawRad, 0xE6B89C, entId);
+                }
+            } else {
+                float hw = Math.max(0.20f, Math.min(2.5f, e.getBbWidth() * 0.45f));
+                float hh = Math.max(0.25f, Math.min(3.0f, e.getBbHeight() * 0.48f));
+                if (skin >= 0) {
+                    emitTexturedCubeQuads((float) ex, (float) ey + hh, (float) ez, hw, hh, hw, yawRad, skin, 0xFFFFFF, entId);
+                } else {
+                    int col = (e instanceof net.minecraft.world.entity.monster.Enemy) ? 0xC85A5A : 0x8DB87A;
+                    emitSolidCubeQuads((float) ex, (float) ey + hh, (float) ez, hw, hh, hw, yawRad, col, entId);
+                }
+            }
         }
     }
 
@@ -495,7 +547,10 @@ public final class EntityAndItemCapture121 {
         if (cached != null) return cached;
         if (skinCount >= MAX_SKIN_LAYERS) return -1;
         int loaded = loadTextureIntoSkinAtlas(tex);
-        entitySkinMap.put(tex, loaded);
+        // Never permanently cache -1 for dynamic HTTP skins that may still be downloading on frame 1
+        if (loaded >= 0 || !tex.getPath().startsWith("skins/")) {
+            entitySkinMap.put(tex, loaded);
+        }
         return loaded;
     }
 
@@ -523,7 +578,7 @@ public final class EntityAndItemCapture121 {
                     GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, at.getId());
                     int w = GL11C.glGetTexLevelParameteri(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_TEXTURE_WIDTH);
                     int h = GL11C.glGetTexLevelParameteri(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_TEXTURE_HEIGHT);
-                    if (w > 0 && h > 0 && w <= 256 && h <= 256) {
+                    if (w > 0 && h > 0 && w <= 2048 && h <= 2048) {
                         ByteBuffer buf = ByteBuffer.allocateDirect(w * h * 4);
                         GL11C.glGetTexImage(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, buf);
                         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, prev);
