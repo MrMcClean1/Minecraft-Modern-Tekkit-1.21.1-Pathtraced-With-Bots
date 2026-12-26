@@ -35,15 +35,18 @@ public final class WorldAmountsScreen extends Screen {
         }
     }
 
+    private UiLayout121 layout;
+
     @Override
     protected void init() {
-        int cx = this.width / 2;
-        int top = Math.max(44, this.height / 6);
+        // Rows 0..2: 5 categories + preset; Rows 3..4: 3 info lines; Row 5: Done
+        UiLayout121 l = this.layout = new UiLayout121(this.width, this.height, 6, true, false);
+        int bh = l.btnH;
 
         for (int i = 0; i < 5; i++) {
             final int idx = i;
-            int x = cx - 155 + (i % 2) * 160;
-            int y = top + 24 * (i / 2);
+            int col = i % 2;
+            int row = i / 2;
             catButtons[i] = addRenderableWidget(Button.builder(Component.literal(catLabel(idx)), b -> {
                 float[] steps = WorldAmounts.STEPS;
                 int k = 0;
@@ -53,7 +56,7 @@ public final class WorldAmountsScreen extends Screen {
                     PacketDistributor.sendToServer(new PackActionPayload("world_set", WorldAmounts.KEYS[idx] + ":" + values[idx]));
                 }
                 refreshLabels();
-            }).bounds(x, y, 150, 20).build());
+            }).bounds(l.colX(col, 2), l.rowY(row), l.colW(col, 2), bh).build());
         }
 
         presetButton = addRenderableWidget(Button.builder(Component.literal(presetLabel()), b -> {
@@ -65,10 +68,11 @@ public final class WorldAmountsScreen extends Screen {
                 PacketDistributor.sendToServer(new PackActionPayload("world_preset", name));
             }
             refreshLabels();
-        }).bounds(cx + 5, top + 48, 150, 20).build());
+        }).bounds(l.colX(1, 2), l.rowY(2), l.colW(1, 2), bh).build());
 
+        int dw = l.centerW(200);
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-                .bounds(cx - 100, Math.min(this.height - 28, top + 144), 200, 20).build());
+                .bounds(l.centerX(dw), l.rowY(5), dw, bh).build());
     }
 
     private void refreshLabels() {
@@ -92,19 +96,27 @@ public final class WorldAmountsScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
+        UiLayout121 l = this.layout != null ? this.layout : new UiLayout121(this.width, this.height, 6, true, false);
         int cx = this.width / 2;
-        int top = Math.max(44, this.height / 6);
-        g.drawCenteredString(this.font, this.title, cx, 18, 0xFFFFFF);
-        g.drawCenteredString(this.font,
-                forNewWorld ? "Applies to vanilla + all ATM10 modded ores, loot, mobs & structures."
-                        : "Updates this world live (requires op on multiplayer servers).",
-                cx, top + 82, 0xA8D8FF);
-        g.drawCenteredString(this.font,
-                "Classic World Types (Beta 1.7.3, Alpha 1.1.2, Indev, Skylands): switch World Type -> Moderner Beta!",
-                cx, top + 96, 0xFFE57F);
-        g.drawCenteredString(this.font,
-                "Hardcore: 50% ores & dungeon loot, 150% hostile mobs.",
-                cx, top + 110, 0xCCCCCC);
+        int infoTop = l.rowY(3);
+        int maxInfoY = l.rowY(5) - 10;
+        g.drawCenteredString(this.font, this.title, cx, l.titleY, 0xFFFFFF);
+        if (infoTop <= maxInfoY) {
+            g.drawCenteredString(this.font,
+                    forNewWorld ? "Applies to vanilla + all ATM10 modded ores, loot, mobs & structures."
+                            : "Updates this world live (requires op on multiplayer servers).",
+                    cx, infoTop, 0xA8D8FF);
+        }
+        if (infoTop + 12 <= maxInfoY) {
+            g.drawCenteredString(this.font,
+                    "Classic World Types (Beta 1.7.3, Alpha 1.1.2, Indev, Skylands): switch World Type -> Moderner Beta!",
+                    cx, infoTop + 12, 0xFFE57F);
+        }
+        if (infoTop + 24 <= maxInfoY) {
+            g.drawCenteredString(this.font,
+                    "Hardcore: 50% ores & dungeon loot, 150% hostile mobs.",
+                    cx, infoTop + 24, 0xCCCCCC);
+        }
     }
 
     @Override

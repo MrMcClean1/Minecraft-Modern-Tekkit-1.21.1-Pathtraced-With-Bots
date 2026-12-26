@@ -138,20 +138,19 @@ public final class ModernTekkitBotsClient {
 
     private void onScreenInit(ScreenEvent.Init.Post event) {
         if (event.getScreen() instanceof PauseScreen || event.getScreen() instanceof OptionsScreen) {
-            int x = event.getScreen().width - 118;
-            int y = 8;
+            int[] r1 = com.mrmcclean.moderntekkitbots.client.UiLayout121.placeTopRight(event, 96, 20);
             event.addListener(Button.builder(Component.literal("ATM10 PT..."),
                     b -> Minecraft.getInstance().setScreen(new PackOptionsScreen(event.getScreen())))
-                    .bounds(x, y, 110, 20).build());
+                    .bounds(r1[0], r1[1], r1[2], r1[3]).build());
+            int[] r2 = com.mrmcclean.moderntekkitbots.client.UiLayout121.placeTopRight(event, 82, 20);
             event.addListener(Button.builder(Component.literal("Mod Guide"),
                     b -> Minecraft.getInstance().setScreen(new DigitalGuideScreen(event.getScreen())))
-                    .bounds(x - 86, y, 82, 20).build());
+                    .bounds(r2[0], r2[1], r2[2], r2[3]).build());
         } else if (event.getScreen() instanceof CreateWorldScreen) {
-            int x = event.getScreen().width - 122;
-            int y = 8;
+            int[] r = com.mrmcclean.moderntekkitbots.client.UiLayout121.placeTopRight(event, 114, 20);
             event.addListener(Button.builder(Component.literal("World Amounts..."),
                     b -> Minecraft.getInstance().setScreen(new WorldAmountsScreen(event.getScreen(), true)))
-                    .bounds(x, y, 114, 20).build());
+                    .bounds(r[0], r[1], r[2], r[3]).build());
         }
     }
 }

@@ -288,6 +288,7 @@ def main() -> int:
         "PackOptionsScreen.java", "RadialWheelScreen.java",
         "DigitalGuideScreen.java", "JourneyMapBotPlugin.java",
         "WorldAmountsScreen.java", "ChestOrganizerClient.java",
+        "UiLayout121.java",
     }
     for java_file in (ROOT / "bots/src/main/java").rglob("*.java"):
         if java_file.name in client_allow:

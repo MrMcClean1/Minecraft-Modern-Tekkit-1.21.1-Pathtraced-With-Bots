@@ -163,12 +163,12 @@ public final class ModernTekkitPT {
         boolean isPauseOrOpt = (scr instanceof PauseScreen) || (scr instanceof OptionsScreen);
         boolean isVideoOrPack = (scr instanceof VideoSettingsScreen)
                 || cls.contains("SodiumOptions")
-                || "PackOptionsScreen".equals(cls);
+                || ("PackOptionsScreen".equals(cls) && scr.width >= 440);
         if (isPauseOrOpt || isVideoOrPack) {
-            int x = isPauseOrOpt ? (scr.width - 234) : (scr.width - 118);
+            int[] rect = com.mrmcclean.moderntekkitpt.gui.UiLayout121.placeTopRight(event, 104, 20);
             event.addListener(Button.builder(Component.literal("Path Tracer..."),
                     b -> Minecraft.getInstance().setScreen(new PathTracerOptionsScreen121(scr, tracer)))
-                    .bounds(x, 8, 110, 20).build());
+                    .bounds(rect[0], rect[1], rect[2], rect[3]).build());
         }
     }
 

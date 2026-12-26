@@ -25,61 +25,64 @@ public final class PathTracerEffectsScreen121 extends Screen {
         this.tracer = tracer;
     }
 
+    private UiLayout121 layout;
+
     @Override
     protected void init() {
         helpMap.clear();
         PtSettings121 s = PtSettings121.INSTANCE;
-        int left = this.width / 2 - 155;
-        int right = this.width / 2 + 5;
-        int top = Math.max(30, Math.min(this.height / 6, this.height - 196));
+        UiLayout121 l = this.layout = new UiLayout121(this.width, this.height, 6, true, true);
+        int c0x = l.colX(0, 2), c0w = l.colW(0, 2);
+        int c1x = l.colX(1, 2), c1w = l.colW(1, 2);
+        int bh = l.btnH;
 
-        addToggle(left, top, () -> "Wet surfaces: " + onOff(s.fxWet),
+        addToggle(c0x, l.rowY(0), c0w, bh, () -> "Wet surfaces: " + onOff(s.fxWet),
                 () -> s.fxWet = !s.fxWet,
                 "Rain wets surfaces open to the sky so puddles reflect.");
-        addToggle(right, top, () -> "Rain haze: " + onOff(s.fxHaze),
+        addToggle(c1x, l.rowY(0), c1w, bh, () -> "Rain haze: " + onOff(s.fxHaze),
                 () -> s.fxHaze = !s.fxHaze,
                 "Rain pulls atmospheric fog closer during storms.");
 
-        addToggle(left, top + 24, () -> "God rays: " + onOff(s.fxGodRays),
+        addToggle(c0x, l.rowY(1), c0w, bh, () -> "God rays: " + onOff(s.fxGodRays),
                 () -> s.fxGodRays = !s.fxGodRays,
                 "Volumetric sun shafts streaming through leaves and arches.");
-        addToggle(right, top + 24, () -> "Snow sparkle: " + onOff(s.fxSparkle),
+        addToggle(c1x, l.rowY(1), c1w, bh, () -> "Snow sparkle: " + onOff(s.fxSparkle),
                 () -> s.fxSparkle = !s.fxSparkle,
                 "Snow and ice glint brightly in direct sunlight.");
 
-        addToggle(left, top + 48, () -> "Waving plants: " + onOff(s.fxWaving),
+        addToggle(c0x, l.rowY(2), c0w, bh, () -> "Waving plants: " + onOff(s.fxWaving),
                 () -> s.fxWaving = !s.fxWaving,
                 "Leaves, tall grass, flowers, and crops sway in the wind.");
-        addToggle(right, top + 48, () -> "Water waves: " + onOff(s.fxWaves),
+        addToggle(c1x, l.rowY(2), c1w, bh, () -> "Water waves: " + onOff(s.fxWaves),
                 () -> s.fxWaves = !s.fxWaves,
                 "Animated water ripples so sky and sun reflections shimmer.");
 
-        addToggle(left, top + 72, () -> "Cinematic shader: " + onOff(s.fxCinematic),
+        addToggle(c0x, l.rowY(3), c0w, bh, () -> "Cinematic shader: " + onOff(s.fxCinematic),
                 () -> s.fxCinematic = !s.fxCinematic,
                 "Volumetric clouds, valley mist, HDR bloom, and ACES grading.");
-        addToggle(right, top + 72, () -> "Nights: " + (s.darkNights ? "Dark (Beta)" : "Bright"),
+        addToggle(c1x, l.rowY(3), c1w, bh, () -> "Nights: " + (s.darkNights ? "Dark (Beta)" : "Bright"),
                 () -> s.darkNights = !s.darkNights,
                 "Dark dims ambient moonlight at night like classic Beta 1.7.3.");
 
-        addToggle(left, top + 96, () -> "Machine light: " + onOff(s.machineLights),
+        addToggle(c0x, l.rowY(4), c0w, bh, () -> "Machine light: " + onOff(s.machineLights),
                 () -> s.machineLights = !s.machineLights,
                 "Modded machines (Mekanism, Create, AE2, Powah, Furnaces) emit light.");
-        addToggle(right, top + 96, () -> "Auto-Exposure: " + onOff(s.autoExposure),
+        addToggle(c1x, l.rowY(4), c1w, bh, () -> "Auto-Exposure: " + onOff(s.autoExposure),
                 () -> { s.autoExposure = !s.autoExposure; tracer.invalidateHistory(); },
                 "Eye adaptation keeps bright beaches warm and caves readable.");
 
-        addToggle(left, top + 120, () -> "HDR Bloom: " + onOff(s.bloom),
+        addToggle(c0x, l.rowY(5), c0w, bh, () -> "HDR Bloom: " + onOff(s.bloom),
                 () -> s.bloom = !s.bloom,
                 "Quarter-res anti-firefly glow around sun, torches, lava, and machines.");
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-                .bounds(right, top + 120, 150, 20).build());
+                .bounds(c1x, l.rowY(5), c1w, bh).build());
     }
 
-    private void addToggle(int x, int y, java.util.function.Supplier<String> label, Runnable toggle, String help) {
+    private void addToggle(int x, int y, int w, int h, java.util.function.Supplier<String> label, Runnable toggle, String help) {
         Button b = Button.builder(Component.literal(label.get()), btn -> {
             toggle.run();
             btn.setMessage(Component.literal(label.get()));
-        }).bounds(x, y, 150, 20).build();
+        }).bounds(x, y, w, h).build();
         addRenderableWidget(b);
         helpMap.put(b, help);
     }
@@ -91,8 +94,8 @@ public final class PathTracerEffectsScreen121 extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
-        int top = Math.max(30, Math.min(this.height / 6, this.height - 196));
-        g.drawCenteredString(this.font, this.title, this.width / 2, Math.max(8, top - 16), 0xFFFFFF);
+        UiLayout121 l = this.layout != null ? this.layout : new UiLayout121(this.width, this.height, 6, true, true);
+        g.drawCenteredString(this.font, this.title, this.width / 2, l.titleY, 0xFFFFFF);
 
         String help = "Style presets set these too. Press Done on the main page to save.";
         for (var e : helpMap.entrySet()) {
@@ -101,7 +104,7 @@ public final class PathTracerEffectsScreen121 extends Screen {
                 break;
             }
         }
-        g.drawCenteredString(this.font, Component.literal(help), this.width / 2, Math.min(this.height - 14, top + 150), 0xA8D8FF);
+        g.drawCenteredString(this.font, Component.literal(help), this.width / 2, l.footerY, 0xA8D8FF);
     }
 
     @Override

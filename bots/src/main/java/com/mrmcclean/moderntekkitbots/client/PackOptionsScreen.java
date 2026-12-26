@@ -26,128 +26,113 @@ public final class PackOptionsScreen extends Screen {
         this.parent = parent;
     }
 
+    private UiLayout121 layout;
+
     @Override
     protected void init() {
         this.inWorld = this.minecraft != null && this.minecraft.getConnection() != null;
-        int cx = this.width / 2;
-        int y = 32;
-        int w2 = 152;
-        int w4 = 74;
-        int gap = 6;
-        int left = cx - w2 - gap / 2;
-        int right = cx + gap / 2;
+        int topReserve = Math.max(24, Math.min(34, this.height / 8));
+        UiLayout121 l = this.layout = new UiLayout121(this.width, this.height, 9, true, false, 316, topReserve);
+        int bh = l.btnH;
+        int c0x = l.colX(0, 2), c0w = l.colW(0, 2);
+        int c1x = l.colX(1, 2), c1w = l.colW(1, 2);
 
-        // Row 1: Independent Beta Survival Hunger & Sprint toggles
         btnNoHunger = addAction(Button.builder(labelNoHunger(), b -> {
             send("toggle_nohunger", "");
             BetaSurvival.clientNoHunger = !BetaSurvival.clientNoHunger;
             b.setMessage(labelNoHunger());
-        }).bounds(left, y, w2, 20).build());
+        }).bounds(c0x, l.rowY(0), c0w, bh).build());
 
         btnNoSprint = addAction(Button.builder(labelNoSprint(), b -> {
             send("toggle_nosprint", "");
             BetaSurvival.clientNoSprint = !BetaSurvival.clientNoSprint;
             b.setMessage(labelNoSprint());
-        }).bounds(right, y, w2, 20).build());
-        y += 24;
+        }).bounds(c1x, l.rowY(0), c1w, bh).build());
 
-        // Row 2: Beta Combat + Timber Mode / Modded Trees / Giant Trees (4 buttons)
         btnCombat = addAction(Button.builder(labelCombat(), b -> {
             send("toggle_betacombat", "");
             BetaSurvival.clientBetaCombat = !BetaSurvival.clientBetaCombat;
             b.setMessage(labelCombat());
-        }).bounds(left, y, w4, 20).build());
+        }).bounds(l.colX(0, 4), l.rowY(1), l.colW(0, 4), bh).build());
 
         addAction(Button.builder(Component.literal("Timber Mode"), b -> send("cycle_timber", ""))
-                .bounds(left + (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(1, 4), l.rowY(1), l.colW(1, 4), bh).build());
         addAction(Button.builder(Component.literal("Mod Trees"), b -> send("toggle_timber_modded", ""))
-                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(2, 4), l.rowY(1), l.colW(2, 4), bh).build());
         addAction(Button.builder(Component.literal("Giant Trees"), b -> send("toggle_timber_giant", ""))
-                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 28;
+                .bounds(l.colX(3, 4), l.rowY(1), l.colW(3, 4), bh).build());
 
-        // Row 3: World Amounts Presets + Full 5-Category World Amounts GUI
         addAction(Button.builder(Component.literal("World: Normal"), b -> send("world_preset", "normal"))
-                .bounds(left, y, w4, 20).build());
+                .bounds(l.colX(0, 4), l.rowY(2), l.colW(0, 4), bh).build());
         addAction(Button.builder(Component.literal("World: Plenty"), b -> send("world_preset", "plenty"))
-                .bounds(left + (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(1, 4), l.rowY(2), l.colW(1, 4), bh).build());
         addAction(Button.builder(Component.literal("World: Hard"), b -> send("world_preset", "hardcore"))
-                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(2, 4), l.rowY(2), l.colW(2, 4), bh).build());
         addAction(Button.builder(Component.literal("Amounts..."),
                 b -> Minecraft.getInstance().setScreen(new WorldAmountsScreen(this, false)))
-                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 28;
+                .bounds(l.colX(3, 4), l.rowY(2), l.colW(3, 4), bh).build());
 
-        // Row 4: AI Companions (Rust FFM + Ollama)
         addAction(Button.builder(Component.literal("Spawn Ada"), b -> { send("bot_spawn", "Ada"); onClose(); })
-                .bounds(left, y, w4, 20).build());
+                .bounds(l.colX(0, 4), l.rowY(3), l.colW(0, 4), bh).build());
         addAction(Button.builder(Component.literal("Follow Me"), b -> { send("bot_follow", ""); onClose(); })
-                .bounds(left + (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(1, 4), l.rowY(3), l.colW(1, 4), bh).build());
         addAction(Button.builder(Component.literal("Doctor"), b -> { send("bot_doctor", ""); onClose(); })
-                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(2, 4), l.rowY(3), l.colW(2, 4), bh).build());
         addAction(Button.builder(Component.literal("Bot Status"), b -> { send("bot_status", ""); onClose(); })
-                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 24;
+                .bounds(l.colX(3, 4), l.rowY(3), l.colW(3, 4), bh).build());
 
-        // Row 5: Bot Chat Silence, TAB Player List, Minimap & Digital Guide
         btnBotSilent = addAction(Button.builder(labelBotSilent(), b -> {
             send("toggle_bot_silent", "");
             BotPositionsPayload.clientSilent = !BotPositionsPayload.clientSilent;
             b.setMessage(labelBotSilent());
-        }).bounds(left, y, w4, 20).build());
+        }).bounds(l.colX(0, 4), l.rowY(4), l.colW(0, 4), bh).build());
         btnBotTab = addAction(Button.builder(labelBotTab(), b -> {
             send("toggle_bot_tablist", "");
             BotPositionsPayload.clientShowInTab = !BotPositionsPayload.clientShowInTab;
             b.setMessage(labelBotTab());
-        }).bounds(left + (w4 + 4), y, w4, 20).build());
+        }).bounds(l.colX(1, 4), l.rowY(4), l.colW(1, 4), bh).build());
         btnBotMap = addAction(Button.builder(labelBotMap(), b -> {
             send("toggle_bot_minimap", "");
             BotPositionsPayload.clientShowOnMinimap = !BotPositionsPayload.clientShowOnMinimap;
             b.setMessage(labelBotMap());
-        }).bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        }).bounds(l.colX(2, 4), l.rowY(4), l.colW(2, 4), bh).build());
         addRenderableWidget(Button.builder(Component.literal("Digital Guide"),
                 b -> Minecraft.getInstance().setScreen(new DigitalGuideScreen(this)))
-                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 22;
+                .bounds(l.colX(3, 4), l.rowY(4), l.colW(3, 4), bh).build());
 
-        // Row 5b: Pure-AI Motor Mode, Verified Auto-Learn, Overnight Server Training (toggleable!), & Sleep Trigger
         btnPureAi = addAction(Button.builder(labelPureAi(), b -> {
             send("toggle_pure_ai", "");
             BotPositionsPayload.clientPureAi = !BotPositionsPayload.clientPureAi;
             b.setMessage(labelPureAi());
-        }).bounds(left, y, w4, 20).build());
+        }).bounds(l.colX(0, 4), l.rowY(5), l.colW(0, 4), bh).build());
         btnAutoLearn = addAction(Button.builder(labelAutoLearn(), b -> {
             send("toggle_auto_learn", "");
             BotPositionsPayload.clientAutoLearn = !BotPositionsPayload.clientAutoLearn;
             b.setMessage(labelAutoLearn());
-        }).bounds(left + (w4 + 4), y, w4, 20).build());
+        }).bounds(l.colX(1, 4), l.rowY(5), l.colW(1, 4), bh).build());
         btnOvernight = addAction(Button.builder(labelOvernight(), b -> {
             send("toggle_overnight_train", "");
             BotPositionsPayload.clientOvernight = !BotPositionsPayload.clientOvernight;
             b.setMessage(labelOvernight());
-        }).bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+        }).bounds(l.colX(2, 4), l.rowY(5), l.colW(2, 4), bh).build());
         addAction(Button.builder(Component.literal("Sleep Train"), b -> { send("trigger_sleep_train", ""); onClose(); })
-                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 22;
+                .bounds(l.colX(3, 4), l.rowY(5), l.colW(3, 4), bh).build());
 
-        // Row 6: Essentials + Admin Bot Spectate / Return
         addAction(Button.builder(Component.literal("Set Home"), b -> { send("sethome", ""); onClose(); })
-                .bounds(left, y, w4, 20).build());
+                .bounds(l.colX(0, 4), l.rowY(6), l.colW(0, 4), bh).build());
         addAction(Button.builder(Component.literal("Go Home"), b -> { send("home", ""); onClose(); })
-                .bounds(left + (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(1, 4), l.rowY(6), l.colW(1, 4), bh).build());
         addAction(Button.builder(Component.literal("Spectate Bot"), b -> { send("bot_spectate_next", ""); onClose(); })
-                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(2, 4), l.rowY(6), l.colW(2, 4), bh).build());
         addAction(Button.builder(Component.literal("Stop Spectate"), b -> { send("bot_spectate_stop", ""); onClose(); })
-                .bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 22;
+                .bounds(l.colX(3, 4), l.rowY(6), l.colW(3, 4), bh).build());
 
-        // Row 7: Go Spawn, Go Back, Museum, & 1-Click Clear Death Marks
         addAction(Button.builder(Component.literal("Go Spawn"), b -> { send("spawn", ""); onClose(); })
-                .bounds(left, y, w4, 20).build());
+                .bounds(l.colX(0, 4), l.rowY(7), l.colW(0, 4), bh).build());
         addAction(Button.builder(Component.literal("Go Back"), b -> { send("back", ""); onClose(); })
-                .bounds(left + (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(1, 4), l.rowY(7), l.colW(1, 4), bh).build());
         addAction(Button.builder(Component.literal("6-Era Museum"), b -> { send("museum_build", ""); onClose(); })
-                .bounds(left + 2 * (w4 + 4), y, w4, 20).build());
+                .bounds(l.colX(2, 4), l.rowY(7), l.colW(2, 4), bh).build());
         addAction(Button.builder(Component.literal("Clear Deaths"), b -> {
             int n = clearDeathMarkersSafe();
             send("clear_death_marks", "");
@@ -158,17 +143,14 @@ public final class PackOptionsScreen extends Screen {
                               : "[ModernTekkit] Requested server & client JourneyMap death marker cleanup."), false);
             }
             onClose();
-        }).bounds(left + 3 * (w4 + 4), y, w4, 20).build());
-        y += 24;
+        }).bounds(l.colX(3, 4), l.rowY(7), l.colW(3, 4), bh).build());
 
-        // Bottom row: Inventory Tweaks QoL toggle (works anywhere) + Done
-        int bottomY = Math.min(y, this.height - 28);
         btnInvTweaks = addRenderableWidget(Button.builder(labelInvTweaks(), b -> {
             ChestOrganizerClient.toggleInvTweaks();
             b.setMessage(labelInvTweaks());
-        }).bounds(left, bottomY, w2, 20).build());
+        }).bounds(c0x, l.rowY(8), c0w, bh).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
-                .bounds(right, bottomY, w2, 20).build());
+                .bounds(c1x, l.rowY(8), c1w, bh).build());
     }
 
     private static int clearDeathMarkersSafe() {
@@ -247,12 +229,16 @@ public final class PackOptionsScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
-        g.drawCenteredString(this.font, this.title, this.width / 2, 12, 0xFFFFFF);
+        int headerTop = this.layout != null ? this.layout.top : 26;
+        int tY = Math.max(2, (headerTop - 18) / 2);
+        g.drawCenteredString(this.font, this.title, this.width / 2, tY, 0xFFFFFF);
         String wk = ModernTekkitBotsClient.getWheelKeyLabel();
         String sub = this.inWorld
                 ? "Hold [" + wk + "] in-game for Radial Wheel  |  Tap [" + wk + "] for this menu  |  [F6] Path Tracer"
                 : "Join a world or server to use in-game pack controls  |  [" + wk + "] Radial Wheel  |  [F6] Path Tracer";
-        g.drawCenteredString(this.font, Component.literal(sub), this.width / 2, 22, this.inWorld ? 0xA8D8FF : 0xFFCC66);
+        if (tY + 10 <= headerTop - 8) {
+            g.drawCenteredString(this.font, Component.literal(sub), this.width / 2, tY + 10, this.inWorld ? 0xA8D8FF : 0xFFCC66);
+        }
     }
 
     @Override
